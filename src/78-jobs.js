@@ -152,7 +152,7 @@ try {
     return { name, desc: '+' + heal + ' health \u00b7 ' + (hurt || !INV ? 'eat it now' : full ? 'your bag is full of these' : 'into your bag'), price, off: !hurt && (!INV || full),
       act: () => AF.shop.buy(price, name, () => {
         if (hurt || !INV) { AF.health.heal(heal); toast('Mm \u2014 ' + name.toLowerCase() + '. +' + heal + ' health.'); }
-        else { INV.add({ name, heal }); toast({ text: name + ' is in your bag \u2014 ' + (AF.touch ? 'tap BAG' : 'press I') + ' to eat it later.', kind: 'inv', icon: 'inv' }); }
+        else { INV.add({ name, heal }); toast({ text: name + ' is in your bag \u2014 ' + (AF.touch ? 'open it under •••' : 'press I') + ' to eat it later.', kind: 'inv', icon: 'inv' }); }
       }) };
   };
   const foodShop = (title, menu) => () => sheet(title, 'Food & first aid', () => menu.map((f) => eat(...f)));
@@ -205,7 +205,6 @@ try {
     return pilot.concat(WEAR[slot].map(([id, name]) => { const on = cur(slot, L) === id, have = owns(slot, id); return { name, desc: have ? '' : 'Buy it at an outfitter', tag: on ? 'Wearing' : have ? 'Wear' : 'Locked', off: !have || on, act: () => putOn(slot, id) }; }))
       .concat(tab === 0 ? [{ name: 'Original outfit', desc: 'Back to your usual look', tag: 'Reset', act: () => { delete S.looks[AF.friends.current.id]; AF.player.setLook(base()); AF.saveSoon(); } }] : []);
   }, TABS.map((t) => t[1]).concat('Colours'));
-  AF.on('friend', (c) => { const L = S.looks[c.id]; if (L) AF.player.setLook(L); });
 
   // ---------------------------------------------------------------- garages: Body Works (+ fuel stations) and the Motor Exchange
   const VALUE = (T) => T.lux ? 4200 : T.cab ? 1100 : T.kind === 'van' ? 1600 : T.kind === 'bike' ? 800 : T.kind === 'car' && T.id !== 'police' ? 1400 : 0;
@@ -257,7 +256,7 @@ try {
     pay() { if (AF.hud.meterOn() || !AF.money.spend(this.price, 'a go')) return; SFX.play('click'); this.play(); }
     win(n, msg) { if (n) AF.money.add(n); SFX.play(n ? 'ding' : 'deny'); toast(msg); }
   }
-  const FORTUNES = ['A stranger will give you a nickel. Spend it on taffy.', 'Good luck follows the bold and the well-dressed.', 'Watch out for seagulls. They remember who took their snacks.', 'Your lucky number is 13. Diksha already knew that.', 'A long flight is in your future. You should buy a ticket.', 'You will find a Solace Star somewhere you do not expect.', 'You might find romance on the Big Wheel. If not, you may feel a little dizzy.'];
+  const FORTUNES = ['A stranger will give you a nickel. Spend it on taffy.', 'Good luck follows the bold and the well-dressed.', 'Watch out for seagulls. They remember who took their snacks.', 'Your lucky number is 13. Dee already knew that.', 'A long flight is in your future. You should buy a ticket.', 'You will find a Solace Star somewhere you do not expect.', 'You might find romance on the Big Wheel. If not, you may feel a little dizzy.'];
   const LOVE = ['Clammy', 'Harmless', 'Mild', 'Warm', 'Sweet', 'Hot stuff', 'Passionate', 'UNCONTROLLABLE!'];
   AF.onBuild('jobs-carnival', 890, () => {
     if (L.striker) new Game({ name: 'High striker', x: L.striker.x, z: L.striker.z + 1.8, price: G.price.game,
@@ -335,7 +334,7 @@ try {
       if (poi.kind === 'fuel') zone(poi.x, poi.z, y, name, bodyWorks(name + ' garage'), 'paint');
     }
     // the wardrobe in every friend's front room
-    for (const c of AF.friends.cast) { const h = AF.friends.homeOf(c.id); if (h) counter(h.spawn.x + Math.cos(h.spawn.yaw) * 1.4, h.spawn.y, h.spawn.z - Math.sin(h.spawn.yaw) * 1.4, 'Wardrobe', wardrobe, { kind: 'home', can: () => AF.friends.current === c, prio: 0.6 }); }
+    for (const c of AF.friends.cast) { const h = AF.friends.homeOf(c.id); if (h && c.id === c.home) counter(h.spawn.x + Math.cos(h.spawn.yaw) * 1.4, h.spawn.y, h.spawn.z - Math.sin(h.spawn.yaw) * 1.4, 'Wardrobe', wardrobe, { kind: 'home', can: () => AF.friends.current?.home === c.home, prio: 0.6 }); }
     counter(-534, 0.5, 47.6, 'Westgate check-in', () => AF.emit('dialogue', { name: 'Mabel', role: 'Check-in agent', lines: ['Travelling light? You are all set, dear.', 'The planes on the apron are for crew only. A pilot in uniform can use the crew gate beside the hangars.'] }), { kind: 'ticket' });
     if (AF.ui.map) {
       const map = AF.ui.map, ICON = { food: '#e9a35a', guns: '#e05a4a', wear: '#b68ae0', game: '#f3c84b', ticket: '#7ab8e8', paint: '#f2c24a', sell: '#7cd6a8' };

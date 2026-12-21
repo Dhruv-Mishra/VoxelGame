@@ -12,11 +12,15 @@ try {
   // base pixel ratio in CSS px: the menu's Resolution (AF.GFX.res 0.75/0.9/1) or the tier default (Low 0.8 · Laptop/Balanced 1 · High 1.25),
   // never above devicePixelRatio. Below 1 the browser upscales the canvas (soft + shimmering edges), so Balanced renders at 1 CSS px.
   // ?shot renders at 1 (or ?dpr=N)
+  // Use the last committed viewport for the entire frame. Safari can change innerHeight
+  // many times before the debounced resize, even while the old canvas is still in use.
+  let viewportW = innerWidth || 1280, viewportH = innerHeight || 720;
+  const mobileLimit = (pixels) => Math.min(2, Math.sqrt(pixels / (viewportW * viewportH)), 4096 / Math.max(viewportW, viewportH));
   AF.basePR = () => {
     const dpr = devicePixelRatio || 1, G = AF.GFX;
     if (AF.SHOT) return AF.clamp(+AF.Q.get('dpr') || 1, 0.5, 3);
     // menu slider: G.resH device pixels tall in the screen's aspect ratio (default 720p), never above the display
-    if (G.resH > 0) return AF.clamp(G.resH / Math.max(1, innerHeight || 720), 0.3, Math.max(1, dpr));
+    if (G.resH > 0) return AF.clamp(G.resH / viewportH, 0.3, AF.MOBILE ? Math.min(dpr, mobileLimit(1024 * 1024)) : Math.max(1, dpr));
     if (AF.MOBILE) return Math.min(dpr, 1);
     return Math.min(dpr, G.res > 0 ? G.res : G.tier === 'low' ? 0.8 : G.tier === 'high' ? 1 : 1.25);
   };
@@ -27,8 +31,8 @@ try {
   // Everything that changes the resolution calls AF.applyPR().
   AF.upscaleOn = false;
   AF.renderPR = () => AF.basePR();
-  AF.outputPR = () => { const r = AF.renderPR(), d = Math.min(devicePixelRatio || 1, 2); return AF.upscaleOn ? Math.max(r, AF.MOBILE ? Math.min(d, r * 2) : d) : r; };
-  AF.applyPR = () => { const pr = AF.outputPR(); if (Math.abs(R.getPixelRatio() - pr) > 1e-3) R.setPixelRatio(pr); if (AF.resize) AF.resize(); };
+  AF.outputPR = () => { const r = AF.renderPR(), d = Math.min(devicePixelRatio || 1, 2); return AF.upscaleOn ? Math.max(r, AF.MOBILE ? Math.min(d, r * 2, mobileLimit(1920 * 1080)) : d) : r; };
+  AF.applyPR = () => AF.resize();
   R.outputColorSpace = THREE.SRGBColorSpace;
   R.toneMapping = THREE.ACESFilmicToneMapping;
   R.toneMappingExposure = 1.0;
@@ -98,7 +102,7 @@ try {
   const HIGH_MODES = new Set(['fly', 'skydive', 'aerial', 'cine', 'probe', 'ferry-ride', 'photo']);
   AF.onTick('cam-near', 886, () => {
     let n = 0.1;
-    if (HIGH_MODES.has(AF.mode)) {
+    if (HIGH_MODES.has(AF.mode) && !(AF.mode === 'fly' && AF.view.fp())) {
       const cp = cam.position; let gy = 0; try { gy = AF.W ? Math.max(0, (AF.W.col(cp.x, cp.z) < 0 && AF.outland ? AF.outland.h(cp.x, cp.z) : AF.W.groundY(cp.x, cp.z)) || 0) : 0; } catch (e) { gy = 0; }
       const alt = cp.y - gy, dT = cp.distanceTo(AF.camTarget);
       n = AF.clamp(Math.min(alt * 0.04, dT > 0.5 ? dT * 0.15 : 6), 0.1, 6);
@@ -121,13 +125,18 @@ try {
   // resize
   AF.resize = () => {
     const w = AF.SHOT ? (+AF.Q.get('w') || 1280) : (innerWidth || 1280), h = AF.SHOT ? (+AF.Q.get('h') || 720) : (innerHeight || 720);
-    if (!AF.SHOT) { const pr = AF.outputPR(); if (Math.abs(R.getPixelRatio() - pr) > 1e-3) R.setPixelRatio(pr); }
-    R.setSize(w, h, !AF.SHOT); cam.aspect = w / h; cam.updateProjectionMatrix();
+    viewportW = w; viewportH = h;
+    const pr = AF.outputPR();
+    if (cv.width !== Math.floor(w * pr) || cv.height !== Math.floor(h * pr) || R.getPixelRatio() !== pr) R.setDrawingBufferSize(w, h, pr);
+    cam.aspect = w / h; cam.updateProjectionMatrix();
     AF.emit('resize', w, h);
   };
   // phones: Safari's toolbar slides and the keyboard fire bursts of resize events, and each one reallocates the canvas + targets
   let resizeT = 0;
-  addEventListener('resize', AF.MOBILE ? () => { clearTimeout(resizeT); resizeT = setTimeout(AF.resize, 180); } : AF.resize); AF.resize();
+  const queueResize = () => { clearTimeout(resizeT); resizeT = setTimeout(AF.resize, 180); };
+  addEventListener('resize', AF.MOBILE ? queueResize : AF.resize);
+  if (AF.MOBILE) addEventListener('orientationchange', queueResize);
+  AF.resize();
 
   // render: post part may replace AF.renderFrame
   AF.renderFrame = () => R.render(S, cam);
@@ -152,7 +161,12 @@ try {
         for (const attribute of Object.values(geo.attributes)) if (attribute.array) bytes += attribute.array.byteLength;
         if (geo.index && geo.index.array) bytes += geo.index.array.byteLength;
         uploadMesh.geometry = geo;
-        R.render(uploadScene, uploadCamera); count++;
+        // Three uploads the entire buffer even for one triangle. Don't transform an
+        // entire off-screen neighbourhood just to make the buffer resident.
+        const countBefore = geo.drawRange.count;
+        geo.drawRange.count = 3;
+        try { R.render(uploadScene, uploadCamera); } finally { geo.drawRange.count = countBefore; }
+        count++;
       }
     } finally {
       R.setRenderTarget(previousTarget); R.shadowMap.enabled = previousShadow;
@@ -191,6 +205,30 @@ try {
   const smRender = R.shadowMap.render.bind(R.shadowMap);
   R.shadowMap.render = (lights, scene, camera) => { if (scene !== S) return smRender(lights, scene, camera); shadowView.layers.mask = camera.layers.mask | 2; return smRender(lights, scene, shadowView); };
   const lastSF = { x: 0, z: 0 };
+  // A tower's enclosing sphere can cover several streets. The merged city's bounds
+  // are already in world space, so test the tighter boxes without transforming them.
+  const frustum = new THREE.Frustum(), viewProjection = new THREE.Matrix4(), shadowOnly = [], outsideSun = [];
+  const drawWorld = () => {
+    cam.updateMatrixWorld();
+    frustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    // Use this frame's snapped light projection, not the previous shadow map.
+    const refresh = sun.castShadow && R.shadowMap.needsUpdate;
+    if (refresh) sun.shadow.updateMatrices(sun);
+    const light = sun.shadow.getFrustum();
+    const group = AF.world.group;
+    if (group) for (const m of group.children) {
+      if (!m.visible || !m.geometry?.userData.releaseStatic || !m.frustumCulled) continue;
+      const box = m.geometry.boundingBox;
+      if (refresh && m.castShadow && !light.intersectsBox(box)) { m.castShadow = false; outsideSun.push(m); }
+      if (m.layers.mask === 1 && !frustum.intersectsBox(box)) { m.layers.set(1); shadowOnly.push(m); }
+    }
+    try { AF.renderFrame(); }
+    finally {
+      for (const m of shadowOnly) m.layers.set(0);
+      for (const m of outsideSun) m.castShadow = true;
+      shadowOnly.length = outsideSun.length = 0;
+    }
+  };
   // world matrices once per frame, before the scene renders, for visible subtrees only (PERF.md §3): three's own pass also walked
   // every hidden pool / template / far avatar (~4 700 objects recomposed each render, ~1 ms on a fast desktop, 4 ms on a laptop).
   // A hidden subtree is marked stale when its parent moved and catches up the frame it is shown. Objects whose matrixWorld is read
@@ -245,7 +283,7 @@ try {
     // behind the loader veil (AF.stream settle) only every 6th frame renders (keeps uploads incremental); the rest goes to streaming.
     // AF.stream.hold: nothing renders while the driver links programs in parallel (01-stream warm)
     const veiled = AF.stream.hold > 0 || (AF.stream.settling && AF.clock.frame % 6 !== 0);
-    if (!veiled) try { const t0 = performance.now(); updWorld(S, false); PS.upd += performance.now() - t0; AF.renderFrame(); if (AF.afterFrame) AF.afterFrame(); } catch (e) { AF.warnOnce('render threw', e); if (AF.MOBILE) AF.reportError(e); }
+    if (!veiled) try { const t0 = performance.now(); updWorld(S, false); PS.upd += performance.now() - t0; drawWorld(); if (AF.afterFrame) AF.afterFrame(); } catch (e) { AF.warnOnce('render threw', e); if (AF.MOBILE) AF.reportError(e); }
     AF.input.endFrame();
   };
   AF.frame = frame;
@@ -428,7 +466,7 @@ try {
     cinema: { near: 4096, far: 4096, farR: 420, env: 1.0, pat: 1, win: 1, lod: 500, ao: 16, lights: 12, pools: 24, regLod: 550, farLod: 825, propCull: 2000, outland: 2.5, flora: [225, 600, 1400] },
   };
   AF.gfx.TIER = TIER;
-  const mobileTier = { ...TIER.low, far: 0, env: 0, lights: 0, pools: 6, regLod: 125, farLod: 190, lod: 100, propCull: 180 };
+  const mobileTier = { ...TIER.low, far: 0, env: 0, lights: 0, pools: 6, regLod: 96, farLod: 180, lod: 48, propCull: 180 };
   if (AF.MOBILE) TIER.low = mobileTier;
   const cur = AF.gfx.tierCfg = () => AF.MOBILE ? mobileTier : G.cinema ? TIER.cinema : G.lite && G.tier === 'high' ? TIER.lite : (TIER[G.tier] || TIER.ultra);
   const texSeen = new WeakSet();
@@ -516,7 +554,8 @@ try {
       U.uFarMap.value = F.rt.texture; U.uFarTexel.value.set(1 / size, (2 * rad) / size);
       U.uFarBias.value = 0.00025 + ((2 * rad) / size) * 0.0009;
     };
-    const tmp = new THREE.Vector3(), fw = new THREE.Vector3(), cc = new THREE.Color();
+    const fw = new THREE.Vector3(), cc = new THREE.Color(), farFrustum = new THREE.Frustum(), farVP = new THREE.Matrix4();
+    const hid = [], shown = [];
     F.render = () => {
       const t0 = performance.now();
       const wg = AF.world && AF.world.group; if (!wg || !F.rt) return;
@@ -524,19 +563,24 @@ try {
       fcam.left = -F.R; fcam.right = F.R; fcam.top = F.R; fcam.bottom = -F.R; fcam.near = 1; fcam.far = 1600; fcam.updateProjectionMatrix();
       fcam.position.set(F.cx, 0, F.cz).addScaledVector(d, 800); fcam.up.set(0, 1, 0); if (Math.abs(d.y) > 0.99) fcam.up.set(0, 0, 1);
       fcam.lookAt(F.cx, 0, F.cz); fcam.updateMatrixWorld(true);
+      farFrustum.setFromProjectionMatrix(farVP.multiplyMatrices(fcam.projectionMatrix, fcam.matrixWorldInverse));
       // static casters only: hide glass/water/non-casters and swap near-LOD props for their far versions
-      const hid = [], shown = [];
-      for (const m of wg.children) if (m.visible && (!m.castShadow || m.name === 'water')) { m.visible = false; hid.push(m); }
       if (AF.world.lod) for (const r of AF.world.lod.values()) { if (r.near && r.near.visible) { r.near.visible = false; hid.push(r.near); if (r.far && !r.far.visible) { r.far.visible = true; shown.push(r.far); } } }
-      fscene.children = [wg];
+      for (const m of wg.children) if (m.visible && (!m.castShadow || m.name === 'water' ||
+        (m.geometry?.userData.releaseStatic && m.frustumCulled && !farFrustum.intersectsBox(m.geometry.boundingBox)))) { m.visible = false; hid.push(m); }
+      fscene.children.push(wg);
       const prevRT = R.getRenderTarget(), prevAuto = R.autoClear, prevSM = R.shadowMap.autoUpdate; R.getClearColor(cc); const prevA = R.getClearAlpha();
-      R.shadowMap.autoUpdate = false;
-      R.setRenderTarget(F.rt); R.setClearColor(0xffffff, 1); R.autoClear = true; R.clear(true, true, true);
-      R.render(fscene, fcam);
-      R.setRenderTarget(prevRT); R.setClearColor(cc, prevA); R.autoClear = prevAuto; R.shadowMap.autoUpdate = prevSM;
-      fscene.children = [];
-      for (const m of hid) m.visible = true; for (const m of shown) m.visible = false;
-      U.uFarMat.value.multiplyMatrices(bias, fcam.projectionMatrix).multiply(fcam.matrixWorldInverse);
+      try {
+        R.shadowMap.autoUpdate = false;
+        R.setRenderTarget(F.rt); R.setClearColor(0xffffff, 1); R.autoClear = true; R.clear(true, true, true);
+        R.render(fscene, fcam);
+      } finally {
+        fscene.children.length = 0;
+        for (const m of hid) m.visible = true; for (const m of shown) m.visible = false;
+        hid.length = shown.length = 0;
+        R.setRenderTarget(prevRT); R.setClearColor(cc, prevA); R.autoClear = prevAuto; R.shadowMap.autoUpdate = prevSM;
+      }
+      U.uFarMat.value.multiplyMatrices(bias, farVP);
       U.uFarOn.value = 1; F.dir.copy(d); F.renders++; F.ms = Math.round((performance.now() - t0) * 10) / 10; F.dirty = false;
     };
     F.update = (force) => {
@@ -615,6 +659,12 @@ try {
       E.n++; E.ms = Math.round((performance.now() - t0) * 10) / 10;
     };
     let lastH = -99, acc = 0;
+    // Compile the opening materials with reflections already bound. Adding the
+    // first env map after compile would invalidate the voxel programs en masse.
+    AF.on('ready', () => {
+      if (!E.on || cur().env <= 0 || AF.TEST) return;
+      E.update(); E.ver = AF.sky?.version; lastH = AF.time.hours;
+    });
     AF.onTick('env-refresh', 892, (dt) => {
       if (!E.on || !AF.ready) return;
       acc += dt;
@@ -812,20 +862,25 @@ try {
   const U = AF.mat.uniforms, KINDS = new Set(['street', 'porch', 'sign', 'shop', 'lamp', 'neon']);
   const P = AF.gfx.pools = { k: 1, max: AF.gfx.tierCfg ? AF.gfx.tierCfg().pools : 24, range: 1.0, n: 0 };
   let cand = null, fr = 0; const tc = new THREE.Color(), fru = new THREE.Frustum(), pm = new THREE.Matrix4(), sph = new THREE.Sphere();
+  const nearest = new Array(24), distance = new Float64Array(24);
   const pick = () => {
     if (!cand) cand = AF.lights.filter((l) => KINDS.has(l.kind));
-    const cam = AF.camera, cp = cam.position, arr = [];
+    const cam = AF.camera, cp = cam.position;
+    let n = 0;
+    cam.updateMatrixWorld();
     pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); fru.setFromProjectionMatrix(pm);
     // only pools that can reach the view frustum: the shader loop runs over fewer, all of them visible
     for (const l of cand) {
       const d = (l.x - cp.x) ** 2 + (l.z - cp.z) ** 2 + (l.y - cp.y) ** 2; if (d >= 160 * 160) continue;
+      if (n === P.max && d >= distance[n - 1]) continue;
       sph.center.set(l.x, l.y, l.z); sph.radius = Math.max(4, Math.min(18, (l.range || 10) * 0.9)) * P.range + 2;
-      if (AF.SHOT || fru.intersectsSphere(sph)) arr.push([d, l]);
+      if (!AF.SHOT && !fru.intersectsSphere(sph)) continue;
+      let i = Math.min(n, P.max - 1);
+      while (i && d < distance[i - 1]) { distance[i] = distance[i - 1]; nearest[i] = nearest[i - 1]; i--; }
+      nearest[i] = l; distance[i] = d; if (n < P.max) n++;
     }
-    arr.sort((a, b) => a[0] - b[0]);
-    const n = Math.min(P.max, arr.length);
     for (let i = 0; i < n; i++) {
-      const l = arr[i][1]; tc.set(l.color ?? 0xffc67a);
+      const l = nearest[i]; tc.set(l.color ?? 0xffc67a);
       const r = Math.max(4, Math.min(18, (l.range || 10) * 0.9)) * P.range, k = (l.intensity ?? 1) * (l.kind === 'sign' ? 0.9 : 1.6);
       U.uLP.value[i].set(l.x, l.y, l.z, r); U.uLC.value[i].set(tc.r * k, tc.g * k, tc.b * k, 0);
     }

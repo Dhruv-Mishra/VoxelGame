@@ -48,7 +48,14 @@ try {
   const crewN = () => (online() ? 1 + N.peers.size : 1);
   const mySlot = () => (online() ? Math.max(0, N.me) : 0);
   const send = (m, to) => { if (online()) N.send('heist', m, to); };
-  const play = (kind, o) => (AF.minigame && AF.minigame.play ? AF.minigame.play(kind, o) : new Promise((r) => setTimeout(() => r({ ok: true }), 900)));
+  // Retries can re-enter the same step: a step ID alone cannot identify a stale callback.
+  let attempt = 0;
+  const current = fn => {
+    const id = attempt;
+    return value => { if (attempt === id) fn(value); };
+  };
+  const later = (fn, ms) => setTimeout(current(fn), ms);
+  const play = (kind, o, done) => AF.minigame.play(kind, o).then(current(done));
   const NEED = 2, GRIP = 8, LOCK = 25;
   const H = AF.heist = { on: false, i: -1, cp: 0, t: 0, flag: {}, got: {}, tr: { h: 0, n: 0 }, roles: [], role: null, wear: null, wears: [], took: {}, anger: 0, angerN: 0, strikes: 0, tray: false,
     lifting: false, dealing: false, drilling: false, lockT: 0, grip: [0, 0], bags: [false, false, false, false], failing: false, sentFor: -1, sentTr: '', cutting: false, cutOn: false, later: null,
@@ -205,14 +212,19 @@ try {
     if (MI.cut.on) MI.cut.finish(true);
     if (AF.mode === 'cctv' && AF.cctv) AF.cctv.close();
     const s = spotFor(at); leaveFlight();
-    if (dist(me(), s) > 120 && AF.stream && AF.stream.travel) AF.stream.travel({ label, go: () => place(s) }); else place(s);
+    if (dist(me(), s) > 120 && AF.stream && AF.stream.travel) AF.stream.travel({ label, go: current(() => place(s)) }); else place(s);
   };
 
   // ---------------------------------------------------------------- cutscenes: played where they happen; a crewmate far away hears them on the radio
   const cutscene = (at, build, o = {}) => {
     const step = H.i;
     H.cutting = true; H.cutOn = false;
-    const fin = () => { H.cutting = false; if (H.on && H.i === step) H.flag.cut = true; if (o.after) o.after(); const f = H.later; H.later = null; if (f) f(); };
+    const fin = current(() => {
+      if (!H.cutting || !H.on || H.i !== step) return;
+      H.cutting = false; H.flag.cut = true;
+      if (o.after) o.after();
+      const f = H.later; H.later = null; if (f) f();
+    });
     const c = build(at);
     if (AF.TEST || AF.mode === 'dead' || (!o.always && dist(me(), at) > 150)) {
       for (const sh of c.shots) if (sh.vo) radio(sh.vo);
@@ -249,7 +261,7 @@ try {
     const ho = HO(); DRV.on = false; if (AF.stream) AF.stream.focus = null; if (!ho) return;
     veraTo(ho.vera); veraCar(ho.park.x, ho.park.y, ho.park.z, ho.park.yaw || 0);
     if (!H.on || AF.mode === 'dead') return;
-    const s = spotFor(ho.door); if (AF.stream && AF.stream.travel && dist(me(), s) > 120) AF.stream.travel({ label: ho.name || 'the depot', go: () => place(s) }); else place(s);
+    const s = spotFor(ho.door); if (AF.stream && AF.stream.travel && dist(me(), s) > 120) AF.stream.travel({ label: ho.name || 'the depot', go: current(() => place(s)) }); else place(s);
   };
   const depotSet = () => { const ho = HO(); if (!ho) return; veraTo(ho.vera); const c = H.vcar; if (!c || c.dead || (!c.player && c.net == null && dist(c, ho.park) > 40)) veraCar(ho.park.x, ho.park.y, ho.park.z, ho.park.yaw || 0); };
   const cutDrive = () => cutscene(A.vera, (at) => {
@@ -317,7 +329,7 @@ try {
       { cam: [lx + 40, 18, lz - 60], cam2: [lx + 10, 30, lz - 200], look: [lx, 4, lz - 300], d: 5, say: ['', 'Midnight. Silas\u2019s launch runs the crew ashore.'], act: () => { if (host()) AF.time.set({ hours: 0.2, paused: true }); } },
       { cam: [A.c5.x + 30, 14, A.c5.z + 60], cam2: [A.c5.x + 12, 8, A.c5.z + 24], look: [A.c5.x, 2, A.c5.z], d: 4, say: ['', 'The Pleasure Pier.'] },
     ] };
-  }, { always: true, after: () => { if (dist(me(), A.c5) > 30 && AF.stream && AF.stream.travel) { const s = spotFor(A.c5); AF.stream.travel({ label: 'the Pleasure Pier', go: () => place(s) }); } } });
+  }, { always: true, after: () => { if (dist(me(), A.c5) > 30 && AF.stream && AF.stream.travel) { const s = spotFor(A.c5); AF.stream.travel({ label: 'the Pleasure Pier', go: current(() => place(s)) }); } } });
   const cutBetray = () => cutscene(A.stash, (at) => {
     const s = at, v = HS.npc.vera2, c = HS.npc.silas2, k = HS.npc.kit2, t = HS.npc.tony;
     return { title: 'Corsair Key', sub: 'Act VI', shots: [
@@ -559,7 +571,7 @@ try {
     if (!HB || !HB.ready) return;
     const inside = isAny(BANK), loot = is('lasers') || is('drill') || is('cash');
     HB.door('bulkhead', !!H.got.hatch); HB.door('gate', !!H.got.gate); HB.cage(!!H.got.cage); if (HB.exit) HB.exit(!!H.got.exit);
-    HB.lasers(loot && !H.bags.every(Boolean) && !H.got.lasersOff);
+    if (H.got.lasersOff) HB.killLasers(); else HB.lasers(loot && !H.bags.every(Boolean));
     let mask = 0; for (let k = 0; k < 4; k++) if (!H.bags[k] && (inside || is('escape'))) mask |= 1 << k; HB.bagsShow(H.got.cage || loot ? mask : 0);
     if (AF.den && AF.den.setActive) AF.den.setActive(isAny(ZOO));
     // the drain's street hatch opens only once Kestrel is hacked: the crew's way out to Westgate
@@ -614,7 +626,7 @@ try {
     const s = SEC(), n = kitNpc(); if (!s) return;
     if (restored) { if (s.open) s.open(true); return; }
     if (n) speak('kit.f2', n);
-    setTimeout(() => { if (!(is('secret') || is('passage')) || !SEC()) return; if (s.open) s.open(true); sfx('latch'); if (n) speak('kit.f3', n); }, AF.TEST ? 0 : 2400);
+    later(() => { if (!(is('secret') || is('passage')) || !SEC()) return; if (s.open) s.open(true); sfx('latch'); if (n) speak('kit.f3', n); }, AF.TEST ? 0 : 2400);
   };
   const inPassage = () => { const s = SEC(), p = AF.player; if (!s || AF.mode !== 'walk') return false; return (s.tunnelIn && near(s.tunnelIn, 3, 3)) || (dist(p, s.stairTop || s.room) < 14 && p.y < (s.room ? s.room.y : p.y) - 1.6); };
   // inside the Morettis' tube itself (not Kit's passage)
@@ -727,18 +739,25 @@ try {
   const fail = (why) => {
     if (!H.on || H.failing) return;
     if (host()) { doFail(why); send({ op: 'fail', cp: H.cp, why }); }
-    else { H.failing = true; send({ op: 'fail', why }, 0); setTimeout(() => { if (H.failing === true) H.failing = false; }, 4000); }
+    else { H.failing = true; send({ op: 'fail', why }, 0); later(() => { if (H.failing === true) H.failing = false; }, 4000); }
   };
   H.fail = fail;
+  const cancelAttempt = () => {
+    attempt++;
+    H.after = H.later = null; H.cutting = H.cutOn = H.busy = H.lifting = H.dealing = H.drilling = false;
+    AF.PL.still = false; DRV.on = false;
+    if (AF.stream) AF.stream.focus = null;
+    if (MI.cut.on) MI.cut.finish(true);
+    if (AF.mode === 'cctv' && AF.cctv) AF.cctv.close();
+    if (AF.minigame.open) AF.minigame.cancel();
+    AF.hud.meterCancel(); MI.clearBars('heist'); hushVoices();
+  };
   const doFail = (why) => {
-    H.failing = 'restore'; if (AF.hud.meterCancel) AF.hud.meterCancel(); H.lifting = false;
-    if (AF.minigame && AF.minigame.open) AF.minigame.cancel();
-    sfx('jg_fail'); setTimeout(() => sfx('v_failed'), 900); MI.shard('Mission failed', why || 'The job went sideways.', 'fail', 2800);
-    setTimeout(() => {
-      H.failing = false; if (!H.on) return;
+    H.failing = 'restore'; cancelAttempt();
+    sfx('jg_fail'); later(() => sfx('v_failed'), 900); MI.shard('Mission failed', why || 'The job went sideways.', 'fail', 2800);
+    later(() => {
       // the host restores and tells the crew ('rs', ordered before any later 'st'); a guest waits for that message
-      if (host()) { restore(H.cp, true); send({ op: 'rs', cp: H.cp }); }
-      setTimeout(() => radio(Math.random() < 0.5 ? 'vera.fail' : 'vera.fail2'), 1600);
+      if (host()) { restore(H.cp); send({ op: 'rs', cp: H.cp }); }
     }, AF.TEST ? 0 : 2600);
   };
   const resetWorld = (i) => {
@@ -750,7 +769,7 @@ try {
     if (AF.den && AF.den.setHatch) AF.den.setHatch(false);
     kitReset();
     H.took = {}; H.tray = false; H.busy = false; H.drilling = false; H.dealing = false; H.drillR = false; AF.PL.still = false;
-    H.mg = {}; H.crack = 0; H.cracker = -1; H.crackOn = false; H.siege = null; H.detHold = 0; H.pitHold = 0; H.laced = false; H.detT = 0; H.detGone = false; SN.zoo = SN.roof = 1; SN.said = {}; chaseClear();
+    H.crack = 0; H.cracker = -1; H.crackOn = false; H.siege = null; H.detHold = 0; H.pitHold = 0; H.laced = false; H.detT = 0; H.detGone = false; SN.zoo = SN.roof = 1; SN.said = {}; chaseClear();
     H.bankWave = null; H.tookBy = {}; H.loadout = false; H.exitT = 0; H.ccLeft = null;
     ccClear(); heliClear(); { const C0 = CB(); if (C0 && C0.jetMission) C0.jetMission(null); }
     if (S && S.carrying) S.carrying = null;
@@ -762,7 +781,7 @@ try {
   const outfit = () => {
     const i = H.i;
     if (i >= IDX.wheels && i <= IDX.cash) dress('night');
-    else if (i > IDX.uniform && i <= IDX.kitcut) dress('pilot');
+    else if ((i > IDX.uniform || (i === IDX.uniform && (H.got.uniform || mgDone('rail')))) && i <= IDX.kitcut) dress('pilot');
     else if (i >= IDX.escape) dress('night');
     else if (i <= IDX.uniforms || i > IDX.silascut) dress(null);
     const C = CB(); if (C && C.lend) { if (H.got.cache && i < IDX.fight) { C.lend('spistol', 60); if (i >= IDX.uniforms && i <= IDX.silascut && C.selectId) C.selectId('fists'); } }
@@ -770,15 +789,15 @@ try {
     // the loadout this checkpoint was reached with comes back (bought guns are saved anyway); the vault's loan stays a loan
     if (C && C.relend && H.cpGuns && H.cpGunsAt === H.cp) { C.relend(H.cpGuns); if (H.cpLoadout) H.loadout = true; if (i >= IDX.uniforms && i <= IDX.silascut && C.selectId) C.selectId('fists'); }
   };
-  const restore = (cp, failed) => {
-    const C = CPS[cp]; let i = IDX[C.step]; H.cp = cp;
-    hushVoices();
+  const restore = (cp) => {
+    const C = CPS[cp], i = IDX[C.step], failed = H.failing === 'restore';
+    cancelAttempt(); H.cp = cp; H.failing = false;
     resetWorld(i);
     H.got = {}; for (const k of C.got) H.got[k] = true;
     if (H.minigamesDone) for (const k of H.minigamesDone) H.got[k] = true;
     H.bags = [0, 1, 2, 3].map(() => !!C.cash);
     const at = C.at(), label = C.label;
-    if (host() && (C.cash || i >= IDX.wheels)) AF.time.set({ hours: i >= IDX.stash ? 1.5 : 0.2, paused: true });
+    if (host()) for (let j = i; j >= 0; j--) if (ST[j].time != null) { AF.time.set({ hours: ST[j].time, paused: true }); break; }
     resetPlanes();
     AF.health.heal(AF.health.max);
     // the roof watch the rifle took down stays down; the armoured car waits on Charter Street again
@@ -788,13 +807,15 @@ try {
     enter(i, true);
     H.wear = undefined; H.wears = [];   // re-dress for real, whatever the avatar wore when it went wrong
     outfit();
-    void failed;
+    if (failed) later(() => radio(Math.random() < 0.5 ? 'vera.fail' : 'vera.fail2'), 1600);
   };
-  const begin = () => {
+  const newRun = i => {
+    attempt++;
     const J = AF.jobs; if (J && J.cur) J.cur.end('You clock off \u2014 there\u2019s a bigger job tonight.');
     H.on = true; H.cp = 0; H.failing = false; H.got = {}; H.bags = [false, false, false, false]; H.wears = []; H.mg = {}; H.minigamesDone = new Set(); H.cpGuns = null; H.cpGunsAt = -1;
-    resetWorld(0); veraBlip(); sfx('jg_start'); enter(0, false);
+    resetWorld(i); veraBlip(); sfx('jg_start');
   };
+  const begin = () => { newRun(0); enter(0, false); };
   const start = () => {
     if (H.on) return;
     if (wanted()) { sfx('ui_alert'); MI.shard('Wanted', 'Lose the police first \u2014 Vera won\u2019t talk business with heat on you', 'info', 2800); return; }
@@ -804,10 +825,7 @@ try {
   };
   const end = (ok, quiet) => {
     if (!H.on) return;
-    H.on = false; H.i = -1; H.failing = false; H.after = null; H.later = null; H.cutting = false; hushVoices();
-    if (MI.cut.on) MI.cut.finish(true);
-    if (AF.mode === 'cctv' && AF.cctv) AF.cctv.close();
-    if (AF.minigame && AF.minigame.open) AF.minigame.cancel();
+    H.on = false; H.i = -1; H.failing = false; cancelAttempt();
     const C = CB(); if (C) { C.clearGoons(); if (C.unlend) C.unlend(); if (C.armor) C.armor(0, 'heist'); if (ok) C.clearWanted('Corsair Key keeps its secrets. The police lose the trail.'); }
     scene('none'); if (S) S.activate(null); if (HB && HB.ready) { HB.reset(); HB.night(false); }
     if (AF.den) { if (AF.den.setHatch) AF.den.setHatch(false); if (AF.den.setDrain) AF.den.setDrain(false); }
@@ -815,7 +833,6 @@ try {
     if (HB && HB.roof) HB.roof(false);
     kitReset(); DRV.on = false; veraTo({ x: A.vera.x, y: A.vera.y, z: A.vera.z, yaw: A.veraYaw });
     if (H.vcar) { H.vcar.temp = true; H.vcar.mission = false; H.vcar = null; }
-    if (AF.hud.meterCancel) AF.hud.meterCancel(); H.lifting = false;
     if (LN() && LN().openStaff) LN().openStaff(false);
     if (H.car) { H.car.temp = true; H.car.mission = false; H.car = null; }
     if (H.ride) { H.ride.temp = true; H.ride.mission = false; H.ride = null; }
@@ -826,9 +843,9 @@ try {
     if (host()) AF.time.set({ paused: false });
     if (ok) {
       H.runs++; AF.money.add(H.pay); AF.saveSoon();
-      sfx('jg_win'); setTimeout(() => sfx('v_complete'), 1300); MI.shard('Heist passed', 'The Harbour Trust Job \u00b7 your cut ' + AF.cash(H.pay), 'pass', 7000);
-      setTimeout(() => note('Silas\u2019s Cub by the hangar is yours to borrow. Fly home whenever you like.', 'ok'), 3500);
-      if (AF.save.wear && !AF.TEST && !AF.save.wear.includes('uniform:pilot')) { AF.save.wear.push('uniform:pilot'); AF.saveSoon(); setTimeout(() => note('You kept a pilot\u2019s uniform \u2014 wear it from your wardrobe and Westgate\u2019s crew gate opens for you.', 'ok'), 8000); }
+      sfx('jg_win'); later(() => sfx('v_complete'), 1300); MI.shard('Heist passed', 'The Harbour Trust Job \u00b7 your cut ' + AF.cash(H.pay), 'pass', 7000);
+      later(() => note('Silas\u2019s Cub by the hangar is yours to borrow. Fly home whenever you like.', 'ok'), 3500);
+      if (AF.save.wear && !AF.TEST && !AF.save.wear.includes('uniform:pilot')) { AF.save.wear.push('uniform:pilot'); AF.saveSoon(); later(() => note('You kept a pilot\u2019s uniform \u2014 wear it from your wardrobe and Westgate\u2019s crew gate opens for you.', 'ok'), 8000); }
     } else if (!quiet) note('The job is off. Vera will be at the Blue Heron if you change your mind.', 'warn');
     veraBlip(); music();
     AF.emit('heist', H);
@@ -854,9 +871,7 @@ try {
     if (!H.on || H.failing) return;
     if (!host()) { send({ op: 'skip', i: H.i }, 0); return; }
     const s = ST[H.i]; if (!s) return;
-    if (MI.cut.on) MI.cut.finish(true);
-    if (AF.minigame && AF.minigame.open) AF.minigame.cancel();
-    if (AF.hud.meterCancel) AF.hud.meterCancel(); H.lifting = false; H.busy = false;
+    cancelAttempt();
     const C = CB(); if (C) { C.clearWanted(); if (s.id === 'fight' || s.id === 'ambush') C.clearGoons(); if (s.id === 'jets' && C.jetMission) C.jetMission(null); }
     for (const k of SKIPGOT[s.id] || []) setGot(k);
     if (s.id === 'cash') for (let k = 0; k < 4; k++) if (!H.bags[k]) bag(k);
@@ -876,7 +891,7 @@ try {
   // ---------------------------------------------------------------- everyone does their own part: a padlock each on the grille, a uniform each
   // off the rail, a licence each from Ezra (the arms cache and the night's role jobs are the exceptions). The shared fact (got) lands once
   // every member of the crew has done theirs; the host decides.
-  const crewSlots = () => (online() ? [0, ...N.peers.keys()] : [0]);
+  const crewSlots = () => (online() ? [mySlot(), ...N.peers.keys()] : [0]);
   const MGF = { grille: 'grille', rail: 'uniform', papers: 'papers' };
   const mgDone = (k, slot = mySlot()) => !!(H.mg && H.mg[k] && H.mg[k].has(slot));
   const mgCount = (k) => crewSlots().filter((s) => mgDone(k, s)).length;
@@ -900,7 +915,6 @@ try {
     if (k === 'hacked') { radio('kestrel.in'); note('Kestrel tablet unlocked for the whole crew \u2014 open it for the bank\u2019s cameras, lights and locks.', 'ok'); }
     if (k === 'hatch') { radio('kestrel.hatch'); if (HB) HB.door('bulkhead', true); }
     if (k === 'exit') { radio('kestrel.exit'); if (HB && HB.exit) HB.exit(true); }
-    if (k === 'lasersOff' && HB && HB.killLasers) HB.killLasers();
     if (k === 'wheels') radio('vera.drop');
     if (k === 'crate') { sfx('zip_bag'); if (HS.props.armyCrate) HS.props.armyCrate.visible = false; note('The crate of seeker launchers is in the car.', 'ok'); }
     if (k === 'drop') { sfx('zip_bag'); H.got.launchers = true; if (HS.props.dropCrate) HS.props.dropCrate.visible = true; note('Crate stashed by the fence. Now for Moretti\u2019s armoured car.', 'ok'); }
@@ -915,15 +929,15 @@ try {
   const pickGrille = () => {
     if (H.got.grille || H.busy || mgDone('grille')) return;
     H.busy = true; sfx('click_metal');
-    play('lockpick', { title: crewN() > 1 ? 'Kovac\u2019s night grille \u00b7 your padlock' : 'Kovac\u2019s night grille', sub: crewN() > 1 ? 'A padlock for each of you \u2014 pick yours before the beat cop comes round' : 'A padlock on the shop door \u2014 pick it before the beat cop comes round', diff: 0.35, time: 45 })
-      .then((r) => { H.busy = false; if (r && r.ok && is('uniform')) { mgMark('grille', mySlot()); if (!H.got.grille) note('Your padlock is off \u2014 the crew picks the rest' + mgTag('grille') + '.', 'ok'); } });
+    play('lockpick', { title: crewN() > 1 ? 'Kovac\u2019s night grille \u00b7 your padlock' : 'Kovac\u2019s night grille', sub: crewN() > 1 ? 'A padlock for each of you \u2014 pick yours before the beat cop comes round' : 'A padlock on the shop door \u2014 pick it before the beat cop comes round', diff: 0.35, time: 45 },
+      (r) => { H.busy = false; if (r && r.ok && is('uniform')) { mgMark('grille', mySlot()); if (!H.got.grille) note('Your padlock is off \u2014 the crew picks the rest' + mgTag('grille') + '.', 'ok'); } });
   };
   const ezraPapers = () => {
     const n = HS.npc.ezra; if (H.got.papers || H.busy || mgDone('papers')) return;
     H.busy = true; speak('ezra.e1', n);
-    setTimeout(() => {
+    later(() => {
       speak('ezra.e2', n);
-      play('stamp', { title: 'Forging your pilot\u2019s licence', sub: 'Ezra Quill \u00b7 Harbour Stationers', diff: 0.4 }).then((r) => {
+      play('stamp', { title: 'Forging your pilot\u2019s licence', sub: 'Ezra Quill \u00b7 Harbour Stationers', diff: 0.4 }, (r) => {
         H.busy = false;
         if (r && r.ok) { speak('ezra.done', n); mgMark('papers', mySlot()); if (!H.got.papers) note('Your licence is done \u2014 Ezra still has the others to forge' + mgTag('papers') + '.', 'ok'); } else if (!(r && r.cancelled)) speak('ezra.fail', n);
       });
@@ -933,7 +947,7 @@ try {
     const n = HS.npc.gate; if (H.got.cleared) return;
     if (H.wear !== 'pilot' || !H.got.papers) { speak('gate.no', n); return; }
     speak('gate.g1', n);
-    setTimeout(() => { speak('gate.g2', n); setGot('cleared'); }, AF.TEST ? 0 : 2400);
+    later(() => { speak('gate.g2', n); setGot('cleared'); }, AF.TEST ? 0 : 2400);
   };
 
   // ---------------------------------------------------------------- act II: the stash maze, the siege at the cache, the cove, the chase
@@ -946,7 +960,7 @@ try {
     if (H.crackOn && H.cracker >= 0 && H.cracker !== mySlot()) { note('Someone is already on the locks \u2014 cover them!', 'warn'); return; }
     H.busy = true; H.cracker = mySlot(); H.crackOn = true; send({ op: 'crack', on: 1 }); if (host()) siegeStart();
     const k = Math.min(CRACK_N - 1, H.crack); sfx('click_metal');
-    play('lockpick', { title: 'The Moretti arms cache \u00b7 lock ' + (k + 1) + ' of ' + CRACK_N, sub: crewN() > 1 ? 'The crate was wired \u2014 your crew holds them off while you work' : 'They\u2019re coming \u2014 Esc puts the picks down so you can fight', diff: 0.45 + k * 0.08, time: 75 }).then((r) => {
+    play('lockpick', { title: 'The Moretti arms cache \u00b7 lock ' + (k + 1) + ' of ' + CRACK_N, sub: crewN() > 1 ? 'The crate was wired \u2014 your crew holds them off while you work' : 'They\u2019re coming \u2014 Esc puts the picks down so you can fight', diff: 0.45 + k * 0.08, time: 75 }, (r) => {
       H.busy = false; H.crackOn = false; send({ op: 'crack', on: 0 });
       if (!is('cache') || H.got.cache || !(r && r.ok)) return;
       const n = Math.max(H.crack, k + 1); H.crack = n; sfx('latch'); send({ op: 'crackp', n });
@@ -1222,10 +1236,10 @@ try {
   const takeTable = () => {
     if (H.dealing || myStingRole() !== 'dealer') return;
     H.dealing = true; send({ op: 'table' }); HS.showNpc('celeste', false);
-    speak('pit.relieve', HS.npc.pit); setTimeout(() => speak('prescott.greet', HS.npc.prescott), 1800);
+    speak('pit.relieve', HS.npc.pit); later(() => speak('prescott.greet', HS.npc.prescott), 1800);
     AF.PL.still = true;
     play('deal', { title: 'Baccarat \u00b7 Mr Prescott', sub: 'Deal clean \u2014 or slip him a rotten hand when the drink arrives', diff: 0.5, noCatch: true, hands: 999, need: 999,
-      onBad: () => { if (is('sting')) anger(7); }, onSloppy: () => { if (is('sting')) strike(); } }).then(() => { H.dealing = false; AF.PL.still = false; });
+      onBad: () => { if (is('sting')) anger(7); }, onSloppy: () => { if (is('sting')) strike(); } }, () => { H.dealing = false; AF.PL.still = false; });
   };
   const serve = () => {
     const n = HS.npc.prescott; if (!n || myStingRole() !== 'waiter' || !H.tray || H.lifting || H.got.key) return;
@@ -1244,7 +1258,7 @@ try {
     if (H.busy) return;
     if (H.got.hacked) { openCams(); return; }
     H.busy = true; radio('kestrel.auth');
-    play('signal', { title: 'Kestrel Systems \u00b7 authentication', sub: 'Match the carrier to slip past the handshake', diff: 0.55, time: 50 }).then((r) => {
+    play('signal', { title: 'Kestrel Systems \u00b7 authentication', sub: 'Match the carrier to slip past the handshake', diff: 0.55, time: 50 }, (r) => {
       H.busy = false;
       if (r && r.ok) setGot('hacked'); else if (!(r && r.cancelled)) radio('kestrel.fail');
     });
@@ -1252,7 +1266,7 @@ try {
   const lockOn = (remote) => { H.lockT = LOCK; if (!remote) send({ op: 'lock' }); radio('kestrel.lock'); };
   const LASERS_OFF = { label: 'Lasers', value: 'off', ok: true };
   // the hacker's shutdown is permanent for the night: no beams drawn, no damage, no alarm (HB.killLasers + H.got.lasersOff)
-  const cutLasers = (remote) => { if (H.got.lasersOff) return; if (HB) { if (HB.killLasers) HB.killLasers(); else HB.cutLasers(8); } H.got.lasersOff = true; if (!remote) send({ op: 'laser' }); radio('kestrel.laser'); applyNight(); };
+  const cutLasers = (remote) => { if (H.got.lasersOff) return; setGot('lasersOff', true); if (!remote) send({ op: 'laser' }); radio('kestrel.laser'); };
   const camActions = () => {
     const out = [];
     if (!isAny(BANK) && !is('roofclear') && !is('escape')) return out;
@@ -1295,7 +1309,7 @@ try {
     if (!H.got.hacked) { note('A Kestrel keypad. Without the hack it won\u2019t take a code.', 'warn'); return; }
 
     if (H.busy) return; H.busy = true;
-    play('keypad', { title: 'Roof door keypad', sub: 'Kestrel shows you the worn keys', diff: 0.35 }).then((r) => { H.busy = false; if (r && r.ok) setGot('hatch'); });
+    play('keypad', { title: 'Roof door keypad', sub: 'Kestrel shows you the worn keys', diff: 0.35 }, (r) => { H.busy = false; if (r && r.ok) setGot('hatch'); });
   };
   const KEYN = ['north', 'south'];
   const grip = (k, remote) => {
@@ -1308,7 +1322,7 @@ try {
   const drill = () => {
     if (H.drilling || H.got.cage || !is('drill')) return;
     H.drilling = true; send({ op: 'drill', on: 1 });
-    play('drill', { title: 'Diamond-core drill', sub: 'Keep the pressure in the green \u2014 an overheating bit screams', diff: 0.5, time: 30 }).then((r) => {
+    play('drill', { title: 'Diamond-core drill', sub: 'Keep the pressure in the green \u2014 an overheating bit screams', diff: 0.5, time: 30 }, (r) => {
       H.drilling = false; send({ op: 'drill', on: 0 });
       if (r && r.ok) setGot('cage'); else if (!(r && r.cancelled)) note('The bit jammed. Set it up again.', 'warn');
     });
@@ -1929,7 +1943,7 @@ try {
     // the exit door's local panel: the hacker's job; anyone may use it solo, or 20 s after the last bag if the hacker is gone
     if (HB.spots.exitPad) { const E = HB.spots.exitPad; add({ x: E.x, y: E.y + 0.8, z: E.z, r: 1.4, label: 'Override the exit door',
       can: () => walkOk() && (is('cash') || is('escape')) && H.bags.every(Boolean) && !H.got.exit,
-      act: () => { if (H.busy) return; H.busy = true; play('keypad', { title: 'Exit door', sub: 'Kestrel override', diff: 0.4 }).then((r) => { H.busy = false; if (r && r.ok) setGot('exit'); }); } }); }
+      act: () => { if (H.busy) return; H.busy = true; play('keypad', { title: 'Exit door', sub: 'Kestrel override', diff: 0.4 }, (r) => { H.busy = false; if (r && r.ok) setGot('exit'); }); } }); }
     // vault armoury: loaned guns + vest for holding the vault while the drill runs; returned (unlend / armor 0) when the job ends
     if (HB.spots.loadout) { const L = HB.spots.loadout; add({ x: L.x, y: L.y + 0.8, z: L.z, r: 1.4, label: 'Take the vault guns and vest',
       can: () => walkOk() && (is('lasers') || is('drill') || is('cash')) && !!H.got.gate && !H.loadout,
@@ -2072,7 +2086,8 @@ try {
         case 'go': if (host() && !H.on) start(); break;
         case 'st':
           if (!fromHost || host() || !int(m.i, 0, ST.length - 1) || !int(m.cp, 0, CPS.length - 1)) break;
-          if (!H.on) { H.on = true; H.failing = false; H.got = {}; H.bags = [false, false, false, false]; resetWorld(m.i); veraBlip(); sfx('jg_start'); }
+          if (!H.on) newRun(m.i);
+          else if (m.sk === 1 && m.i !== H.i) cancelAttempt();
           H.cp = m.cp;
           adoptGot(m.g); if (m.i !== H.i) { enter(m.i, m.r === 1); if (m.sk === 1) skipMove(); } break;
         case 'done': if (host() && int(m.i, 0, ST.length - 1) && !ST[m.i].hostOnly) advance(m.i); break;
@@ -2093,7 +2108,7 @@ try {
           if (!H.tookBy) H.tookBy = {};
           if (H.took[m.k] && H.tookBy[m.k] != null && H.tookBy[m.k] !== from) break;   // first taker keeps it
           H.took[m.k] = true; H.tookBy[m.k] = from; break;
-        case 'mg': if (H.on && typeof m.k === 'string' && MGF[m.k] && int(from, 0, 3)) mgMark(m.k, from, true); break;
+        case 'mg': if (H.on && typeof m.k === 'string' && Object.hasOwn(MGF, m.k) && int(from, 0, 3)) mgMark(m.k, from, true); break;
         case 'crack': if (H.on && is('cache') && int(from, 0, 3)) { if (m.on === 1) { H.cracker = from; H.crackOn = true; if (host()) siegeStart(); } else if (H.cracker === from) H.crackOn = false; } break;
         case 'crackp': if (H.on && is('cache') && int(m.n, 0, 3) && m.n > H.crack) { H.crack = m.n; if (m.n >= CRACK_N && host()) setGot('cache'); } break;
         case 'ch': if (fromHost && !host() && Array.isArray(m.s) && m.s.length <= 8) chaseIngest(m.s); break;
@@ -2119,8 +2134,53 @@ try {
       }
     });
     N.on('join', (p) => { if (host() && H.on && p && Number.isInteger(p.slot)) send({ op: 'st', i: H.i, cp: H.cp, g: gotList() }, p.slot); if (sheetOpen) AF.shop.refresh(); });
-    N.on('left', () => { if (sheetOpen) AF.shop.refresh(); if (H.on && crewN() < NEED) note('Your partner left the crew. You can still finish \u2014 every step has a way through alone.', 'warn'); });
-    N.on('end', () => { if (sheetOpen) AF.shop.refresh(); if (H.on) note('The crew split up. You\u2019re on your own now \u2014 finish the job, or call it off from the pause menu.', 'warn'); });
+    const dropSlot = slot => {
+      for (const k in MGF) H.mg[k]?.delete(slot);
+      H.wears[slot] = null;
+      if (H.cracker === slot) { H.cracker = -1; H.crackOn = false; }
+      for (const k in H.tookBy) if (H.tookBy[k] === slot) { delete H.tookBy[k]; delete H.took[k]; }
+    };
+    const coverUniform = lostRole => {
+      if (H.i < IDX.uniforms || H.i > IDX.sting || H.failing) return;
+      // Hand a missing role to a spare officer. Alone, only the waiter is essential.
+      if (crewN() < 2) {
+        if (H.dealing) AF.minigame.cancel();
+        delete H.took.dealer; delete H.tookBy.dealer;
+        if (!H.took.waiter && lostRole !== 'waiter' && is('uniforms')) { dress(null); return; }
+        H.took.waiter = true; H.tookBy.waiter = 0; dress('waiter');
+      } else if (lostRole || secTaken() > crewN() - 2) {
+        const spare = Object.keys(H.tookBy).filter(k => k.startsWith('sec')).sort()[0];
+        if (!spare) return;
+        const slot = H.tookBy[spare];
+        delete H.took[spare]; delete H.tookBy[spare];
+        if (lostRole) { H.took[lostRole] = true; H.tookBy[lostRole] = slot; }
+        if (slot === mySlot()) dress(lostRole);
+      }
+    };
+    N.on('left', p => {
+      if (sheetOpen) AF.shop.refresh();
+      if (!H.on) return;
+      const lostRole = H.tookBy.waiter === p.slot ? 'waiter' : H.tookBy.dealer === p.slot ? 'dealer' : null;
+      dropSlot(p.slot); coverUniform(lostRole);
+      if (crewN() < NEED) {
+        note('Your partner left the crew. You can still finish \u2014 every step has a way through alone.', 'warn');
+      }
+    });
+    N.on('end', (_, previousSlot) => {
+      if (sheetOpen) AF.shop.refresh();
+      if (!H.on) return;
+      const lostRole = H.took.waiter && H.tookBy.waiter !== previousSlot ? 'waiter' : null;
+      for (let s = 0; s < 4; s++) if (s !== previousSlot) dropSlot(s);
+      if (previousSlot > 0) {
+        for (const k in MGF) if (H.mg[k]?.delete(previousSlot)) H.mg[k].add(0);
+        if (H.cracker === previousSlot) H.cracker = 0;
+        for (const k in H.tookBy) if (H.tookBy[k] === previousSlot) H.tookBy[k] = 0;
+        H.wears = [H.wear];
+      }
+      coverUniform(lostRole);
+      if (H.failing) restore(H.cp);
+      note('The crew split up. You\u2019re on your own now \u2014 finish the job, or call it off from the pause menu.', 'warn');
+    });
   }
   AF.on('died', (src) => { if (H.on && !H.failing) fail(src === 'crash' ? 'The plane went down.' : (AF.friends.current ? AF.friends.current.name : 'Someone') + ' was knocked out.'); });
   AF.respawnAt = () => { if (!H.on) return null; const at = spotFor(CPS[H.cp].at()); return at ? { label: CPS[H.cp].label, x: at.x, y: at.y, z: at.z, yaw: at.yaw || 0 } : null; };
@@ -2134,9 +2194,9 @@ try {
     else if (e.type === 'alarm') { for (let i = RQ.length - 1; i >= 0; i--) if (RQ[i].id === 'vera.nice') RQ.splice(i, 1); }
     else if ((e.type === 'reflexOk' || (e.type === 'ko' && Math.random() < 0.35)) && AF.clock.t - niceT > 20) {
       niceT = AF.clock.t; const z = S && S.zone;
-      setTimeout(() => { if (S && S.zone === z && quietNow()) radio('vera.nice', false, quietNow); }, 1400);
+      later(() => { if (S && S.zone === z && quietNow()) radio('vera.nice', false, quietNow); }, 1400);
     }
-    if (e.type === 'ko' && e.zone === 'queen' && AF.clock.t - bodyT > 40) { bodyT = AF.clock.t; setTimeout(() => radio('vera.bodies', false, () => H.on && S.zone && S.zone.id === 'queen' && S.zone.guards.some((g) => g.down && !g.hid && g.carrier < 0)), 2600); }
+    if (e.type === 'ko' && e.zone === 'queen' && AF.clock.t - bodyT > 40) { bodyT = AF.clock.t; later(() => radio('vera.bodies', false, () => H.on && S.zone && S.zone.id === 'queen' && S.zone.guards.some((g) => g.down && !g.hid && g.carrier < 0)), 2600); }
   });
   // the liner: a passenger hit where security can see it is violence on board (the alarm, the job fails)
   const onWalker = (a, kind, fx, fz, info) => {
@@ -2211,7 +2271,7 @@ try {
     ccGuestFx(dt);
     chaseTick(dt, tw);
     if (H.anger > 0 && (H.anger -= dt) <= 0) { H.anger = 0; const n = HS.npc.prescott; if (n) n.yaw = A.prescott.yaw || 0; }
-    if (is('sting') && !H.dealing && !H.drillR && (crewN() < 2 || !H.took.dealer)) { if ((natT += dt) > 24) { natT = 0; speak('dealer.hand', HS.npc.celeste); setTimeout(() => { if (is('sting')) anger(4.8, true); }, 1200); } } else natT = 0;
+    if (is('sting') && !H.dealing && !H.drillR && (crewN() < 2 || !H.took.dealer)) { if ((natT += dt) > 24) { natT = 0; speak('dealer.hand', HS.npc.celeste); later(() => { if (is('sting')) anger(4.8, true); }, 1200); } } else natT = 0;
     if (H.lockT > 0) H.lockT -= dt;
     for (let k = 0; k < 2; k++) if (H.grip[k] > 0 && (H.grip[k] -= dt) <= 0) { H.grip[k] = 0; if (is('keys') && !H.got.gate) note('The ' + KEYN[k] + ' key springs back \u2014 they have to turn together.', 'warn'); }
     // no papers, no plane: Westgate calls the police on a crew that skips the gate
@@ -2233,7 +2293,7 @@ try {
     const R = H.roadblock;
     if (R && !R.blown && inCar() && dist(me(), R) < 55) {
       R.blown = true; radio('vera.g3', true);
-      setTimeout(() => { const C = CB(); for (const c of R.cars) if (!c.dead) { AF.fx.boom(c.x, c.y + 0.5, c.z, 1); if (C) C.dmgCar(c, 999); } if (AF.camfx) AF.camfx.shake(0.04, 0.8); }, 900);
+      later(() => { const C = CB(); for (const c of R.cars) if (!c.dead) { AF.fx.boom(c.x, c.y + 0.5, c.z, 1); if (C) C.dmgCar(c, 999); } if (AF.camfx) AF.camfx.shake(0.04, 0.8); }, 900);
     }
     if (is('away') && !H.flag.water && dist(me(), A.keyStrip) < 2400) { H.flag.water = true; const C = CB(); if (C && C.stars) C.clearWanted('Out over open water \u2014 the police lose your trail.'); }
     if (s.cut ? cutDone() : s.done()) { if (wantedHold()) wantedNag(); else complete(); }
@@ -2289,7 +2349,12 @@ try {
         if (H.i === IDX.door) tablet = camActions().some((a) => /roof door/i.test(a.label));
         if (H.i === IDX.keys) {
           grip(0, true); keysLocked = keysLocked || !(H.grip[0] > 0); lockOn(true); grip(0, true); grip(1, true); keysOk = !!H.got.gate;
-          if (!restored) { restored = true; restore(H.cp); restored = H.i === IDX.roofclear && !!H.got.hacked && HB.roofGuards(true).every((g) => g.down); H.grip[0] = H.grip[1] = 0; continue; }
+        }
+        if (H.i === IDX.lasers && !restored) {
+          cutLasers(true); restore(H.cp);
+          restored = H.i === IDX.roofclear && !!H.got.hacked && H.got.lasersOff && HB.lasersOff && HB.roofGuards(true).every((g) => g.down);
+          if (!restored) break;
+          continue;
         }
         if (H.i === IDX.cash) for (let k = 0; k < 4; k++) bag(k, true);
         if (H.i === IDX.escape && !H.got.exit) { exitShut = !(HB.exitOpen && HB.exitOpen()); setGot('exit'); exitOpen = !!(HB.exitOpen && HB.exitOpen()); }

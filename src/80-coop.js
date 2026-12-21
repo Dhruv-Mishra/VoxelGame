@@ -524,7 +524,7 @@ try {
   // the chase camera + first-person eye of the current seat
   const rideCam = (v) => {
     const k = PR.kind, plane = k === VK_PLANE, big = v.type && v.type.big, e = PR.eye;
-    if (plane) { e[0] = 0; e[1] = v.G ? v.G.h * 0.62 : 2; e[2] = 0; }
+    if (plane) v.G.eye.toArray(e);
     else { const l = seatOf(v, k, PR.seat); e[0] = l[0]; e[1] = l[1] + (k === VK_SKI ? 1.55 : k === VK_CAR && !isBike(v) ? 1.57 : 1.42); e[2] = l[2] + 0.1; }
     PR.chase.set({ dist: plane ? 9 + (v.G ? v.G.halfL * 1.3 : 6) : big ? 13 : k === VK_SKI ? 6.4 : 8.5, height: plane ? 2.5 : 1.3 + (big ? 1.2 : 0), shadow: plane ? 90 : 60, eye: e });
   };
@@ -561,7 +561,7 @@ try {
       P.x = P.body.x = S.x; P.y = P.body.y = S.y; P.z = P.body.z = S.z;
     } else { AF.PL.seat = null; P.x = P.body.x = v.x; P.y = P.body.y = v.y; P.z = P.body.z = v.z; }
     P.body.vy = 0;
-    PR.chase.update(dt, v.x, v.y, v.z, v.yaw, PR.kind === VK_PLANE ? 0 : v.pitch || 0, v.roll || 0);
+    PR.chase.update(dt, v.x, v.y, v.z, v.yaw, PR.kind === VK_PLANE ? -v.pitch : v.pitch || 0, v.roll || 0);
     AF.Vehicle.hud(v.v || 0, v.name, ' \u00b7 ' + seatName(v, PR.seat));
   };
   // out beside your own seat (its side of the car, its row; the other side if that one is blocked); off a jet ski anywhere: a beach
@@ -730,6 +730,7 @@ try {
     const r = RP.get(from); if (!r) return;
     const B = AF.friends.byId;
     if (typeof m.friend === 'string' && Object.hasOwn(B, m.friend) && m.friend !== r.peer.friend) { hideNpc(r.peer.friend, false); r.peer.friend = m.friend; r.peer.name = B[m.friend].name; hideNpc(m.friend, true); }
+    if (B[r.peer.friend].custom && AF.friends.validName(m.name)) r.peer.name = m.name;
     r.peer.look = N.cleanLook(m.look, B[r.peer.friend].look);
   });
   N.on('pvp', (m, from) => { if (from === 0 && N.role === 'guest') { C.pvp = !!m.on; if (CB) CB.pvp = C.pvp; toast(C.pvp ? 'Friendly fire is ON.' : 'Friendly fire is off.'); } });
@@ -770,8 +771,8 @@ try {
   });
   const myLook = (id) => (AF.save && AF.save.looks && AF.save.looks[id]) || (AF.friends.byId[id] && AF.friends.byId[id].look);
   N.hello = () => {
-    const id = AF.friends.current ? AF.friends.current.id : AF.ui.pick && AF.ui.pick(), F = AF.friends.byId[id];
-    return { name: F ? F.name : 'Friend', friend: id, look: AF.friends.current ? AF.player.look : myLook(id), x: N.mine.x, z: N.mine.z };
+    const picking = AF.ui.titleOpen(), id = picking ? AF.ui.pick() : AF.friends.current?.id, F = AF.friends.byId[id];
+    return { name: F ? F.name : 'Friend', friend: id, look: picking ? myLook(id) : AF.player.look, x: N.mine.x, z: N.mine.z };
   };
   N.welcomeExtra = () => {
     const m = AF.player.mesh ? AF.player.mesh.position : AF.player, B = AF.time.base;
@@ -779,7 +780,7 @@ try {
       traffic: AF.vehicles && AF.vehicles.trafficSave ? AF.vehicles.trafficSave() : null };
   };
   let lookT = 0;
-  const sendLook = () => { if (N.live() && AF.friends.current) N.send('look', { friend: AF.friends.current.id, look: AF.player.look }); };
+  const sendLook = () => { if (N.live() && AF.friends.current) N.send('look', { friend: AF.friends.current.id, name: AF.friends.current.name, look: AF.player.look }); };
   AF.on('look', () => { lookT = 0.5; });
   AF.on('friend', () => { lookT = 0.5; for (const r of RP.values()) hideNpc(r.peer.friend, true); });
   C.setPvp = (on) => { if (N.role !== 'host') return; C.pvp = !!on; if (CB) CB.pvp = C.pvp; N.send('pvp', { on: C.pvp }); };
@@ -850,7 +851,7 @@ try {
   #ui .coop-m .acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
   @media (orientation:landscape) and (max-height:560px){#ui #t-title .coop-t{grid-column:2}}`;
   document.head.appendChild(css);
-  const title = document.querySelector('#t-title .modal');
+  const title = document.querySelector('#t-title .picker');
   const T = document.createElement('div'); T.className = 'coop-t';
   T.innerHTML = '<div class="two"><button class="btn" data-c="host">Host co-op</button><button class="btn" data-c="join">Join co-op</button></div><div class="jn hide"><input class="code" maxlength="6" placeholder="CODE" autocomplete="off" spellcheck="false" aria-label="Lobby code"><button class="btn primary" data-c="go">Join</button></div><div class="st"></div>';
   if (title) title.appendChild(T);

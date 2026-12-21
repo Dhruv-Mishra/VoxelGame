@@ -24,36 +24,53 @@ try {
   #ui .btn.primary{background:var(--accent);color:#112723;font-weight:600}
   #ui kbd{display:inline-block;min-width:16px;padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.1);font:500 11px var(--font);text-align:center}
   #ui .hide{display:none!important}
-  #ui #t-title{position:absolute;inset:0;display:flex;flex-direction:column;align-items:flex-end;justify-content:center;padding:max(24px,4vh) max(28px,5vw) max(20px,env(safe-area-inset-bottom));pointer-events:none;background:none;transition:opacity .6s}
-  #ui #t-title:before{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,rgba(5,10,16,0) 30%,rgba(5,10,16,.5) 100%),linear-gradient(0deg,rgba(5,10,16,.55),rgba(5,10,16,0) 34%),linear-gradient(180deg,rgba(5,10,16,.45),rgba(5,10,16,0) 26%)}
+  #ui #t-title{position:absolute;inset:0;display:grid;grid-template-rows:auto minmax(0,1fr);justify-items:center;align-items:center;gap:18px;padding:max(4vh,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(4vh,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));background:linear-gradient(180deg,#04192488,transparent 35%,#02151faa);transition:opacity .4s}
   #ui #t-title .fade{position:absolute;inset:0;background:#04080d;opacity:1;transition:opacity .45s ease;pointer-events:none}
   #ui #t-title.out{opacity:0}
-  #ui #t-title .logo{position:absolute;z-index:1;top:max(4vh,18px);left:max(28px,5vw);text-align:left}
-  #ui #t-title h1{margin:0;font:400 46px/1.1 Limelight,Georgia,serif;color:var(--ink)}
-  #ui #t-title .sub{margin-top:8px;color:var(--dim);font-size:13px}
-  #ui #t-title .modal{pointer-events:auto;width:min(380px,92vw);max-height:100%;padding:16px 16px 20px;display:flex;flex-direction:column;align-items:center;gap:6px;position:relative;z-index:0;overflow:hidden;background:none;border:1px solid rgba(255,255,255,.12);border-radius:22px;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:0 18px 50px rgba(0,0,0,.3);animation:uiIn .18s ease}
-  #ui #t-title .q{font-size:12px;color:var(--dim);text-align:center}
-  #ui #t-title .stage{position:relative;z-index:-1;width:100%;height:min(42vh,340px);min-height:190px;margin:6px 0 4px;border-radius:16px;overflow:visible;background:none;cursor:grab;touch-action:none;box-shadow:0 0 0 900px rgba(10,16,24,.5)}
-  #ui #t-title .arr{position:absolute;top:50%;transform:translateY(-50%);width:36px;height:36px;border-radius:50%;background:var(--bg);font-size:26px;line-height:1;display:grid;place-items:center;color:var(--ink);transition:background .18s}
-  #ui #t-title .arr:hover{background:rgba(255,255,255,.16)}
-  #ui #t-title .arr.l{left:10px} #ui #t-title .arr.r{right:10px}
-  #ui #t-title .cnt{position:absolute;right:12px;top:10px;font-size:11px;color:var(--dim)}
-  #ui #t-title .n{font-size:24px;font-weight:600;color:var(--ink);text-align:center}
-  #ui #t-title .tg{font-size:11px;color:var(--accent);text-align:center}
-  #ui #t-title .d{color:var(--ink);opacity:.85;font-size:14px;text-align:center;min-height:38px;max-width:420px}
-  #ui #t-title .dots{display:flex;gap:7px;margin:6px 0 10px}
-  #ui #t-title .dots button{width:9px;height:9px;border-radius:50%;background:rgba(255,255,255,.22);padding:0}
-  #ui #t-title .dots button.on{background:var(--accent)}
-  #ui #t-title .go{padding:11px 24px;font-size:14px;display:inline-flex;align-items:center;gap:10px;border-radius:999px}
-  #ui #t-title .go .ic{font-size:11px}
-  @media (orientation:portrait) and (max-width:760px){#ui #t-title{align-items:center;justify-content:flex-end;padding-top:max(88px,12vh)} #ui #t-title .logo{left:0;right:0;text-align:center} #ui #t-title:before{background:linear-gradient(0deg,rgba(5,10,16,.7),rgba(5,10,16,0) 60%),linear-gradient(180deg,rgba(5,10,16,.5),rgba(5,10,16,0) 25%)}}
-  @media (orientation:landscape) and (max-height:560px){
-    #ui #t-title{padding:10px max(14px,env(safe-area-inset-right)) 10px max(14px,env(safe-area-inset-left));align-items:flex-end}
-    #ui #t-title .logo{top:12px;left:max(18px,env(safe-area-inset-left))} #ui #t-title h1{font-size:22px} #ui #t-title .sub{display:none}
-    #ui #t-title .modal{display:grid;grid-template-columns:minmax(150px,44%) 1fr;grid-template-rows:auto auto auto 1fr auto auto;column-gap:14px;row-gap:2px;width:min(640px,72vw);max-height:calc(100vh - 20px);padding:10px 12px;align-items:center}
-    #ui #t-title .modal>.stage{grid-column:1;grid-row:1/7;height:calc(100vh - 42px);max-height:320px;min-height:0;margin:0}
-    #ui #t-title .modal>:not(.stage){grid-column:2;justify-self:center}
-    #ui #t-title .q{grid-row:1} #ui #t-title .n{grid-row:2;font-size:22px} #ui #t-title .tg{grid-row:3} #ui #t-title .d{grid-row:4;font-size:13px;min-height:0} #ui #t-title .dots{grid-row:5;margin:4px 0} #ui #t-title .go{grid-row:6;padding:11px 22px;font-size:15px}
+  #ui #t-title h1{z-index:1;margin:0;font:400 clamp(24px,5vw,58px)/1 Limelight,Georgia,serif;letter-spacing:.08em;text-shadow:0 3px 16px #00152188}
+  #ui #t-title .modal{width:min(690px,100%);height:min(464px,100%);display:grid;grid-template-columns:46% 1fr;gap:18px;padding:14px;position:relative;overflow:hidden;background:none;backdrop-filter:none;-webkit-backdrop-filter:none;border-radius:26px;box-shadow:0 20px 70px #00101a80}
+  #ui #t-title .stage{position:relative;min-height:0;min-width:0;border-radius:16px;cursor:grab;touch-action:none;box-shadow:0 0 0 900px #081b27f5}
+  #ui #t-title .identity{position:absolute;bottom:0;left:0;right:0;padding:34px 12px 14px;background:linear-gradient(transparent,#05101de8);text-align:center;border-radius:16px;pointer-events:none}
+  #ui #t-title .n{font-size:clamp(19px,3vw,27px);font-weight:700;line-height:1.18;overflow-wrap:anywhere}
+  #ui #t-title .tg,#ui #t-title .q{font-size:11px;letter-spacing:.13em;font-weight:700;text-transform:uppercase;color:var(--accent)}
+  #ui #t-title .picker,#ui #t-title .editor{display:flex;flex-direction:column;gap:12px;justify-content:safe center;min-height:0;min-width:0;padding:6px 6px 6px 0;overflow:auto;position:relative;scrollbar-width:thin}
+  #ui #t-title .dots{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+  #ui #t-title .dots button{display:grid;justify-items:center;padding:5px 2px;gap:3px;background:#ffffff0b;border-radius:11px;border:1px solid transparent;font-size:12px}
+  #ui #t-title .dots button span{width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #ui #t-title .dots svg{width:42px;height:42px;border-radius:50%}
+  #ui #t-title .dots button:hover{background:#ffffff1c}
+  #ui #t-title .dots button.on{border-color:var(--accent);background:#79ead425;color:var(--accent)}
+  #ui #t-title .acts{display:flex;gap:8px}
+  #ui #t-title .acts button{flex:1}
+  #ui #t-title .go{min-height:46px;font-size:16px;border-radius:12px}
+  #ui #t-title .coop-t .two{width:100%} #ui #t-title .coop-t .two button{flex:1}
+  #ui #t-title .st:empty{display:none}
+  #ui #t-title .editor label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  #ui #t-title .options{display:grid;gap:9px}
+  #ui #t-title .editor>*{flex-shrink:0}
+  #ui #t-title .editor .acts{position:sticky;bottom:0;padding:6px 0;background:#081b27}
+  #ui #t-title .editor input,#ui #t-title select{font:inherit;font-size:16px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:#193342;color:var(--ink);min-width:0}
+  #ui #t-title .editor select{width:60%;text-transform:capitalize}
+  #ui #t-title .swatches{display:flex;gap:5px}
+  #ui #t-title .swatches button{width:29px;height:29px;border-radius:50%;border:1px solid #fff3}
+  #ui #t-title .swatches button[aria-pressed=true]{outline:2px solid white;outline-offset:1px}
+  @media(max-width:580px) and (orientation:portrait){
+    #ui #t-title{gap:10px;padding-block:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-bottom))}
+    #ui #t-title .modal{width:min(380px,100%);height:min(760px,100%);grid-template-columns:1fr;grid-template-rows:minmax(0,36%) minmax(0,1fr);gap:10px}
+    #ui #t-title .picker,#ui #t-title .editor{padding:2px;gap:8px}
+    #ui #t-title .identity{padding:14px 8px 6px}
+  }
+  @media (max-height:560px) and (orientation:landscape){
+    #ui #t-title{gap:0;grid-template-rows:minmax(0,1fr);padding-block:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-bottom))}
+    #ui #t-title h1{display:none}
+    #ui #t-title .modal{padding:10px;gap:12px;grid-template-columns:41% 1fr}
+    #ui #t-title .picker,#ui #t-title .editor{gap:6px;padding:3px}
+    #ui #t-title .editor .options{grid-template-columns:1fr 1fr;gap:7px}
+    #ui #t-title .editor label{font-size:11px}
+    #ui #t-title .editor .row{grid-column:1/-1;padding:2px 0}
+    #ui #t-title .editor select{width:66%;font-size:13px;padding:6px 2px}
+    #ui #t-title .dots svg{width:31px;height:31px} #ui #t-title .dots button{padding:3px;gap:0}
+    #ui #t-title .go{min-height:38px} #ui #t-title .identity{padding:18px 4px 5px}
   }
   #ui.titling .hud,#ui.cine .hud,#ui.cine #h-toasts{display:none!important}
   #ui.mapping .hud,#ui.mapping #h-toasts,#ui.mapping .bubble,#ui.mapping #h-dlg{display:none!important}
@@ -124,6 +141,11 @@ try {
   #ui .seg button{padding:5px 9px;border-radius:3px;font-size:12px;color:var(--dim);transition:color .12s,background .12s} #ui .seg button.on{background:rgba(255,255,255,.12);color:#fff}
   #ui input[type=range]{flex:1.2;min-width:0;accent-color:var(--gold);height:4px}
   #ui .stack{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:16px} #ui .stack .primary{grid-column:1/-1;padding:10px 14px}
+  #ui #m-menu>.panel{background:#071923f7;border-radius:20px}
+  #ui #m-menu summary{cursor:pointer;padding:12px 0;color:var(--accent)}
+  #ui #m-menu details{border-bottom:1px solid var(--line)}
+  #ui #m-menu .seg button.on{background:var(--accent);color:#112723}
+  #ui #m-menu .stack{position:sticky;bottom:0;background:#071923;padding-top:8px}
   #ui #m-help>.panel{width:min(600px,100%)}
   #ui #m-help .cols{display:grid;grid-template-columns:1fr 1fr;gap:4px 22px}
   #ui #m-help h3{margin:10px 0 6px;font-size:11px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;color:var(--gold)}
@@ -148,6 +170,7 @@ try {
   try { const fl = document.createElement('link'); fl.rel = 'stylesheet'; fl.href = 'https://fonts.googleapis.com/css2?family=Limelight&display=swap'; document.head.appendChild(fl); } catch (e) {}
   root.addEventListener('pointerdown', (e) => { if (e.target.closest('.pe')) UI.pointerOnPanel = true; }, true);
   addEventListener('pointerup', () => { UI.pointerOnPanel = false; }, true);
+  addEventListener('pointercancel', () => { UI.pointerOnPanel = false; }, true);
   addEventListener('blur', () => { UI.pointerOnPanel = false; });
 
   // ------------------------------------------------------------------ portraits (SVG from an avatar look)
@@ -176,14 +199,21 @@ try {
   };
 
   // ------------------------------------------------------------------ elements
-  const title = h('div', '', `<div class="fade"></div><div class="logo"><h1>PORT SOLACE</h1><div class="sub">a harbour city where the lights never quite go out</div></div>
-    <div class="modal panel pe" role="dialog" aria-modal="true" aria-label="Choose your character"><div class="q">Who are you today?</div>
-    <div class="stage"><button class="arr l" aria-label="Previous character">&#8249;</button><button class="arr r" aria-label="Next character">&#8250;</button><div class="cnt"></div></div>
-    <div class="n"></div><div class="tg"></div><div class="d"></div><div class="dots"></div>
-    <button class="btn primary go"><span class="ic">&#9654;</span><span class="lb">Let's Play</span></button></div>`); title.id = 't-title';
+  const title = h('div', '', `<div class="fade"></div><h1>PORT SOLACE</h1>
+    <div class="modal panel pe" role="dialog" aria-modal="true" aria-label="Choose your character">
+    <div class="stage"><div class="identity"><div class="n"></div><div class="tg"></div></div></div>
+    <div class="picker"><div class="q">Choose your character</div><div class="dots"></div>
+    <div class="acts"><button class="btn create">+ Create</button><button class="btn edit">Edit</button></div>
+    <button class="btn primary go">&#9654;&ensp; Play</button></div>
+    <form class="editor hide"><div class="q">Character studio</div>
+    <input aria-label="Character name" placeholder="Name" maxlength="14" required autocomplete="off">
+    <div class="options"></div>
+    <div class="acts"><button class="btn cancel" type="button">Cancel</button><button class="btn primary" type="submit">Save</button></div>
+    </form></div>`); title.id = 't-title';
   const mm = h('div', 'hud', `<div id="h-mini" class="pe"><canvas width="354" height="225"></canvas><div class="n">N</div></div><div id="h-btns">${TOUCH ? '<button class="round pe" data-k="full" title="Fullscreen">&#x26F6;</button>' : '<button class="round pe" data-k="map" title="Map (M)">&#x1F5FA;</button>'}<button class="round pe" data-k="menu" title="Menu (Esc)">&#9776;</button></div>`); mm.id = 'h-mm';
   const right = h('div', 'hud', ''); right.id = 'h-right';
   for (const button of mm.querySelectorAll('button')) { button.innerHTML = UI.icon(button.dataset.k); button.setAttribute('aria-label', button.title); }
+  if (TOUCH && !document.documentElement.requestFullscreen && !document.documentElement.webkitRequestFullscreen) mm.querySelector('[data-k=full]').remove();
   const miniButton = mm.querySelector('#h-mini'); miniButton.setAttribute('role', 'button'); miniButton.setAttribute('aria-label', 'Open world map'); miniButton.tabIndex = 0;
   miniButton.addEventListener('keydown', event => { if (event.code === 'Enter' || event.code === 'Space') { event.preventDefault(); UI.toggleMap(true); } });
   // phones: fullscreen + landscape lock from the Play tap (a user gesture); iOS Safari has neither API, so portrait gets a rotate hint
@@ -212,25 +242,25 @@ try {
   const dlg = h('div', 'pe', `<div class="face"></div><div><span class="nm"></span><span class="rl"></span></div><div class="ln"></div><div class="more">${TOUCH ? 'tap' : 'E / click'} to continue</div>`); dlg.id = 'h-dlg';
   const bubbleEl = h('div', 'bubble', ''); bubbleEl.style.display = 'none';
   const menu = h('div', 'sheet pe', `<div class="panel"><h2>Paused</h2>
-    <h4>Display</h4>
+    <div class="row"><label>Frame rate</label><div class="seg" data-k="fps"><button data-v="30">30</button><button data-v="60">60</button><button data-v="0">Max</button></div></div>
+    <details><summary>Display &amp; camera</summary>
     <div class="row"><label>Graphics</label><div class="seg" data-k="gfx"><button data-v="low">Low</button><button data-v="lite" title="Default: Balanced without AO, god rays and MSAA">Standard</button><button data-v="high">Balanced</button><button data-v="ultra">High</button></div></div>
     <div class="row"><label>Resolution <small class="rv"></small></label><input data-k="resH" type="range" min="360" max="2160" step="60" title="Render height in device pixels (default 720p, 480p on phones)"></div>
     <div class="row"><label>View distance <small class="lv"></small></label><input data-k="lod" type="range" min="0.6" max="2.5" step="0.1" title="How far full-detail terrain, buildings and trees reach before the lower LODs"></div>
     <div class="row"><label>Shadows</label><div class="seg" data-k="shadows"><button data-v="off" title="Default on phones">Off</button><button data-v="low" title="Near shadows only">Low</button><button data-v="high">High</button></div></div>
-    <div class="row"><label>Frame rate</label><div class="seg" data-k="fps"><button data-v="30" title="Default: smooth, cool and battery-friendly">30</button><button data-v="60">60</button><button data-v="0">Max</button></div></div>
     <div class="row"><label>Brightness</label><input data-k="bright" type="range" min="0.6" max="2" step="0.05"></div>
     <div class="row"><label></label><small class="rr" style="opacity:.6"></small></div>
-    <h4>World</h4>
+    <div class="row"><label>Look sensitivity</label><input data-k="sens" type="range" min="0.1" max="1.5" step="0.05"></div></details>
+    <details><summary>World clock</summary>
     <div class="row"><label>Time of day</label><input data-k="hour" type="range" min="0" max="23.95" step="0.05"></div>
     <div class="row"><label>Clock</label><div class="seg" data-k="clock"><button data-v="run">Running</button><button data-v="stop">Stopped</button></div></div>
-    <h4>Controls</h4>
-    <div class="row"><label>Look sensitivity</label><input data-k="sens" type="range" min="0.1" max="1.5" step="0.05"></div>
-    <h4>Co-op &amp; sound</h4>
-    <div class="stack"><button class="btn primary" data-k="resume">Resume</button><button class="btn" data-k="map">Map</button><button class="btn" data-k="help">Controls</button><button class="btn" data-k="switch">Switch friend</button></div></div>`); menu.id = 'm-menu';
+    </details>
+    <div class="stack"><button class="btn primary" data-k="resume">Resume</button><button class="btn" data-k="map">Map</button><button class="btn" data-k="help">Controls</button><button class="btn" data-k="switch">Characters</button></div></div>`); menu.id = 'm-menu';
+  if (AF.MOBILE) menu.querySelector('[data-k=gfx]').closest('.row').remove();
   const help = h('div', 'sheet pe', ''); help.id = 'm-help';
   const K = (k, d) => `<div class="k"><span>${d}</span><span>${k.split('+').map((x) => '<kbd>' + x + '</kbd>').join(' ')}</span></div>`;
-  help.innerHTML = `<div class="panel"><h2>Controls</h2>${TOUCH ? `<div class="cols"><div><h3>Moving</h3><div class="k"><span>Walk / drive / fly</span><span>left stick</span></div><div class="k"><span>Look around</span><span>drag the right side</span></div><div class="k"><span>Run</span><span>push the stick to its edge</span></div><div class="k"><span>Camera \u00b7 job \u00b7 bag</span><span>small buttons</span></div></div>
-    <div><h3>Doing things</h3><div class="k"><span>Talk / get in / use</span><span>tap the prompt</span></div><div class="k"><span>Main action</span><span>big button (HIT, FIRE, BRAKE, THR\u2026)</span></div><div class="k"><span>More</span><span>buttons around it change with what you do</span></div><div class="k"><span>Crouch</span><span>CROUCH button</span></div><div class="k"><span>Next weapon</span><span>tap \u25b8 by its name (top right)</span></div><div class="k"><span>Weapon wheel</span><span>hold the weapon name, slide, lift</span></div><div class="k"><span>Get out</span><span>EXIT button</span></div><div class="k"><span>Map & menu</span><span>beside the minimap</span></div></div></div>`
+  help.innerHTML = `<div class="panel"><h2>Controls</h2>${TOUCH ? `<div class="cols"><div><h3>Moving</h3><div class="k"><span>Walk / drive / fly</span><span>left stick</span></div><div class="k"><span>Look around</span><span>drag the right side</span></div><div class="k"><span>Run</span><span>push the stick to its edge</span></div><div class="k"><span>Camera · job · bag</span><span>tap •••</span></div></div>
+    <div><h3>Actions</h3><div class="k"><span>Talk / get in / use</span><span>tap the hand or prompt</span></div><div class="k"><span>Main action</span><span>large button</span></div><div class="k"><span>Crouch</span><span>kneeling figure under •••</span></div><div class="k"><span>Next weapon</span><span>tap \u25b8 by its name</span></div><div class="k"><span>Weapon wheel</span><span>hold the name, slide, lift</span></div><div class="k"><span>Get out</span><span>door icon</span></div><div class="k"><span>Map</span><span>tap the minimap</span></div></div></div>`
     : `<div class="cols"><div><h3>On foot</h3>${K('W+A+S+D', 'Walk')}${K('Shift', 'Run')}${K('Space', 'Jump')}${K('Mouse', 'Look (click to capture)')}${K('E', 'Talk / get in / use')}${K('I', 'Bag: snacks, pet treats, job items')}${K('C', 'Crouch (toggle) \u00b7 sneak')}${K('V', 'Camera: first person / near / far')}${K('Tab', 'Aerial view')}</div>
     <div><h3>Fighting</h3>${K('Click+Q', 'Attack / shoot')}${K('Right-drag+Z', 'Aim (hold / toggle)')}${K('Wheel+1-5+X', 'Switch weapon (or the \u25b8 by its name)')}${K('Hold X', 'Weapon wheel')}${K('R', 'Reload')}<h3>Work</h3>${K('J', 'Start / quit a job (taxi, bus, van, fire engine, on foot: courier)')}</div>
     <div><h3>Driving & riding</h3>${K('W+S', 'Throttle / reverse')}${K('A+D', 'Steer')}${K('Space', 'Brake')}${K('H', 'Horn / bell')}${K('E+F', 'Get out')}<h3>Flying</h3>${K('Space+Shift', 'Throttle up / down (hold)')}${K('W+S', 'Nose up / down (I inverts)')}${K('A+D', 'Bank to turn / steer on the ground')}${K('Q+E', 'Rudder')}${K('X+B', 'Wheel brakes')}${K('F', 'Get out (on the ground) \u00b7 bail out (high)')}</div>
@@ -268,7 +298,7 @@ try {
     const m = !title && RADIO.exec(body);
     if (m) { title = m[1]; body = m[2]; kind = kind || 'radio'; }
     if (!kind) kind = /^\$|\+\$|\$\d/.test(body) ? 'money' : /^(Not enough|No |Too |Can.t|You can.t|Wait)/.test(body) ? 'warn' : 'info';
-    if (kind === 'radio' && !look) { const fr = AF.friends && AF.friends.byId[title.toLowerCase()]; if (fr) look = fr.look; else if (UI.lookOf) look = UI.lookOf(title); }
+    if (kind === 'radio' && !look) { const fr = AF.friends?.byName(title); if (fr) look = fr.look; else if (UI.lookOf) look = UI.lookOf(title); }
     const key = o.key || title + '|' + body, now = performance.now(), life = o.ms || ms || AF.clamp(2600 + body.length * 45, 3200, 8500);
     const same = S.toasts.find((t) => t.key === key && !t.gone);
     if (same) { same.until = now + life; same.n++; same.x.textContent = '\u00d7' + same.n; same.el.classList.remove('bump'); void same.el.offsetWidth; same.el.classList.add('bump'); return; }
@@ -302,7 +332,7 @@ try {
     S.dlg = { lines, i: 0, shown: 0, t: 0, frame: AF.clock.frame, hold: 0 };
     S.dlgFrom = AF.player ? { x: AF.player.x, z: AF.player.z } : null;
     dN.textContent = d.name || ''; dR.textContent = d.role ? '\u00b7 ' + String(d.role).replace(/\s*\u00b7\s*lives on .*$/i, '') : ''; dL.textContent = '';
-    const fr = AF.friends && AF.friends.byId[String(d.name || '').toLowerCase()];
+    const fr = AF.friends?.byName(d.name);
     dF.innerHTML = UI.portrait(fr ? fr.look : d.look || null);
     show(dlg, true); show(bubbleEl, false); BB.cur = null; exitLock();
   });
@@ -349,8 +379,12 @@ try {
   };
 
   // ------------------------------------------------------------------ title: pick your friend (modal, alphabetical, live 3D turntable)
-  const tName = title.querySelector('.n'), tTag = title.querySelector('.tg'), tDesc = title.querySelector('.d'), tGo = title.querySelector('.go'), tDots = title.querySelector('.dots'), tCnt = title.querySelector('.cnt');
-  const roster = () => ((AF.friends && AF.friends.cast) || []).slice().sort((a, b) => a.name.localeCompare(b.name));
+  const tName = title.querySelector('.n'), tTag = title.querySelector('.tg'), tGo = title.querySelector('.go'), tDots = title.querySelector('.dots');
+  const picker = title.querySelector('.picker'), editor = title.querySelector('.editor'), nameField = editor.querySelector('input');
+  const create = picker.querySelector('.create'), edit = picker.querySelector('.edit');
+  const roster = () => AF.friends.cast.slice().sort((a, b) => a.name.localeCompare(b.name)).concat(AF.friends.custom.filter(c => c.name));
+  const lookOf = c => AF.save.looks[c.id] || c.look;
+  let draft = null;
   UI.roster = roster;
   // drawn by the main renderer into the stage's screen rect after each frame (no second WebGL context)
   const stage = title.querySelector('.stage');
@@ -370,9 +404,9 @@ try {
     sc.add(new THREE.HemisphereLight(0xfff2dc, 0x34465a, 1.9));
     const key = new THREE.DirectionalLight(0xfff0d8, 2.6); key.position.set(2.5, 4, 3.5); sc.add(key);
     const rim = new THREE.DirectionalLight(0x8ec0ff, 1.4); rim.position.set(-3, 2.5, -3); sc.add(rim);
-    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.78, 0.08, 40), new THREE.MeshStandardMaterial({ color: 0x3a2c1e, roughness: 0.55, metalness: 0.25 }));
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.78, 0.08, 12), new THREE.MeshStandardMaterial({ color: 0x183847, roughness: 0.55, metalness: 0.25 }));
     disc.position.y = -0.04; sc.add(disc);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.018, 8, 48), new THREE.MeshStandardMaterial({ color: 0xf0c870, emissive: 0x6a4a10, roughness: 0.3, metalness: 0.8 }));
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.018, 4, 12), new THREE.MeshStandardMaterial({ color: 0x8bd8c3, emissive: 0x246b6b, roughness: 0.3, metalness: 0.8 }));
     ring.rotation.x = Math.PI / 2; sc.add(ring);
     const cam = new THREE.PerspectiveCamera(28, 1, 0.1, 50); cam.position.set(0, 1.2, 5.2); cam.lookAt(0, 0.98, 0);
     Object.assign(PV, { scene: sc, cam });
@@ -392,7 +426,7 @@ try {
     if (!S.title) return;
     if (!PV.P && PV.look) pvShow(PV.look);
     if (!PV.P) return;
-    if (!PV.drag) PV.yaw += dt * 0.55;
+    if (!PV.drag && !draft) PV.yaw += dt * 0.35;
     PV.pop = Math.min(1, PV.pop + dt * 4);
     const e = 1 - Math.pow(1 - PV.pop, 3), s = (PV.P.root.userData.h0 || (PV.P.root.userData.h0 = PV.P.root.scale.x)) * (0.85 + 0.15 * e);
     PV.P.root.scale.setScalar(s); PV.P.root.rotation.y = PV.yaw;
@@ -417,13 +451,17 @@ try {
   const pvTarget = (W, H) => {
     if (PV.rt && PV.rt.width === W && PV.rt.height === H) return PV.rt;
     if (PV.rt) { PV.rt.setSize(W, H); return PV.rt; }
-    const R = AF.renderer, half = !!AF.gfx.halfFloatTargets;
-    PV.rt = new THREE.WebGLRenderTarget(W, H, { type: half ? THREE.HalfFloatType : THREE.UnsignedByteType, samples: R.capabilities.isWebGL2 ? 4 : 0 });
+    const R = AF.renderer, half = !AF.MOBILE && !!AF.gfx.halfFloatTargets;
+    PV.rt = new THREE.WebGLRenderTarget(W, H, { type: half ? THREE.HalfFloatType : THREE.UnsignedByteType, samples: R.capabilities.isWebGL2 ? Math.min(R.capabilities.maxSamples, AF.MOBILE ? 2 : 4) : 0 });
     if (!half && R.capabilities.isWebGL2) PV.rt.texture.colorSpace = THREE.SRGBColorSpace;   // 8-bit fallback: sRGB storage, no banding
     PV.rt.texture.name = 'af.title.preview';
     return PV.rt;
   };
-  const pvRelease = () => { if (PV.rt) { PV.rt.dispose(); PV.rt = null; } };
+  const pvRelease = () => {
+    if (PV.rt) { PV.rt.dispose(); PV.rt = null; }
+    if (PV.P) { PV.scene.remove(PV.P.root); AF.avatar.release(PV.P); PV.P = null; }
+    if (PV.blit) PV.blit.mat.uniforms.tMap.value = null;
+  };
   AF.afterFrame = () => {
     if (!S.title || !PV.P) return;
     if (!PV.rect) previewResize();
@@ -456,41 +494,88 @@ try {
     return { ok: extra === 0 && !('r' in PV) && (!S.title || has) && sized, info: 'stage canvases ' + extra + ', title ' + (S.title ? 'open, avatar ' + has + ', target ' + (rt ? rt.width + 'x' + rt.height + ' @' + pr.toFixed(2) : 'none') : 'closed') };
   });
   const select = (id) => {
-    const c = AF.friends && AF.friends.byId[id]; if (!c) return;
-    const R = roster(), i = R.findIndex((q) => q.id === id);
+    const c = AF.friends.byId[id]; if (!c?.name || draft) return;
     S.pick = id;
-    tName.textContent = c.name; tTag.textContent = c.tag; tDesc.textContent = c.blurb; tCnt.textContent = (i + 1) + ' / ' + R.length;
-    tDots.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.id === id));
-    tGo.querySelector('.lb').textContent = "Let's Play as " + c.name;
-    pvShow(c.look);
+    tName.textContent = c.name; tTag.textContent = c.tag;
+    tDots.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.classList.toggle('on', b.dataset.id === id)));
+    edit.classList.toggle('hide', !c.custom);
+    create.classList.toggle('hide', !AF.friends.custom.some(q => !q.name));
+    PV.yaw = -0.3;
+    pvShow(lookOf(c));
   };
   const step = (d) => { const R = roster(); if (!R.length) return; const i = Math.max(0, R.findIndex((c) => c.id === S.pick)); select(R[(i + d + R.length) % R.length].id); };
-  const buildTitle = () => {
+  const buildTitle = (id) => {
     const R = roster();
-    tDots.innerHTML = R.map((c) => `<button data-id="${c.id}" aria-label="${esc(c.name)}"></button>`).join('');
+    tDots.innerHTML = R.map(c => `<button data-id="${c.id}" aria-label="${esc(c.name)}">${UI.portrait(lookOf(c))}<span>${esc(c.name)}</span></button>`).join('');
     let last = null; try { last = localStorage.getItem('portSolace.friend'); } catch (e) {}
-    select(R.find((c) => c.id === last) ? last : R[0] && R[0].id);
+    select(id || (R.some(c => c.id === last) ? last : R[0].id));
+  };
+  const studio = (slot) => {
+    const source = AF.friends.byId[S.pick];
+    const L = AF.net.cleanLook(slot.name ? slot.look : source.look, source.look);
+    draft = { slot, look: L };
+    picker.classList.add('hide'); editor.classList.remove('hide');
+    nameField.value = slot.name; nameField.setCustomValidity('');
+    tName.textContent = slot.name || 'New character'; tTag.textContent = 'Studio';
+    const options = editor.querySelector('.options'); options.replaceChildren();
+    const choice = (label, current, values, change) => {
+      const row = h('label', '', label, options), sel = h('select', '', null, row);
+      for (const v of values) sel.add(new Option(v, v, false, v === current));
+      sel.addEventListener('change', () => { change(sel.value); pvShow(L); });
+    };
+    const colors = (label, obj, key, palette) => {
+      const row = h('div', 'row', `<label>${label}</label>`, options), dots = h('div', 'swatches', null, row);
+      for (const col of palette) {
+        const b = h('button', '', null, dots); b.type = 'button'; b.style.backgroundColor = hx(col);
+        b.setAttribute('aria-label', label + ' ' + hx(col)); b.setAttribute('aria-pressed', col === obj[key]);
+        b.onclick = () => { obj[key] = col; for (const q of dots.children) q.setAttribute('aria-pressed', q === b); pvShow(L); };
+      }
+    };
+    choice('Style', L.hairStyle, ['short', 'fade', 'spiky', 'messy', 'long', 'wavy', 'bun', 'pony'], v => { L.hairStyle = v; });
+    choice('Extra', L.hat || L.extra || 'none', ['none', 'cap', 'straw', 'headphones', 'chain', 'bow', 'guitar'], v => {
+      delete L.hat; delete L.extra;
+      if (v !== 'none') L[['cap', 'straw'].includes(v) ? 'hat' : 'extra'] = v;
+    });
+    colors('Tone', L, 'skin', [0x603929, 0x925735, 0xc68a5e, 0xd9a07a, 0xe9b48c, 0xffd8b6]);
+    colors('Hair', L, 'hair', [0x191416, 0x543220, 0xb05530, 0xe8bc74, 0xdcdde1, 0x6753ad]);
+    choice('Top', L.top.style, ['tee', 'hoodie', 'cardigan', 'shirt', 'dress', 'vest'], v => { L.top.style = v; });
+    choice('Bottom', L.bottom.style, ['jeans', 'joggers', 'shorts', 'skirt'], v => { L.bottom.style = v; });
+    colors('Fabric', L.top, 'col', [0x213348, 0x20867c, 0xbd423f, 0xefb349, 0x9773c6, 0xf2eee2]);
+    PV.yaw = 0; pvShow(L); editor.scrollTop = 0;
+  };
+  const closeStudio = id => {
+    draft = null; editor.classList.add('hide'); picker.classList.remove('hide'); buildTitle(id);
+  };
+  create.onclick = () => studio(AF.friends.custom.find(c => !c.name));
+  edit.onclick = () => studio(AF.friends.byId[S.pick]);
+  editor.querySelector('.cancel').onclick = () => closeStudio(S.pick);
+  nameField.oninput = () => { nameField.setCustomValidity(''); tName.textContent = nameField.value.trim() || 'New character'; };
+  editor.onsubmit = e => {
+    e.preventDefault();
+    const name = nameField.value.trim(), { slot, look } = draft;
+    if (!AF.friends.validName(name) || roster().some(c => c !== slot && c.name.toLowerCase() === name.toLowerCase())) {
+      nameField.setCustomValidity('Choose a unique name starting with a letter or number.'); nameField.reportValidity(); return;
+    }
+    slot.name = name; slot.look = look;
+    AF.save.custom ??= {}; AF.save.custom[slot.id] = { name, look };
+    delete AF.save.looks[slot.id];
+    if (!AF.saveNow()) UI.notify({ title: 'Storage unavailable', text: 'This character will only last for this session.', kind: 'warn' });
+    closeStudio(slot.id);
   };
   const start = () => {
-    if (!AF.ready || !S.pick || !S.title) return;
+    if (!AF.ready || !S.pick || !S.title || draft) return;
     S.title = false; root.classList.remove('titling'); title.classList.add('out'); setTimeout(() => { if (!S.title) title.style.display = 'none'; }, 600);
     pvRelease();
     if (TOUCH) goFull();
     AF.input.requestLock();
     AF.friends.play(S.pick);
-    const c = AF.friends.current;
-    UI.notify({ title: 'Port Solace', text: `Welcome home, ${c.name}! Your friends live along Friends Lane \u2014 go say hi.`, kind: 'ok', ms: 6000 });
-    setTimeout(() => UI.help(TOUCH ? 'Tap a prompt to talk, or to get into a car, a bike or a plane.' : 'Walk up to anyone \u2014 or any car \u2014 and press [E]. [M] map \u00b7 [I] bag \u00b7 [F1] controls \u00b7 [Esc] menu', 9000), 1200);
-    // second tip: where the story starts and how the guidance works
-    setTimeout(() => UI.help(TOUCH ? 'Want a job? Vera (the H on the map) has a heist. Follow the gold route on the minimap.' : 'Looking for action? Vera at the Blue Heron (the [H] on the map, [M]) has a heist. During a mission follow the gold route on the minimap \u2014 the blue line under the objective tells you where to turn. [F1] explains everything.', 11000), 11500);
+    UI.notify({ title: 'Friends Lane', text: TOUCH ? 'Tap a prompt to interact. Find Vera at H.' : 'E to interact · M for map · F1 for controls', kind: 'ok', ms: 4000 });
   };
   tDots.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) select(b.dataset.id); });
-  title.querySelector('.arr.l').addEventListener('click', () => step(-1));
-  title.querySelector('.arr.r').addEventListener('click', () => step(1));
   tGo.addEventListener('click', start);
   UI.start = start; UI.pick = () => S.pick;
-  addEventListener('keydown', (event) => { if (S.title && (event.code === 'Enter' || event.code === 'Space') && !event.repeat && !(event.target && /INPUT|TEXTAREA/.test(event.target.tagName))) start(); });
-  UI.showTitle = () => { S.title = true; root.classList.add('titling'); title.style.display = ''; title.classList.remove('out'); exitLock(); toggleMenu(false); closeDlg(); AF.setMode('cine'); };
+  addEventListener('keydown', (event) => { if (S.title && (event.code === 'Enter' || event.code === 'Space') && !event.repeat && !/INPUT|TEXTAREA|SELECT|BUTTON/.test(event.target.tagName)) start(); });
+  UI.showTitle = () => { S.title = true; root.classList.add('titling'); title.style.display = ''; title.classList.remove('out'); buildTitle(S.pick); exitLock(); toggleMenu(false); closeDlg(); AF.setMode('cine'); };
   // ---- title cinematic: slow dolly shots across the city behind the character card, cut through a short fade
   {
     const fadeEl = title.querySelector('.fade');
@@ -563,7 +648,7 @@ try {
   const escape = () => {
     const now = performance.now(); if (now - ESC.at < 400) return; ESC.at = now;
     if (AF.minigame && AF.minigame.open) { AF.minigame.cancel(); return; }
-    if (S.title) return;
+    if (S.title) { if (draft) closeStudio(S.pick); return; }
     const CB = AF.combat, PH = AF.photo, CC = AF.cctv;
     if (S.casino) AF.casino.close();
     else if (S.shop) AF.shop.close();
@@ -656,7 +741,7 @@ try {
     frameN++;
     const I = AF.input;
     if (S.title) {
-      if (I.hit('Enter') || I.hit('Space')) start();
+      if (draft) { if (I.hit('Escape')) closeStudio(S.pick); return; }
       if (I.hit('ArrowRight') || I.hit('KeyD')) step(1);
       if (I.hit('ArrowLeft') || I.hit('KeyA')) step(-1);
     } else {

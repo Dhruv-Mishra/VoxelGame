@@ -115,6 +115,8 @@ try {
       if (M.primary && live(M.primary) && GPS.on) { const f = focusOf(); if (f) drawRoute(g, (x, z) => map.worldToScreen(x, z), f.x, f.z, HEX[M.primary.kind] || HEX.objective, 4); }
       for (const b of M.blips.values()) {
         if (!live(b)) continue; pos(b); const p = map.worldToScreen(b.x, b.z);
+        const label = !b.primary && b.label && map.labelAt(b.label, p.x, p.y);
+        if (label) { icon(g, b.kind, label.x - label.width / 2 + 9, label.y, 7); continue; }
         icon(g, b.kind, p.x, p.y, b.primary ? 8 : 7);
         if (b.label) { g.font = '600 12px system-ui'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,.75)'; g.strokeText(b.label, p.x + 12, p.y); g.fillStyle = '#fff'; g.fillText(b.label, p.x + 12, p.y); }
       }
@@ -253,7 +255,7 @@ try {
   CUT.play = (o) => {
     if (AF.TEST || !o || !o.shots || !o.shots.length || !AF.player) { if (o && o.onEnd && !AF.TEST) o.onEnd(false); return false; }
     if (CUT.on) CUT.finish(true);
-    CUT.o = o; CUT.shots = o.shots; CUT.i = 0; CUT.t = 0; CUT.skipT = 0.6;
+    CUT.o = o; CUT.shots = o.shots; CUT.i = 0; CUT.t = 0; CUT.duration = null; CUT.skipT = 0.6;
     AF.setMode('cutscene', o);
     return true;
   };
@@ -261,7 +263,6 @@ try {
   CUT.finish = (silent) => {
     if (!CUT.on) return;
     const o = CUT.o; CUT.on = false;
-    if (AF.audio && AF.audio.stopVoice) AF.audio.stopVoice();
     const P = AF.player, end = (o && o.end) || { x: P.x, y: P.y, z: P.z, yaw: P.yaw };
     if (AF.mode === 'cutscene') AF.setMode('walk', { x: end.x, y: end.y, z: end.z, yaw: end.yaw ?? P.yaw, snap: true });
     if (o && o.onEnd && !silent) o.onEnd(true);
@@ -278,26 +279,37 @@ try {
     },
     exit() {
       CUT.on = false; root.classList.remove('cine'); cutEl.classList.remove('on'); subtitle(null); cutTitle.classList.remove('on');
-      if (AF.input.requestLock) setTimeout(() => AF.input.requestLock(), 0);
+      if (AF.audio && AF.audio.stopVoice) AF.audio.stopVoice();
+      CUT.o = CUT.shots = null;
+      const cam = AF.camera;
+      if (cam.fov !== 50) { cam.fov = 50; cam.updateProjectionMatrix(); }
+      if (AF.input.requestLock) setTimeout(() => { if (AF.mode === 'walk' && !AF.ui.modalOpen()) AF.input.requestLock(); }, 0);
     },
     update(dt) {
-      const sh = CUT.shots && CUT.shots[CUT.i]; if (!sh) { CUT.finish(false); return; }
       CUT.t += dt; CUT.skipT -= dt;
       const I = AF.input;
       if (CUT.skipT <= 0 && (I.hit('Space') || I.hit('Enter') || I.hit('KeyE') || I.mouse.clicked)) { CUT.skip(); return; }
-      if (CUT.t > sh.d) { CUT.i++; CUT.t = 0; if (!CUT.shots[CUT.i]) { CUT.finish(false); return; } if (CUT.i === 1 || CUT.shots[CUT.i].say) cutTitle.classList.remove('on'); return; }
-      const k = ease(Math.min(1, CUT.t / sh.d));
+      let sh;
+      while (CUT.on) {
+        sh = CUT.shots[CUT.i]; if (!sh) { CUT.finish(false); return; }
+        if (CUT.duration == null) {
+          const line = sh.vo && AF.voLine && AF.voLine(sh.vo);
+          const len = sh.vo && AF.audio?.voice ? AF.audio.voice(sh.vo) : 0;
+          CUT.duration = Math.max(sh.d, len > 0 ? len + 0.45 : 0);
+          if (CUT.i) cutTitle.classList.remove('on');
+          subtitle(sh.say || (line && [line[1], line[2]]));
+          if (sh.act) { try { sh.act(); } catch (e) { console.warn('[af] cutscene act', e); } }
+          if (!CUT.on || sh !== CUT.shots[CUT.i]) return;
+        }
+        if (CUT.t < CUT.duration) break;
+        CUT.t -= CUT.duration; CUT.duration = null; CUT.i++;
+      }
+      const k = ease(CUT.t / CUT.duration);
       lerp3(CUT.a, sh.cam, sh.cam2 || sh.cam, k); lerp3(CUT.b, sh.look, sh.look2 || sh.look, k);
       const cam = AF.camera; cam.position.copy(CUT.a); cam.up.set(0, 1, 0); cam.lookAt(CUT.b); AF.camTarget.copy(CUT.b);
       const fov = sh.fov || 42; if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
       AF.shadowFocus.set(CUT.b.x, 0, CUT.b.z); AF.shadowRadius = 40;
-      if (CUT.t < dt * 1.5) {
-        // shot.vo: a voiced line (81-heist-lines) — subtitle from the table, the shot lasts at least as long as the line
-        if (sh.vo && !sh.voDid) { sh.voDid = true; const L = AF.voLine && AF.voLine(sh.vo); if (L && !sh.say) sh.say = [L[1], L[2]]; const len = AF.audio && AF.audio.voice ? AF.audio.voice(sh.vo) : 0; if (len > 0 && sh.d < len + 0.45) sh.d = len + 0.45; }
-        subtitle(sh.say);
-      }
       const P = AF.player; if (P.parts) AF.avatar.animate(P.parts, CUT.st, dt, 0, true);
-      if (sh.act && !sh.did) { sh.did = true; try { sh.act(); } catch (e) { console.warn('[af] cutscene act', e); } }
     },
   };
   AF.on('mode', (name) => { if (name !== 'cutscene' && CUT.on) { CUT.on = false; } if (name !== 'cutscene') { const c = AF.camera; if (c.fov !== 50 && AF.mode !== 'walk') { c.fov = 50; c.updateProjectionMatrix(); } } });

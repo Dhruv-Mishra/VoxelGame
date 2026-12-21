@@ -31,20 +31,24 @@ try {
   L.treeSpecs = SPECS;
 
   // build a tree Model. vs = metres per voxel. returns {m, trunkR (m), trunkH (m), crownR (m)}
-  function makeTree(spec, seed, vs) {
+  function makeTree(spec, seed, vs, grid = 1) {
     const R = AF.rng(seed * 7919 + 13);
     const u = 1 / vs, sc = (a) => a * u;
     const Hm = spec.h * (0.88 + R() * 0.24), Wm = spec.w * (0.88 + R() * 0.24);
     const Wv = Math.ceil(sc(Wm)) + 6, Hv = Math.ceil(sc(Hm)) + 4;
-    const m = new AF.Model(Wv, Hv, Wv);
+    // Rasterise directly onto the display grid. Seeded limbs, bounds and colliders stay in authoring units.
+    const w = Math.ceil(Wv / grid), m = new AF.Model(w, Math.ceil(Hv / grid), w);
     const cx = Wv / 2, cz = Wv / 2;
     const col = (hex, o) => AF.col(hex, o);
     const bark = [col(spec.bark[0], { jitter: 0.7, edge: 0.4 }), col(spec.bark[1], { jitter: 0.7, edge: 0.4 })];
     const mark = spec.marks != null ? col(spec.marks, { jitter: 0.3 }) : 0;
     const lv = spec.leaves.map((h) => col(h, { jitter: 1, edge: 0.35, solid: false }));
     const hifi = vs <= 0.13;
-    const put = (x, y, z, c) => { const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z); if (m.in(xi, yi, zi)) m.set(xi, yi, zi, c); };
-    const putIfEmpty = (x, y, z, c) => { const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z); if (m.in(xi, yi, zi) && !m.get(xi, yi, zi)) m.set(xi, yi, zi, c); };
+    const put = (x, y, z, c) => m.set(Math.floor(x / grid), Math.floor(y / grid), Math.floor(z / grid), c);
+    const putIfEmpty = (x, y, z, c) => {
+      const xi = Math.floor(x / grid), yi = Math.floor(y / grid), zi = Math.floor(z / grid);
+      if (!m.get(xi, yi, zi)) m.set(xi, yi, zi, c);
+    };
     const barkAt = (x, y, z) => {
       if (mark && hash(Math.floor(y) * 3 + Math.floor(x) * 11 + 1, Math.floor(z) * 7 + seed) < 0.2 && Math.floor(y) > 2) return mark;
       return hash(Math.floor(x) * 5 + 1, Math.floor(z) * 7 + seed) < 0.35 ? bark[1] : bark[0];
@@ -67,25 +71,25 @@ try {
       }
     };
     // leaf cluster: a chunky bevelled voxel box (merge-friendly), light top layer, dark underside
-    const put2 = (px, py, pz, c) => { for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) for (let e = 0; e < 2; e++) putIfEmpty(px + a, py + b, pz + e, c); };
+    const cell = grid * 2;
+    const tuft = (px, py, pz, c) => { for (let a = 0; a < cell; a += grid) for (let b = 0; b < cell; b += grid) for (let e = 0; e < cell; e += grid) putIfEmpty(px + a, py + b, pz + e, c); };
     const blob = (x, y, z, r, ry, tone) => {
       const base = lv[tone];
       if (hifi) {
-        // v2 crown: leaf mass at 1/4 m cells (2x2x2 of the 1/8 grid — cheap to mesh) with a lumpy, fringed, drooping edge;
-        // branches + twigs stay at 1/8 m and poke through the gaps
+        // Merge leaf clumps at 1/4 m (1/2 m on phones).
         r = Math.min(r, 18); ry = Math.min(ry, 14);
-        const rr = Math.ceil(Math.max(r, ry) / 2) + 1, gx = Math.floor(x / 2) * 2, gy = Math.floor(y / 2) * 2, gz = Math.floor(z / 2) * 2;
+        const rr = Math.ceil(Math.max(r, ry) / cell) + 1, gx = Math.floor(x / cell) * cell, gy = Math.floor(y / cell) * cell, gz = Math.floor(z / cell) * cell;
         for (let dx = -rr; dx <= rr; dx++) for (let dy = -rr; dy <= rr; dy++) for (let dz = -rr; dz <= rr; dz++) {
-          const px = gx + dx * 2, py = gy + dy * 2, pz = gz + dz * 2;
-          const ex = (px + 1 - x) / r, ey = (py + 1 - y) / ry, ez = (pz + 1 - z) / r;
+          const px = gx + dx * cell, py = gy + dy * cell, pz = gz + dz * cell;
+          const ex = (px + cell / 2 - x) / r, ey = (py + cell / 2 - y) / ry, ez = (pz + cell / 2 - z) / r;
           const d = ex * ex + ey * ey + ez * ez;
           if (d > 1.25) continue;
           const hq = hash(px * 7 + py * 131 + seed, pz * 13 + py * 3);
           const lump = (N2(px * 0.11 + seed * 0.37, pz * 0.11 + py * 0.09) - 0.5) * 0.9;
           if (d > 0.78 + lump) continue;
-          if (d > 0.55 + lump && hq < 0.13) continue;
-          if (ey < -0.5 && hq > 0.93) put2(px, py - 2, pz, lv[2]);
-          put2(px, py, pz, ey < -0.3 ? lv[2] : ey > 0.35 ? (hq < 0.7 ? lv[3] : base) : (hq < 0.12 ? lv[1] : base));
+          if (d > 0.65 + lump && hq < 0.10) continue;
+          if (ey < -0.5 && hq > 0.95) tuft(px, py - cell, pz, lv[2]);
+          tuft(px, py, pz, ey < -0.3 ? lv[2] : ey > 0.35 ? (lump > -0.16 ? lv[3] : base) : (lump > 0.24 ? lv[1] : base));
         }
         return;
       }
@@ -106,9 +110,8 @@ try {
       const x0 = Math.floor(x), y0 = Math.floor(y), z0 = Math.floor(z);
       const fillBox = (ax, ay, az, bx, by, bz) => {
         for (let px = x0 + ax; px < x0 + bx; px++) for (let py = y0 + ay; py < y0 + by; py++) for (let pz = z0 + az; pz < z0 + bz; pz++) {
-          if (!m.in(px, py, pz) || m.get(px, py, pz)) continue;
           const c = py >= y0 + hy - 1 ? lv[3] : py <= y0 - hy ? lv[2] : base;
-          m.set(px, py, pz, c);
+          putIfEmpty(px, py, pz, c);
         }
       };
       for (let b = 0; b <= bev; b++) {
@@ -214,10 +217,10 @@ try {
       cluster(cx, crownY, cz, rx * 0.55, ry * 0.55, 0);           // dense core so there are no see-through holes
       if (useBlob) {   // fill enclosed air inside the crown (hidden faces cost quads)
         const fx = rx * (hifi ? 0.55 : 0.8), fy = ry * (hifi ? 0.52 : 0.78);
-        const stp = hifi ? 2 : 1, o0 = (v) => hifi ? Math.floor(v / 2) * 2 : Math.floor(v);
+        const stp = hifi ? cell : 1, o0 = (v) => Math.floor(v / stp) * stp;
         for (let px = o0(cx - fx); px <= cx + fx; px += stp) for (let py = o0(crownY - fy); py <= crownY + fy; py += stp) for (let pz = o0(cz - fx); pz <= cz + fx; pz += stp) {
           const ex = (px + stp / 2 - cx) / fx, ey = (py + stp / 2 - crownY) / fy, ez = (pz + stp / 2 - cz) / fx;
-          if (ex * ex + ey * ey + ez * ez <= 1) { if (hifi) put2(px, py, pz, lv[2]); else putIfEmpty(px, py, pz, lv[2]); }
+          if (ex * ex + ey * ey + ez * ez <= 1) { if (hifi) tuft(px, py, pz, lv[2]); else putIfEmpty(px, py, pz, lv[2]); }
         }
       }
       if (shape === 'willow') {
@@ -484,9 +487,11 @@ try {
     if (!t) {
       const si = Math.max(0, SPECS.findIndex((s) => s.id === id)), s0 = SPECS[si];
       const spec = Object.assign({}, s0, { h: s0.h * sc, w: s0.w * sc, r0: s0.r0 * Math.sqrt(sc) });
-      const vs = 0.125;
-      t = makeTree(spec, si * 17 + 500 + v * 3, vs);
-      t.geo = AF.meshModel(t.m, { vs, anchor: [0.5, 0, 0.5] }); t.m = null; t.id = id; t.col = s0.leaves[0];
+      const grid = AF.MOBILE ? 2 : 1;
+      t = makeTree(spec, si * 17 + 500 + v * 3, 0.125, grid);
+      t.geo = AF.meshModel(t.m, { vs: grid * 0.125, anchor: [0.5, 0, 0.5] });
+      t.geo.userData.src.lodFactor = AF.MOBILE ? 3 : 4;
+      t.m = null; t.id = id; t.col = s0.leaves[0];
       kitCache.set(key, t);
     }
     return t;

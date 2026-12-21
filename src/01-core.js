@@ -7,8 +7,6 @@ AF.Q = new URLSearchParams(location.search);
 AF.TEST = AF.Q.has('test');
 AF.SHOT = AF.Q.has('shot');
 AF.DBG = AF.Q.has('dbg');
-AF.IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-AF.MOBILE = AF.Q.has('mobile') || AF.IOS || /Android/i.test(navigator.userAgent);
 AF.HAS_POINTER_LOCK = typeof HTMLCanvasElement.prototype.requestPointerLock === 'function';
 AF.ready = false;
 
@@ -229,7 +227,8 @@ AF.input = { down: new Set(), pressed: new Set(), released: new Set(), mouse: { 
 {
   const I = AF.input;
   addEventListener('keydown', (e) => {
-    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') && e.code !== 'Escape') return;
+    if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.code !== 'Escape') return;
+    if (e.target?.tagName === 'BUTTON' && (e.code === 'Space' || e.code === 'Enter') && AF.ui?.titleOpen()) return;
     if (e.code === 'Escape') { if (!e.repeat) AF.emit('escape'); return; }
     if (!I.down.has(e.code)) I.pressed.add(e.code);
     I.down.add(e.code);
@@ -347,7 +346,7 @@ AF.addLight = (l) => { AF.lights.push(Object.assign({ color: 0xffc67a, intensity
 AF.addInteract = (o) => { if (o.r == null) o.r = 2.2; AF.interacts.push(o); return o; };
 AF.removeInteract = (o) => { const i = AF.interacts.indexOf(o); if (i >= 0) AF.interacts.splice(i, 1); };
 AF.addChimney = (x, y, z) => AF.chimneys.push({ x, y, z });
-AF.addLabel = (name, x, z, kind = 'place') => AF.labels.push({ name, x, z, kind });
+AF.addLabel = (name, x, z, kind = 'place', arrival) => AF.labels.push({ name, x, z, kind, arrival });
 AF.addViewpoint = (name, pos, target) => AF.viewpoints.push({ name, pos, target });
 AF.buildingAt = (x, y, z) => { for (const b of AF.buildings) { const B = b.box; if (x >= B[0] && x <= B[3] && y >= B[1] && y <= B[4] && z >= B[2] && z <= B[5]) return b; } return null; };
 

@@ -15,6 +15,26 @@ measure before/after (§9). Any change adding > 20 draws or > 100 k tris to a po
 Boot (Laptop tier, headless, `tools/boot-time.js`): `ready` ≈ 16 s, `preloaded` ≈ 29 s. CPU ms vary ±25 % run to run;
 compare draws and GPU ms.
 
+### Matched overhaul measurements
+
+Chrome, ANGLE/D3D11, NVIDIA T400 4 GB. Compared the tracked pre-overhaul game with the new build using the same updated
+`perf-areas.js` (§9), 13 poses, `?nostream`, 15:00. The historical figures above used a different harness. The mobile profile
+is Chromium emulation (844×390, DPR 3), **not** a physical iPhone or a mobile GPU. `propSources` is retained prop geometry,
+not total RAM. GPU times are per-pose means averaged equally, not frame rates.
+
+| Profile | GPU ms before → after | Prop sources MiB before → after |
+|---|---:|---:|
+| Mobile Low | 7.15 (two baseline runs) → 5.73 | 244 → 110 |
+| Desktop Balanced, 1280×720 | 16.79 → 16.60 | 244 → 203 |
+
+Desktop triangles averaged 3.39 → 2.95 M. GPU time was roughly flat; some poses were slower (carousel 17.13 → 19.81 ms).
+Zoo gate submitted 496 → 529 draws but 3.83 → 3.39 M triangles. The fixed-frame probe includes ongoing LOD work; use a
+settled streaming run too. The desktop `play-scenario.js` run recorded no runtime shader links, including travel and night.
+
+With normal mobile streaming, uncapped, four seconds to settle after each travel and 120 animation intervals per stop,
+downtown / park / zoo submitted 3.39 / 4.29 / 2.39 M → 1.80 / 1.70 / 1.34 M triangles. Navigation to `preloaded` took
+28.0 → 21.8 s in this comparison. Median animation callback spacing stayed at 31.2 ms.
+
 ## 2. Frame pacing (locked)
 - `AF.fpsCap` 30 default (menu 30/60/Max, `portSolace.fps`). Skipped rAF callbacks run idle work (`AF.onIdle(name, fn(ms))`,
   ≤ 60 % of an interval, max 10 ms desktop / 6 ms phone). Auto-tier compares against the cap interval.
@@ -23,10 +43,14 @@ compare draws and GPU ms.
 - Simulation uses `dt` (≤ 0.1 s); nothing assumes 60 Hz.
 
 ## 3. Renderer (locked)
+- Keep the import map before any module preloads in `shell.html`: cached addons can otherwise resolve `three` too early.
+  Detect iPadOS (including touch-capable MacIntel) before imports; mobile loads geometry utilities but not desktop post passes.
 - **Resolution / upscaling**: the scene renders at `AF.renderPR()` (= `basePR`: the menu target height, default 720p, 480p on
   phones, `portSolace.resH`) and stays there. There is **no dynamic resolution** (removed: every scale step reallocated the
   render targets and invalidated cached passes, which cost more than it saved, worst on iOS); auto-tier may still change the tier
-  once on a sustained miss. Phone resizes (Safari toolbar) are debounced 180 ms. When the post chain runs, the canvas stays at `AF.outputPR()` (display res,
+  once on a sustained miss. Phone resizes (Safari toolbar, rotation) commit the viewport and drawing buffer together after
+  180 ms. Budget mobile scene/output at 1,048,576 / 2,073,600 pixels, ≤ 2× CSS resolution and ≤ 4096 px per side.
+  When the post chain runs, the canvas stays at `AF.outputPR()` (display res,
   ≤ 2×) and the final `UPSCALE` pass (61-post) does Catmull-Rom 9-tap upsampling + contrast-adaptive sharpening; `?noupscale` /
   `?shot` turn it off. Change resolution only through `AF.applyPR()`. Point sprites size by `renderPR`.
 - **Phones** (`AF.MOBILE`) skip the post chain but not the upscaler (`AF.post.lite`): the scene renders into an MSAA RGBA8 target
@@ -40,7 +64,11 @@ compare draws and GPU ms.
   `checkShaderErrors` is off on iOS outside `?test`, and fewer/leaner programs matter more than raw ALU.
 - Instanced voxel meshes use `AF.mat.voxelInst` / `voxelInstC` + `AF.mat.depthInst` (sharing `AF.mat.voxel` made three
   re-derive programs ~75× per pass). `inst-ranges` uploads only `[0, count)` of instanced buffers.
-- Dynamic near plane (`cam-near`): 0.1 m on foot/driving, up to 6 m when high. Never hard-code `camera.near`.
+- Dynamic near plane (`cam-near`): 0.1 m on foot, driving and in first-person flight (keep the cockpit visible), up to 6 m
+  for high external views. Never hard-code `camera.near`.
+- Merged city meshes tagged `releaseStatic` have world-space bounds. Test their boxes separately for the camera and sun
+  projections; an offscreen building can still cast a visible shadow. Restore transient layer/caster changes after the pass.
+  A queued upload draws just three indices: three uploads the whole buffer and releases the CPU arrays via `onUpload`.
 - No coplanar opaque surfaces (lift ≥ 0.02 m or `polygonOffset`). Position-keyed shader hashes sample a few cm behind the face.
 - Post chain: bloom + AO (tier-gated) + grade + upscale. No tilt-shift/DOF (removed). Phones use the lite path above.
 - **World matrices** (03 `updWorld`): `scene.matrixWorldAutoUpdate` is off; the frame updates world matrices once, before it
@@ -73,7 +101,8 @@ travel to the liner and the hills; optionally under 4x CPU throttle). Rules:
   variant in the GPU process (15-25 ms each, `tools/d3d-variant.js`), a first point-sprite draw a geometry-shader variant,
   and three's first-use program-log query (`getProgramInfoLog`, synchronous) waits for all of them: these were the 100-460 ms
   frames at the first title cuts, at start, after travels and at the first shot. Every compile (`ST.warm`, `compileAhead`) also
-  collects each new (program, vertex layout) and draws it once with a degenerate 3-vertex proxy on layer 31, alone, with the lights
+  collects each new (program, vertex layout) and draws it once with a degenerate 3-vertex proxy on layer 30, alone (31 parks
+  distance-culled actors and empty batches), with the lights
   on that layer meanwhile (same light state = same program), both night-pool variants, after every ready program passed its first
   use. Behind a veil all at once; in play one (entry, light variant) a frame, paced by a GPU fence (never a synchronous wait);
   `compileAhead` resolves once drawn. The boot loader stays up until the `preloaded` listeners' first draws are done
@@ -98,13 +127,18 @@ travel to the liner and the hills; optionally under 4x CPU throttle). Rules:
   a band longer (×1.25 regions + props, ×1.15 clusters / prop cull) and, with the camera moving, upgrade 1.5 s of travel (≤ 90 m)
   earlier ahead; out of view the plain distances apply. Driving the length of Grand Avenue at 25 m/s: in-view swaps under 120 m
   went 82 → 1, median in-view swap distance 112 → 150 m.
+- Mobile base ranges (03 `mobileTier`): 96 / 180 m for regions and 48 / 180 m for props. The tree kit keeps its 0.125 m
+  authoring grid and trunk colliders, but rasterizes directly at 0.25 m on phones. Model LOD palette votes use a sparse
+  typed-array histogram; clear touched entries before yielding so concurrent generators never share votes.
 
 ## 5. Streaming (locked) — one engine, `01-stream.js`
 - Post-boot content registers once: `AF.stream.register(name, { work(ms), near(), gen, order })`. `gen: true` = one-time
   generation the boot preload finishes. Never a bare `AF.onIdle` for content.
 - One LOD table: `TIER` in 03-render → `AF.LOD` (× view distance `AF.lodScale`). Systems load `AF.LOD.prefetch` (1.3) × their
   display range, so every LOD change fades in something already resident. Shared look-ahead `AF.stream.ahead` (2.5 s, ≤ 400 m).
-- Boot preload (`AF.stream.preload`, not in `?test`): gen systems, opening view, then `AF.stream.warm()` compiles every program
+- Boot preload (`AF.stream.preload`, not in `?test`): bind the initial environment before linking both light variants against
+  the actual render target (not extra full-scene compiles to the canvas). Overlap initial scene links with generation when
+  `KHR_parallel_shader_compile` is available. After the opening view settles, `AF.stream.warm()` still compiles every program
   with `compileAsync` (parallel link) against the post scene target. While `AF.stream.settling`, the renderer draws only every
   6th frame behind the veil. `AF.preloaded` / `preloaded` event mark the end.
 - Travel: `AF.stream.travel({ label, go })` — veil, move, pump all systems until `near()` is empty, warm, reveal. The title
@@ -125,6 +159,8 @@ travel to the liner and the hills; optionally under 4x CPU throttle). Rules:
 - Roads (`49-roads`): all ribbons + decks = one receive-only mesh; bridges/tunnels = one caster. Lookups through 64 m bucket
   grids, never a scan. `O.deckY` = highest ribbon under the wheel; ribbons sit 0.05 m up; terrain never pokes through.
 - All outland water is one mesh (+ island lagoon). Idle-built lights register at build time.
+- Serena's sloped terrain encodes gradients in `aBU` with bit 6 of `aAN` set; the shader recovers UVs from position XZ.
+  Use the same derivative across LOD seams. No extra attributes or changes to collision heights.
 
 ## 7. Actors (locked)
 - Traffic (`51`): lane graph; every AI car steps at a fixed 15 Hz on the world clock wherever the viewer is (co-op clients must
@@ -166,8 +202,9 @@ travel to the liner and the hills; optionally under 4x CPU throttle). Rules:
   a later shift stays disabled until it walks out); one zoo camera housing (1 draw within 70 m, the bank's camera geometry). Dry Creek
   Depot (44-hideout) and Serena's secret passage (44-island / 07 second tube, joined into the smugglers' tube) merge into the outland
   tiles; Vera's car is one runtime car on the existing batch. Kit and Vera move by writing NPC poses (no new objects).
-  Guard sight cones (80-stealth): one instanced lit `alphaHash` fan (opaque pass, no transparency), the active zone's guards within
-  110 m (230 m scoped), compiled at `preloaded`. The armoured-car chase hides the ambient fleet (`VV.hideTraffic`: still simulated on
+  Guard sight outlines (80-stealth): one instanced draw, ≤ 48 guards × 18 strokes, compiled at `preloaded`. Only show active
+  patrols within 110 m (230 m scoped). Cache 17 eye-height wall samples per guard, staggered at 8 Hz and refreshed on turns
+  or range changes. The armoured-car chase hides the ambient fleet (`VV.hideTraffic`: still simulated on
   the world clock for co-op, but neither drawn, solid, heard nor hittable) and adds one instanced mine draw (≤ 16, only while any are
   down, compiled at `preloaded`); its gunners stand on writes to `AF.PL.seat` (no new objects).
 - Audio (`75`): one AudioContext; samples (`assets/sfx`, mono MP3: one-shots 32 kHz / 48 kbps, loops + beds 24 kHz / 40 kbps,
@@ -228,9 +265,14 @@ travel to the liner and the hills; optionally under 4x CPU throttle). Rules:
   loops, path walkers, animals (slot wanders), zoo plans, wild fauna, traffic (15 Hz fixed step). Nothing ambient is ever sent.
 - Fixed-step sims never re-label steps when W nudges back a little (they wait) and never drop steps (backlog ≤ 12 a frame);
   only a jump of a minute or more restarts them.
+- Wind and falling leaves use W. The camera selects nearby canopies for a bounded instance pool, never particle spawn positions.
 
 ## 9. Measuring
-- `node tools/serve.mjs 8765`; `node tools/build.mjs --check`. Baseline: `git show HEAD:output.html > tools/output-base.html`.
+- `node tools/serve.mjs 8765`; `node tools/build.mjs --check`. Keep the baseline next to the game so relative assets resolve:
+  `git show HEAD:output.html > output-base.html` (use a byte-preserving shell). Pass `--g:__psUrl=output-base.html`.
+  `perf-areas.js` reports `boot` at `ready`, but waits for `preloaded` and loader completion before entering play and sampling
+  at 15:00. `ready` alone can produce zero-draw samples. Use `--g:__psTier=high` for Balanced or `--g:__psMobile=true`
+  for mobile; check the reported tier. The island pose follows the current Serena centre.
 - Playwright (MCP run_code with `filename`): `test-run.js` (`?test`), `boot-time.js`, `perf-areas.js` (per-pose ms/draws/tris),
   `perf-run.js` (base vs current), `play-perf.js` (real play: preload on, fps uncapped, per-spot frame time median / p95 / worst,
   tick + render + world-matrix ms with the dirty check on and off, draws, tris, geometries + heap; `__psThrottle = 4` for a laptop

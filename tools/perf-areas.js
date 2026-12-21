@@ -1,6 +1,6 @@
 // Playwright harness (MCP run_code with filename): boots globalThis.__psUrl (default output.html) on tier globalThis.__psTier
 // (default 'lite' = the desktop default) and returns per-pose CPU+GPU-synced ms, draw calls, triangles, top ticks, GPU ms.
-// globalThis.__psMobile = true emulates a phone (?mobile). Baseline: `git show HEAD:output.html > tools/output-base.html`, set __psUrl.
+// globalThis.__psMobile = true emulates a phone (?mobile). Baseline: `git show HEAD:output.html > output-base.html`, set __psUrl.
 async (page) => {
   const b = page.context().browser();
   for (const c of b.contexts().slice(1)) await c.close();
@@ -17,7 +17,6 @@ async (page) => {
     { name: 'airfield', p: [-360, 45, 230, -480, 2, 130] },
     { name: 'outland-north', p: [-40, 60, -420, -40, 40, -700] },
     { name: 'westmoor', p: [-800, 30, -100, -1000, 0, -200] },
-    { name: 'island', p: [-60, 40, 420, -60, 10, 600] },
   ];
   const tier = globalThis.__psTier || 'lite', mobile = !!globalThis.__psMobile;
   const url = 'http://127.0.0.1:8765/' + (globalThis.__psUrl || 'output.html') + '?nostream&v=' + Date.now() + (mobile ? '&mobile' : '');
@@ -31,10 +30,16 @@ async (page) => {
   await p.goto(url);
   await p.waitForFunction(() => window.__af && window.__af.ready, null, { timeout: 240000 });
   const boot = Date.now() - t0;
-  await p.evaluate(async () => { if (!window.THREE) window.THREE = await import('three'); });
+  // A ready world can still be behind the loader: step() then runs ticks but skips draws.
+  await p.waitForFunction(() => __af.preloaded && document.querySelector('#loader.done'), null, { timeout: 240000 });
+  await p.evaluate(() => __af.ui.go('dhruv'));
+  await p.waitForFunction(() => !__af.stream.traveling);
   for (const s of ['perf-probe', 'gpu-prof']) await p.addScriptTag({ url: 'http://127.0.0.1:8765/tools/' + s + '.js?v=' + Date.now() });
   const r = await p.evaluate(async (poses) => {
     const AF = __af;
+    const { cx, cz } = AF.PLAN.world.island;
+    poses.push({ name: 'island', p: [cx, 40, cz - 180, cx, 10, cz] });
+    AF.time.set({ hours: 15, paused: true });
     AF.world.buildFarAll && AF.world.buildFarAll();
     let objs = 0, auto = 0, meshes = 0; AF.scene.traverse((o) => { objs++; if (o.matrixAutoUpdate) auto++; if (o.isMesh) meshes++; });
     const sceneInfo = 'objs ' + objs + ' autoMatrix ' + auto + ' meshes ' + meshes;

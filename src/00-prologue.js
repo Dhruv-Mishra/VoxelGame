@@ -14,7 +14,9 @@ window.AF = window.AF || {};
   };
 }
 {
-  const mobile = new URLSearchParams(location.search).has('mobile') || /iPad|iPhone|iPod|Android/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
+  AF.IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  AF.MOBILE = new URLSearchParams(location.search).has('mobile') || AF.IOS || /Android/i.test(navigator.userAgent);
+  const mobile = AF.MOBILE || matchMedia('(pointer: coarse)').matches;
   let firstError = false;
   window.AF.reportError = (error) => {
     if (!mobile || firstError) return;
@@ -37,15 +39,16 @@ window.AF = window.AF || {};
 const THREE = await import('three').catch((error) => { window.AF.reportError(error); throw error; });
 const ADDONS = {};
 {
-  const [ec, rp, ub, sp, op, bgu] = await Promise.all([
+  const post = AF.MOBILE || new URLSearchParams(location.search).has('nopost') ? [] : [
     import('three/addons/postprocessing/EffectComposer.js'),
     import('three/addons/postprocessing/RenderPass.js'),
     import('three/addons/postprocessing/UnrealBloomPass.js'),
     import('three/addons/postprocessing/ShaderPass.js'),
     import('three/addons/postprocessing/OutputPass.js'),
-    import('three/addons/utils/BufferGeometryUtils.js'),
-  ]).catch((error) => { window.AF.reportError(error); throw error; });
-  Object.assign(ADDONS, ec, rp, ub, sp, op, { BGU: bgu });
+  ];
+  const [BGU, ...passes] = await Promise.all([import('three/addons/utils/BufferGeometryUtils.js'), ...post])
+    .catch((error) => { window.AF.reportError(error); throw error; });
+  Object.assign(ADDONS, ...passes, { BGU });
 }
 window.THREE = THREE;
 window.AF = window.AF || {};

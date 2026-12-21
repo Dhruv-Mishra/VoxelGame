@@ -2,7 +2,7 @@
 try {
 // ===== 58-pets: Paws & Claws, the pet store at the north end of Friends Lane, and the pet who follows you around  (OWNER: people) =====
 // Pets are the animal kit's breeds (56-animals: two walk poses + a head + a wagging tail, 3 meshes) plus a toy poodle and three cats.
-// Each friend owns their own pets (AF.save.pets = { own: { friend: [ids] }, on: { friend: id } }); Hunar starts with Coco, a pink-
+// Each friend owns their own pets (AF.save.pets = { own: { friend: [ids] }, on: { friend: id } }); Hun starts with Coco, a pink-
 // bowed toy poodle, and can buy and switch like everyone else. The pet trots behind you on foot (AF.moveBody, so it takes stairs and
 // never walks through walls), sits when you stop, waits while you drive or fly and pops out beside you again. Co-op: each player
 // sends the id of their pet ('pet'); every client walks the others' pets locally behind their avatars (nothing per frame is sent).
@@ -195,7 +195,7 @@ try {
     if (petIt) { if (p && p.root.visible) { petIt.x = p.x; petIt.y = p.y + 0.5; petIt.z = p.z; petIt.label = 'Pet ' + p.def.name; } else petIt.y = -999; }
   });
 
-  AF.test('pets: Hunar starts with Coco, a bought pet follows on foot and waits out a drive', () => {
+  AF.test('pets: Hun starts with Coco, a bought pet follows on foot and waits out a drive', () => {
     const SAVE = PS(), FR = AF.friends, cur = FR.current, keepOwn = JSON.stringify(SAVE.own), keepOn = JSON.stringify(SAVE.on), P = AF.player, mode = AF.mode, keep = { x: P.x, y: P.y, z: P.z, yaw: P.yaw };
     let hunar = false, follows = false, hides = false, back = false;
     try {

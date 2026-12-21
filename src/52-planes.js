@@ -16,11 +16,15 @@ try {
         fuselage(m, cx, cy, 6, 44, 1.5, 4, Y, (x, y, z) => (y === 0 && z > 8) ? K : null); fuselage(m, cx, cy, 44, 52, 4, 3.2, Y);
         for (let z = 36; z < 44; z++) for (let x = -3; x <= 3; x++) m.set(cx + x, cy + 5, z, Y);                          // cabin roof
         for (let z = 37; z < 43; z++) for (let y = 1; y < 5; y++) { m.set(cx - 4, cy + y, z, G); m.set(cx + 4, cy + y, z, G); }
+        m.box(cx - 3, 10, 37, cx + 4, 14, 43, 0);
+        m.box(cx - 3, 11, 43, cx + 4, 14, 44, G);
+        m.box(cx - 3, 12, 44, cx + 4, 14, 52, 0);
+        m.box(cx - 3, 10, 42, cx + 4, 12, 43, K);
         wing(m, 0, 86, cy + 6, 34, 45, Y, K); for (let x = cx - 18; x <= cx + 18; x += 36) for (let y = 1; y < 6; y++) m.set(x, cy + y - 1, 40 - y, K);   // struts
         wing(m, cx - 14, cx + 15, cy + 1, 3, 9, Y); for (let y = 0; y < 8; y++) for (let z = 2; z < 8 - (y >> 1); z++) m.set(cx, cy + 1 + y, z, Y);   // tail
         for (const s of [-5, 5]) { for (let y = 0; y < 8; y++) m.set(cx + s, y, 44 - (y >> 2), K); for (let z = 43; z < 47; z++) for (let y = 0; y < 3; y++) m.set(cx + s, y, z, K); }   // gear
         m.set(cx, cy - 3, 3, K); m.set(cx, cy - 4, 3, K);
-        return { m, prop: [cx, cy, 52.5], blade: 8, pc: K }; } },
+        return { m, eye: [cx, 13.1, 39], prop: [cx, cy, 52.5], blade: 8, pc: K }; } },
     biplane: { name: 'Stearman Biplane', vs: 1 / 8, stall: 17, vmax: 58, thrust: 11, gk: 0.36, roll: 2.3, pitch: 0.4, presp: 2.4, resp: 9, follow: 3.5, gear: 0.0,
       build() { const m = new AF.Model(80, 26, 62), B = C(0x2d5aa8), Yw = C(0xf2c21b), S = C(0xc8ccd2, { metal: 0.8, rough: 0.3 }), K = C(0x1a1a1a), cx = 40, cy = 9;
         fuselage(m, cx, cy, 5, 50, 1.5, 4.5, B, (x, y, z) => (y > 2 && z > 20 && z < 34 && Math.abs(x) < 3) ? 0 : null); fuselage(m, cx, cy, 50, 58, 5, 5, S);
@@ -29,22 +33,31 @@ try {
         wing(m, cx - 13, cx + 14, cy + 1, 3, 10, Yw, B); for (let y = 0; y < 9; y++) for (let z = 2; z < 9 - (y >> 1); z++) m.set(cx, cy + 1 + y, z, B);
         for (const s of [-6, 6]) { for (let y = 0; y < 7; y++) m.set(cx + s, y, 50, K); for (let z = 48; z < 53; z++) for (let y = 0; y < 3; y++) m.set(cx + s, y, z, K); }
         for (let x = -5; x <= 5; x++) for (let y = -5; y <= 5; y++) if (x * x + y * y < 26 && (x * x + y * y > 9)) m.set(cx + x, cy + y, 57, K);   // radial cowl
-        return { m, prop: [cx, cy, 59], blade: 9, pc: C(0x6a4a2a) }; } },
+        m.box(cx - 2, 11, 24, cx + 3, 15, 34, 0);
+        m.box(cx - 2, 11, 33, cx + 3, 14, 34, K);
+        return { m, eye: [cx, 16, 28], prop: [cx, cy, 59], blade: 9, pc: C(0x6a4a2a) }; } },
     racer: { name: 'Gee Bee Racer', vs: 1 / 8, stall: 24, vmax: 88, thrust: 18, gk: 0.27, roll: 3.0, pitch: 0.48, presp: 2.8, resp: 10, follow: 4.5, gear: 0.0,
       build() { const m = new AF.Model(62, 26, 46), R = C(0xc8221c), Wt = C(0xf2f0e8), K = C(0x1a1a1a), G = C(0xa9c9d6, { glass: true, jitter: 0, edge: 0 }), cx = 31, cy = 10;
         fuselage(m, cx, cy, 2, 22, 1.5, 7, R, (x, y, z) => (z % 6 < 2 && y > 2) ? Wt : null); fuselage(m, cx, cy, 22, 40, 7, 6, R, (x, y) => (y < -3 ? Wt : null));
-        for (let z = 8; z < 16; z++) for (let x = -2; x <= 2; x++) m.set(cx + x, cy + 7, z, G);
+        m.box(cx - 2, 14, 8, cx + 3, 20, 16, G);
+        m.box(cx - 1, 14, 9, cx + 2, 19, 15, 0);
+        m.box(cx - 2, 14, 14, cx + 3, 17, 15, K);
         wing(m, 0, 62, cy - 3, 24, 34, Wt, R); wing(m, cx - 11, cx + 12, cy + 1, 1, 7, Wt, R); for (let y = 0; y < 8; y++) for (let z = 1; z < 7 - (y >> 1); z++) m.set(cx, cy + 1 + y, z, R);
         for (const s of [-7, 7]) { for (let y = 0; y < 7; y++) m.set(cx + s, y, 32, K); for (let z = 30; z < 36; z++) for (let y = 0; y < 3; y++) m.set(cx + s, y, z, R); }
         const tm = AF.textModel('7', K, { pad: 0 }); for (let i = 0; i < tm.w; i++) for (let j = 0; j < tm.h; j++) if (tm.get(i, j, 0)) { m.set(cx + 7, cy - 2 + j, 26 + i, K); m.set(cx - 7, cy - 2 + j, 30 - i, K); }
-        return { m, prop: [cx, cy, 40.5], blade: 9, pc: K }; } },
+        return { m, eye: [cx, 18.35, 11], prop: [cx, cy, 40.5], blade: 9, pc: K }; } },
     airliner: { name: 'Clipper Airliner', vs: 1 / 4, stall: 26, vmax: 75, thrust: 10, gk: 0.33, roll: 0.9, pitch: 0.2, presp: 1.2, resp: 3, follow: 2.2, gear: 0.0, twin: true,
       build() { const m = new AF.Model(118, 30, 82), S = C(0xe4e8ee, { metal: 0.35, rough: 0.35 }), Bl = C(0x2d4a8a), K = C(0x1a1a1a), G = C(0x2a3440, { rough: 0.1 }), cx = 59, cy = 10;
         fuselage(m, cx, cy, 2, 72, 2, 6, S, (x, y, z) => (y === 2 && z % 3 === 0 && z > 14 && z < 64 && Math.abs(x) > 4) ? G : (y === -1 && Math.abs(x) >= 5) ? Bl : null); fuselage(m, cx, cy, 72, 80, 6, 3, S, (x, y) => (y > 2 ? G : null));
+        m.box(cx - 3, 11, 68, cx + 4, 15, 74, 0);
+        m.box(cx - 3, 13, 74, cx + 4, 16, 80, 0);
+        m.box(cx - 3, 12, 74, cx + 4, 15, 75, C(0xa9c9d6, { glass: true, jitter: 0, edge: 0 }));
+        m.box(cx - 3, 11, 73, cx + 4, 13, 74, G);
+        m.box(cx, 13, 74, cx + 1, 16, 75, G);
         wing(m, 0, 118, cy - 3, 48, 62, S, Bl); wing(m, cx - 20, cx + 21, cy + 1, 2, 10, S); for (let y = 0; y < 12; y++) for (let z = 1; z < 10 - (y >> 1); z++) m.set(cx, cy + 1 + y, z, Bl);
         for (const s of [-22, 22]) { fuselage(m, cx + s, cy - 2, 50, 66, 2.5, 3, S); for (let y = 0; y < cy - 4; y++) m.set(cx + s, y, 60, K); for (let z = 58; z < 63; z++) for (let y = 0; y < 3; y++) m.set(cx + s, y, z, K); }
         const tm = AF.textModel('SOLACE AIR', Bl, { pad: 0 }); for (let i = 0; i < tm.w; i++) for (let j = 0; j < tm.h; j++) if (tm.get(i, j, 0)) { const z = 20 + Math.round(i * 40 / tm.w); m.set(cx + 6, cy + 1 + (j >> 1), z, Bl); m.set(cx - 6, cy + 1 + (j >> 1), 80 - z, Bl); }
-        return { m, prop: [cx - 22, cy - 2, 66.5], prop2: [cx + 22, cy - 2, 66.5], blade: 6, pc: K }; } },
+        return { m, eye: [cx + 2, 14, 70], prop: [cx - 22, cy - 2, 66.5], prop2: [cx + 22, cy - 2, 66.5], blade: 6, pc: K }; } },
   };
   const geoCache = {};
   // every plane flies ~15 % slower than its rated top speed (the streamers get more time ahead of it); take-off needs real speed:
@@ -58,7 +71,7 @@ try {
     const pm = new AF.Model(1, B.blade * 2 + 1, 2); pm.box(0, 0, 0, 1, B.blade * 2 + 1, 1, B.pc); pm.box(0, B.blade - 1, 0, 1, B.blade + 2, 2, C(0xc8ccd2, { metal: 0.8 }));
     const pgeo = AF.meshModel(pm, { vs: T.vs, anchor: [0.5, 0.5, 0.5] });
     const toLocal = (p) => new THREE.Vector3((p[0] - B.m.w / 2 + 0.5) * T.vs, p[1] * T.vs, (p[2] - B.m.d / 2) * T.vs);
-    return (geoCache[id] = { geo, pgeo, props: [B.prop, B.prop2].filter(Boolean).map(toLocal), halfL: B.m.d * T.vs / 2, halfW: B.m.w * T.vs / 2, h: B.m.h * T.vs });
+    return (geoCache[id] = { geo, pgeo, eye: toLocal(B.eye), props: [B.prop, B.prop2].filter(Boolean).map(toLocal), halfL: B.m.d * T.vs / 2, halfW: B.m.w * T.vs / 2, h: B.m.h * T.vs });
   };
   class Plane extends AF.Vehicle {
     constructor(id, type, G, x, z, yaw, root, props) {
@@ -125,12 +138,11 @@ try {
       const pl = o.plane; if (!pl) { AF.setMode('walk'); return; }
       PL.cur = pl; FL.init = false; FL.orbit = FL.orbitP = FL.idle = 0; FL.zoom = 1;
       if (AF.player) AF.player.setVisible(false);
-      AF.emit('toast', 'Cleared for take-off in the ' + pl.name + '. ' + (AF.touch ? 'Hold THR + to open the throttle, push the stick up to lift off.' : 'Hold Space to open the throttle, then W to lift off.'));
-      AF.emit('hint', AF.touch ? '' : 'Space/Shift throttle \u00b7 W/S nose up/down \u00b7 A/D bank (ground: steer) \u00b7 Q/E rudder \u00b7 X/B brakes \u00b7 S at idle: reverse \u00b7 I invert pitch \u00b7 Mouse look \u00b7 V camera \u00b7 F exit');
+      AF.ui.help(AF.touch ? 'Hold [+] for throttle. Push the stick up to lift off.' : '[Space/Shift] Throttle · [W/S] Pitch · [A/D] Steer · [F1] Controls', 6500);
     },
     exit() {
       const pl = PL.cur; PL.cur = null;
-      if (pl) { if (!pl.ghost) { pl.engine = false; pl.throttle = 0; } place(pl); }
+      if (pl) { for (const p of pl.props) p.visible = true; if (!pl.ghost) { pl.engine = false; pl.throttle = 0; } place(pl); }
       if (AF.player) AF.player.setVisible(true);
       AF.emit('hud', { speed: null }); AF.emit('hint', '');
     },
@@ -219,7 +231,12 @@ try {
       else { pl.x = nx; pl.z = nz; pl.y = pl.onGround ? gy : Math.min(900, ny); }
       if (outside(pl) && Math.sin(pl.yaw) * (pl.x - WC.x) + Math.cos(pl.yaw) * (pl.z - WC.z) > 0) { pl.yaw = Math.atan2(WC.x - pl.x, WC.z - pl.z); AF.emit('toast', 'Turning back toward Port Solace.'); }
       place(pl);
-      if (pl.engine) { pl.spin += dt * (8 + pl.throttle * 60); for (const p of pl.props) p.rotation.z = pl.spin; }
+      if (pl.engine) pl.spin += dt * (8 + pl.throttle * 60);
+      for (const p of pl.props) {
+        // A solid blade strobes across the pilot's sight line. Keep it on exterior views.
+        p.visible = pl.T.twin || !AF.view.fp();
+        p.rotation.z = pl.spin;
+      }
       // ---- chase camera: angles (not position) are smoothed, so it trails the flight path without lag or jitter
       if (!FL.init) { FL.yaw = pl.yaw; FL.pit = pl.gam; FL.roll = pl.roll; }
       const k = FL.init ? Math.min(1, dt * 3) : 1; FL.init = true;
@@ -229,15 +246,16 @@ try {
       tmp.y = Math.max(tmp.y, ground(tmp.x, tmp.z) + 1);
       const cp = Math.cos(FL.pit); look.set(pl.x + Math.sin(FL.yaw) * cp * 5, cy + Math.sin(FL.pit) * 5, pl.z + Math.cos(FL.yaw) * cp * 5);
       const cam = AF.camera;
-      if (AF.view.fp()) {   // cockpit: just behind the pilot's head, banking with the wings
-        tmp.set(pl.x, pl.y + pl.G.h * 0.62, pl.z).addScaledVector(fwd, -pl.G.halfL * 0.12);
-        const a = pl.yaw + FL.orbit, p = pl.pitch - FL.orbitP; look.set(tmp.x + Math.sin(a) * Math.cos(p) * 10, tmp.y + Math.sin(p) * 10, tmp.z + Math.cos(a) * Math.cos(p) * 10);
-        cam.position.copy(tmp); cam.up.copy(UP); cam.lookAt(look); cam.rotateZ(-pl.roll);
+      if (AF.view.fp()) {
+        const q = pl.root.quaternion, cos = Math.cos(FL.orbitP);
+        cam.position.copy(pl.G.eye).applyQuaternion(q).add(pl.root.position);
+        look.set(Math.sin(FL.orbit) * cos, -Math.sin(FL.orbitP), Math.cos(FL.orbit) * cos).applyQuaternion(q).multiplyScalar(10).add(cam.position);
+        cam.up.copy(UP).applyQuaternion(q); cam.lookAt(look); cam.up.copy(UP);
       } else { cam.position.copy(tmp); cam.up.copy(UP); cam.lookAt(look); cam.rotateZ(-FL.roll * 0.3); }
       AF.camTarget.copy(look); AF.shadowFocus.set(pl.x, 0, pl.z); AF.shadowRadius = 90;
       // approach guidance to the Westgate runway (3-degree glideslope from the nearer threshold)
       let guide = '';
-      if (pl.onGround && pl.throttle > 0.05 && pl.v > 2) guide = pl.v < T.stall * ROTATE_K ? 'Take-off speed ' + Math.round(T.stall * ROTATE_K * 2.237) + ' mph' : 'Rotate! W to lift off';
+      if (pl.onGround && pl.throttle > 0.05 && pl.v > 2) guide = pl.v < T.stall * ROTATE_K ? 'Take-off speed ' + Math.round(T.stall * ROTATE_K * 2.237) + ' mph' : AF.touch ? 'Lift the nose' : 'Rotate! W to lift off';
       if (!pl.onGround && hAGL < 180) {
         let RW = PL.runways[0], rd = Infinity;
         for (const rw of PL.runways) { const d = Math.hypot(Math.max(rw.x0 - pl.x, 0, pl.x - rw.x1), rw.z - pl.z); if (d < rd) { rd = d; RW = rw; } }
@@ -248,7 +266,7 @@ try {
           guide = 'Runway ' + Math.round(dist) + ' m · ' + (dh > 12 ? 'high — throttle back, nose down' : dh < -10 ? 'low — add power' : 'on glideslope') + (Math.abs(dz2) > 10 ? (dz2 > 0 ? ' · steer right' : ' · steer left') : '') + (pl.flaps > 0.5 ? ' · flaps' : '');
         }
       }
-      AF.emit('hud', { mode: 'fly', speed: Math.abs(pl.v) * 2.237, alt: Math.max(0, pl.y - Math.max(0, ground(pl.x, pl.z))), throttle: pl.throttle, engine: pl.engine, car: pl.name + ' · Throttle ' + Math.round(pl.throttle * 100) + '%' + (PL.invertPitch ? ' · Inverted' : '') + (guide ? ' · ' + guide : !pl.onGround ? ' · F bail out' : '') });
+      AF.emit('hud', { mode: 'fly', speed: Math.abs(pl.v) * 2.237, alt: Math.max(0, pl.y - Math.max(0, ground(pl.x, pl.z))), throttle: pl.throttle, engine: pl.engine, car: pl.name + ' · Throttle ' + Math.round(pl.throttle * 100) + '%' + (PL.invertPitch ? ' · Inverted' : '') + (guide ? ' · ' + guide : !pl.onGround && !AF.touch ? ' · F bail out' : '') });
       // ---- getting out: on the ground (nearly stopped), or bail out with a parachute from high enough
       if (I.hit('KeyF')) {
         if (pl.onGround && Math.abs(pl.v) < 4) { pl.v = 0; const sx = Math.cos(pl.yaw), sz = -Math.sin(pl.yaw), off = Math.min(pl.G.halfW, 3) + 1.2; AF.setMode('walk', { x: pl.x + sx * off, z: pl.z + sz * off, yaw: pl.yaw + PI / 2 }); }
@@ -337,7 +355,7 @@ try {
         if (!SK.chute) { const f = AF.smooth(12, 50, spd); CF.rumble('fall', 0.0015 + f * 0.0095, 6 + f * 7); CF.wind(AF.smooth(14, 46, spd)); CF.fov(f * 11); }
         else CF.rumble('canopy', 0.003 + Math.abs(SK.sw) * 0.01, 0.5);
       }
-      AF.emit('hud', { mode: 'fly', speed: Math.hypot(SK.vx, SK.vy, SK.vz) * 2.237, alt: Math.max(0, h), car: SK.chute ? 'Parachute \u00b7 A/D steer \u00b7 S flare' : 'Freefall \u00b7 ' + (AF.touch ? 'tap CHUTE' : 'Space') + ' to open' });
+      AF.emit('hud', { mode: 'fly', speed: Math.hypot(SK.vx, SK.vy, SK.vz) * 2.237, alt: Math.max(0, h), car: AF.touch ? (SK.chute ? 'Parachute' : 'Tap the parachute to open') : SK.chute ? 'Parachute \u00b7 A/D steer \u00b7 S flare' : 'Freefall \u00b7 Space to open' });
     },
   };
   // an abandoned plane glides on, sinking, until the ground crew 'recovers' it at the apron

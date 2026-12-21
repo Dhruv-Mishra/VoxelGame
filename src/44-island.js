@@ -699,7 +699,7 @@ class JetSki extends AF.Vehicle{
 }
 const skiCam=new AF.Vehicle.Chase();
 AF.modes.jetski={
- enter(o={}){const k=o.ski;if(!k){AF.setMode('walk');return;}JS.cur=k;k.v=0;k.w=0;k.vy=0;k.air=0;k.land=0;k.open=skiOpen(k.x,k.z);k.sy=skiSea(k.x,k.z,AF.clock.t,k.open);k.y=k.sy;skiCam.set({dist:6.4,height:1.6,ahead:2,shadow:50,floor:()=>SEA+1.2});AF.player.setVisible(true);AF.emit('toast',AF.touch?'Push the stick to ride. Tap EXIT to hop off.':'Jet ski! W throttle, A/D steer, Shift for a burst, E to hop off (into the water if no beach is near).');AF.emit('hint',AF.touch?'':'W/S throttle \u00b7 A/D steer \u00b7 Shift burst \u00b7 right mouse / Z aim \u00b7 E hop off');},
+ enter(o={}){const k=o.ski;if(!k){AF.setMode('walk');return;}JS.cur=k;k.v=0;k.w=0;k.vy=0;k.air=0;k.land=0;k.open=skiOpen(k.x,k.z);k.sy=skiSea(k.x,k.z,AF.clock.t,k.open);k.y=k.sy;skiCam.set({dist:6.4,height:1.6,ahead:2,shadow:50,floor:()=>SEA+1.2});AF.player.setVisible(true);AF.emit('toast',AF.touch?'Push the stick to ride. Tap the door to hop off.':'Jet ski! W throttle, A/D steer, Shift for a burst, E to hop off (into the water if no beach is near).');AF.emit('hint',AF.touch?'':'W/S throttle \u00b7 A/D steer \u00b7 Shift burst \u00b7 right mouse / Z aim \u00b7 E hop off');},
  exit(){const k=JS.cur;JS.cur=null;if(k){k.vy=0;k.air=0;k.land=0;k.rpm=0;k.y=SEA;k.sync();}AF.PL.seat=null;AF.emit('hud',{speed:null});AF.emit('hint','');},
  update(dt){
   const k=JS.cur;if(!k)return;dt=Math.min(dt,0.05);

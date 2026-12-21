@@ -709,7 +709,7 @@ try {
         sp = Z.species[id] = { id, G, meshes: [], list: [] };
         const farGeo = mergeAnimal(G);
         farGeo.setAttribute('aZooFade', new THREE.InstancedBufferAttribute(new Float32Array(128), 1).setUsage(THREE.DynamicDrawUsage));
-        sp.far = new THREE.InstancedMesh(farGeo, AF.mat.voxel, 128);
+        sp.far = new THREE.InstancedMesh(farGeo, AF.mat.voxelInst, 128);
         sp.far.name = 'zoo:' + id + ':far'; sp.far.count = 0; sp.far.frustumCulled = false; sp.far.receiveShadow = true;
         sp.far.instanceMatrix.setUsage(THREE.DynamicDrawUsage); sp.meshes.push(sp.far); AF.scene.add(sp.far);
         const cache = new Map();
@@ -718,7 +718,7 @@ try {
           let mesh = cache.get(key);
           if (!mesh) {
             part.geo.setAttribute('aZooFade', new THREE.InstancedBufferAttribute(new Float32Array(128), 1).setUsage(THREE.DynamicDrawUsage));
-            mesh = new THREE.InstancedMesh(part.geo, AF.mat.voxel, 128);
+            mesh = new THREE.InstancedMesh(part.geo, AF.mat.voxelInst, 128);
             mesh.castShadow = true; mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.count = 0;
             mesh.name = 'zoo:' + id + ':' + part.name; mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
             cache.set(key, mesh); sp.meshes.push(mesh); AF.scene.add(mesh);
@@ -744,11 +744,6 @@ try {
         sp.list.push(an); Z.list.push(an);
       }
     }
-    AF.on('ready', () => {
-      for (const id in Z.species) for (const mesh of Z.species[id].meshes) mesh.material = zooFadeMaterial();
-      AF.renderer.compile(AF.scene, AF.camera);
-      for (const id in Z.species) for (const mesh of Z.species[id].meshes) mesh.material = AF.mat.voxelInst;
-    });
   });
   // ---------------------------------------------------------------- the shared clock (01-core): what each animal does is a function of W
   // An animal's day is cut into 18-30 s slots. In each it walks from where the last slot left it to a spot picked by a seeded hash

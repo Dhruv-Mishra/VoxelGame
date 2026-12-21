@@ -247,7 +247,8 @@ try {
     // backwards: the cycle runs in reverse (no moonwalk); sideways: a shorter, quicker step; aiming / armed: a planted, shorter stride
     st.dirS = AF.lerp(st.dirS == null ? 1 : st.dirS, fwd < -0.25 ? -1 : 1, ek);
     const strafe = 0.55 + 0.45 * Math.abs(fwd), stride = strafe * (1 - 0.35 * aw) * (1 - 0.1 * gw);
-    st.phase += dt * (s > 0.2 ? (cr > 0.5 ? 4.2 + s * 1.6 : 2.1 + s * 1.05) * (st.dirS < 0 ? -1 : 1) * (1.15 - 0.15 * strafe) : 0);
+    const cadence = AF.lerp(2.1 + s * 1.05, 4.2 + s * 1.6, cr);
+    st.phase += dt * cadence * Math.min(1, s * 2) * st.dirS * (1.15 - 0.15 * strafe);
     const sw = Math.sin(st.phase);
     st.air = AF.lerp(st.air, onGround ? 0 : 1, 1 - Math.exp(-dt * 12));
     const a = st.air, idle = Math.max(0, 1 - s / 1.5);
@@ -280,7 +281,7 @@ try {
     // armed: the carry holds through jumps too (only a little of the arms-up air pose)
     holdArms(P, hk, hw * (1 - 0.35 * a), sw, Math.min(amp, 1.1));
     P.legL.rotation.z = P.legR.rotation.z = 0;
-    P.hips.position.y = 0.75 + Math.abs(Math.cos(st.phase)) * 0.045 * ls * (1 - 0.35 * aw) + breathe - (st.land || 0) * 0.08 - 0.25 * cr;
+    P.hips.position.y = 0.75 + (1 - sw * sw) * 0.045 * ls * (1 - a) * (1 - 0.35 * aw) + breathe - (st.land || 0) * 0.08 - 0.25 * cr;
     P.chest.rotation.x = Math.min(amp, 1.2) * (0.12 - 0.05 * aw) + 0.05 * gw + breathe * 2 + 0.45 * cr;
     P.chest.rotation.y = sw * 0.08 * Math.min(amp, 1) * (1 - 0.7 * gw);
     P.head.rotation.x = -Math.min(amp, 1.2) * 0.08 + Math.sin(st.t * 0.7) * 0.03 * idle;
@@ -560,9 +561,9 @@ try {
     const c = cam();
     // pivot height eases over steps and kerbs (a 0.55 m step-up no longer jolts the view); teleports and jumps > 1.5 m snap
     const eyeY = body.y + (1.58 - (EYE_STAND - EYE_CROUCH) * AN.crouch) * (player.look.height || 1);
-    if (!(Math.abs(eyeY - (WK.py ?? eyeY)) < 1.5) || WK.blend < 1) WK.py = eyeY;
+    if (!Number.isFinite(WK.py) || Math.abs(eyeY - WK.py) >= 1.5 || WK.blend < 1) WK.py = eyeY;
     else WK.py += (eyeY - WK.py) * (1 - Math.exp(-dt * (body.onGround ? 16 : 30)));
-    const hx = body.x, hy = WK.fp || PL.scope ? eyeY : WK.py, hz = body.z;
+    const hx = body.x, hy = PL.scope ? eyeY : WK.fp ? AF.clamp(WK.py, eyeY - 0.28, eyeY + 0.08) : WK.py, hz = body.z;
     // first person, or looking through a sniper scope (PL.scope, 77-combat): the lens at the eye
     if (WK.fp || PL.scope) {
       c.position.set(hx, hy + 0.04, hz);
@@ -617,7 +618,7 @@ try {
       if (player.mesh) player.mesh.visible = player.visible && !PL.hideMesh;
     }
     // a running stride widens the view a touch (eased, outdoors only); aiming narrows it (a rifle scope further, and quicker)
-    const fov = PL.aim ? PL.aimFov || 40 : 50 + (WK.running && !WK.fp ? 4 * (1 - WK.indoor) : 0);
+    const fov = PL.aim ? PL.aimFov || 40 : WK.fp ? 62 : 50 + (WK.running ? 4 * (1 - WK.indoor) : 0);
     WK.fov = AF.lerp(WK.fov || 50, fov, 1 - Math.exp(-dt * (PL.scope || (WK.fov || 50) < 24 ? 14 : 4)));
     if (Math.abs(c.fov - WK.fov) > 0.02) { c.fov = WK.fov; c.updateProjectionMatrix(); }
     AF.camTarget.set(hx, hy, hz);
