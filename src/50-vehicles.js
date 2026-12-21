@@ -111,7 +111,8 @@ function buildCar(S, pal) {
       if (!(sx || sz || top)) continue;
       let col;
       const xEdge = !inCab(x - 1, y, z) || !inCab(x + 1, y, z) || !inCab(x - 2, y, z) || !inCab(x + 2, y, z);
-      if (top) col = B;
+      // A step in the sloping windscreen is glass too, not a strip of roof at eye level.
+      if (top && (y === cab.top - 1 || !sz)) col = B;
       else if (y === belt) col = sx ? trim : A;
       else if (sz) col = xEdge ? B : k.glass;
       else col = (z === bp || (cab.b2 != null && z === cab.b2)) ? B : k.glass;
@@ -151,6 +152,8 @@ function buildCar(S, pal) {
     for (let x = 3; x < Wd - 3; x += 4) m.set(x, belt, zf - 1, trim);
     // steering wheel (driver on the +x side = left when facing +z)
     const wx = Wd - 6, wz = zf - 3;
+    const eyeY = S.open ? belt + 5.6 : Math.min(cab.top - 1.65, belt + 4.1);
+    m.eye = [(wx + 0.5 - Wd / 2) * CVS, eyeY * CVS, (Math.max(zr + 1, wz - 4) - L / 2) * CVS];
     for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, 1], [1, 1], [-1, -1], [1, -1]]) m.set(wx + dx, belt + 1 + dy, wz, k.wheel);
     m.set(wx, belt, wz + 1, k.dark);
   }
@@ -217,6 +220,7 @@ function buildBox(S, pal) {
   for (let x = 2; x < Wd - 2; x++) for (let y = bot + 3; y < bot + 6; y++) for (let z = hoodZ - 8; z < hoodZ - 5; z++) m.set(x, y, z, pal.seat ?? k.seatT);
   for (let x = 2; x < Wd - 2; x++) m.set(x, wy0 - 1, hoodZ - 2, k.dash);
   const wx = Wd - 6, wz = hoodZ - 3;
+  m.eye = [(wx - 0.5 - Wd / 2) * CVS, Math.min(wy1 - 0.55, wy0 + 3.6) * CVS, (hoodZ - 7 - L / 2) * CVS];
   for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, 1], [1, 1], [-1, -1], [1, -1]]) m.set(wx + dx, wy0 + dy, wz, k.wheel);
   // wheel arches
   const ay = S.wr;
@@ -554,7 +558,7 @@ const getGeo = (T, pi) => {
   const pal = { a: k.paint[pr[0]] || k[pr[0]], b: k.paint[pr[1]] || k[pr[1]], seat: k[T.seat], f: ['deco', 'taxi', 'jet'].includes(pr[0]) ? k.paint.jet : (k.paint[pr[1]] || k.paint.jet) };
   const m = T.build(pal);
   const g = AF.meshModel(m, { vs: CVS, anchor: [0.5, 0, 0.5] });
-  const spec = { L: m.d * CVS, W: m.w * CVS, H: m.h * CVS };
+  const spec = { L: m.d * CVS, W: m.w * CVS, H: m.h * CVS, eye: m.eye };
   return (VV.models[key] = { geo: g, spec, m, key, pal });
 };
 // wheel layout per type (from the spec used in build)
@@ -793,20 +797,21 @@ function physics(car, dt, inp) {
   const big = car.type.big ? 0.7 : 1;
   // VV.SPEED_K: every vehicle runs a little slower than its rated top speed (more time for the streamers ahead of it)
   const maxF = (car.type.vmax || 27) * (big < 1 ? 0.72 : 1) * VV.SPEED_K, maxR = 7, pull = (car.type.acc || 7.5) * (0.5 + VV.SPEED_K * 0.5);
-  let acc = 0;
-  if (inp.up) acc = f < 0 ? 14 : pull * big * (1 - Math.max(0, f) / maxF) * (inp.thr ?? 1);
-  else if (inp.down) acc = f > 0.3 ? -15 : -4.5 * (1 + f / maxR);
-  acc -= f * 0.08 + Math.sign(f) * (inp.up || inp.down ? 0 : 1.1);
-  if (inp.brake) acc -= Math.sign(f) * 9;
-  if (!inp.up && !inp.down && Math.abs(f) < 0.25) f = 0;
-  f += acc * dt;
-  const grip = inp.brake ? 1.4 : 9;
+  const prevF = f;
+  if (inp.brake || (!inp.up && !inp.down)) {
+    const resistance = (inp.brake ? 10.1 : 1.1) + Math.abs(f) * 0.08;
+    f = Math.sign(f) * Math.max(0, Math.abs(f) - resistance * dt);
+  } else if (inp.up) f = f < 0 ? Math.min(0, f + 14 * dt) : f + (pull * big * (1 - f / maxF) * (inp.thr ?? 1) - f * 0.08) * dt;
+  else f = f > 0 ? Math.max(0, f - 15 * dt) : f - (4.5 * (1 + f / maxR) + f * 0.08) * dt;
+  const acc = dt > 0 ? (f - prevF) / dt : 0;
+  const grip = inp.brake && Math.abs(f) > 4 ? 2.5 : 9;
   lat *= Math.exp(-grip * dt);
   // steering (speed-sensitive)
   const sp = Math.abs(f);
   const maxSteer = 0.62 / (1 + sp * 0.07);
-  car.steer += ((inp.left - inp.right) * maxSteer - car.steer) * Math.min(1, dt * 7);
-  const yawRate = f / car.wheelbase * Math.tan(car.steer) * (inp.brake ? 1.35 : 1);
+  car.steer += ((inp.left - inp.right) * maxSteer - car.steer) * (1 - Math.exp(-dt * (inp.left || inp.right ? 8 : 11)));
+  const limit = (inp.brake ? 16 : 13) / Math.max(6, sp);
+  const yawRate = AF.clamp(f / car.wheelbase * Math.tan(car.steer) * (inp.brake ? 1.35 : 1), -limit, limit);
   const nextYaw = car.yaw + yawRate * dt;
   if (moveAllowed(car, car.x, car.z, nextYaw)) car.yaw = nextYaw;
   const nhx = Math.sin(car.yaw), nhz = Math.cos(car.yaw), nrx = -nhz, nrz = nhx;
@@ -847,8 +852,9 @@ function physics(car, dt, inp) {
   // suspension: squat on accel, dive on brake, lean in corners
   const lean = AF.clamp(-yawRate * f * 0.004, -0.06, 0.06);
   const dive = AF.clamp(-acc * 0.0035, -0.04, 0.05);
-  car.pitch += (pT + dive - car.pitch) * Math.min(1, dt * 9);
-  if (!car.type.solo) car.roll += (rT + lean - car.roll) * Math.min(1, dt * 9);
+  const suspension = 1 - Math.exp(-dt * 9);
+  car.pitch += (pT + dive - car.pitch) * suspension;
+  if (!car.type.solo) car.roll += (rT + lean - car.roll) * suspension;
   // a faint, position-keyed road texture (was per-frame random noise, which made flat asphalt feel bumpy)
   car.bobV += (-car.bob * 90 - car.bobV * 9) * dt + (AF.noise2(car.x * 0.8, car.z * 0.8) - 0.5) * Math.min(sp, 20) * 0.006 * dt;
   car.bob += car.bobV * dt; car.bob = AF.clamp(car.bob, -0.025, 0.025);
@@ -885,9 +891,9 @@ AF.modes.drive = {
     const L = seatLocal(car);
     // tall bodies (vans, the armoured car) lift and lengthen the boom so the roof never fills the view
     const tall = car.type.big || DR.bike ? 0 : Math.max(0, (car.height || 2) - 2.2);
-    DR.chase.set({ dist: car.type.big ? 13 : DR.bike ? 5.5 : 8.5 + tall * 3, height: (DR.bike ? 1.5 : 1.3) + (car.type.big ? 1.2 : 0) + tall * 1.3, eye: [L[0], L[1] + (DR.bike ? 1.4 : 1.0), L[2] + 0.1] });
-    AF.emit('toast', (DR.bike ? 'You swing onto the ' : 'You slide behind the wheel of the ') + car.name + '.');
-    AF.emit('hint', AF.touch ? '' : 'W/S throttle · A/D steer · Space brake · E to get out');
+    const eye = VV.models[car.key].spec.eye || (car.type.kind === 'bike' ? [L[0], 1.52, L[2] + 0.24] : [L[0], L[1] + 1, L[2] + 0.1]);
+    DR.chase.set({ dist: car.type.big ? 13 : DR.bike ? 5.5 : 8.5 + tall * 3, height: (DR.bike ? 1.5 : 1.3) + (car.type.big ? 1.2 : 0) + tall * 1.3, eye });
+    if (!AF.touch) AF.ui.help('[W/S] Throttle · [A/D] Steer · [Space] Brake · [E] Exit', 4500);
   },
   exit(to) {
     const car = DR.car;
@@ -909,14 +915,14 @@ AF.modes.drive = {
     for (let i = 0; i < nSub; i++) physics(car, dt / nSub, inp);
     if (DR.bike) {
       const lean = -car.steer * AF.clamp(Math.abs(car.v) / 9, 0, 1) * 1.1;
-      car.roll += (lean - car.roll) * Math.min(1, dt * 6);
+      car.roll += (lean - car.roll) * (1 - Math.exp(-dt * 6));
     }
     // the player rides in every vehicle (open cars and bikes show them): the avatar root sits seatH + 0.12 below a car's seat surface
     const L = seatLocal(car); if (!DR.bike) L[1] -= 0.57;
     AF.Vehicle.seat(car, L, DR.bike ? DR.seat : CAR_SEAT);
     placeMesh(car);
     if (car.interact) car.sync();
-    DR.chase.update(dt, car.x, car.y, car.z, car.yaw, car.pitch, car.roll);
+    DR.chase.update(dt, car.x, car.y + car.bob, car.z, car.yaw, car.pitch, car.roll);
     AF.Vehicle.hud(car.v, car.name);
     if (V.exit) VV.exitCar();
   },

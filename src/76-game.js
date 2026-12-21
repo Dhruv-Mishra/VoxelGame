@@ -53,7 +53,7 @@ try {
   const KEY = 'portSolace.save';
   const S = AF.save = Object.assign({ money: G.money0, guns: {}, ammo: {}, wear: [], looks: {} }, (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } })());
   let saveT = 0;
-  AF.saveNow = () => { saveT = 0; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* storage blocked */ } };
+  AF.saveNow = () => { saveT = 0; try { localStorage.setItem(KEY, JSON.stringify(S)); return true; } catch (e) { AF.warnOnce('Game storage unavailable', e); return false; } };
   AF.saveSoon = () => { saveT = 1.5; };
 
   // ---------------------------------------------------------------- DOM helpers + styles
@@ -426,6 +426,12 @@ try {
   // getting in or out of anything stamps it, to the second
   AF.on('mode', () => { const now = AF.clock.t; if (rideWas) rideWas.touchT = now; rideWas = ride(); if (rideWas) rideWas.touchT = now; });
   const near = (x, z, cx, cz) => (x - cx) * (x - cx) + (z - cz) * (z - cz) < G.staleNearD * G.staleNearD;
+  const observed = (o, cx, cz) => {
+    if (near(o.x, o.z, cx, cz)) return true;
+    const peers = AF.coop?.players;
+    if (peers) for (const r of peers.values()) if (r.seen && near(o.x, o.z, r.x, r.z)) return true;
+    return false;
+  };
   FG.sweep = (force, only) => {
     const now = AF.clock.t, cam = AF.camera.position, cx = cam.x, cz = cam.z, cur = ride(), heist = !!(AF.noTravel && AF.noTravel());
     let n = 0;
@@ -438,8 +444,8 @@ try {
         if (!o.touchT) { o.touchT = now; continue; }
         if (!force && now - o.touchT < G.staleS) continue;
         if (heist && !o.dead) continue;
-        if (near(o.x, o.z, cx, cz)) continue;
-        const h = K.home(o); if (h && near(h.x, h.z, cx, cz)) continue;
+        if (observed(o, cx, cz)) continue;
+        const h = K.home(o); if (h && observed(h, cx, cz)) continue;
         if (K.reset(o)) { o.touchT = 0; n++; }
       }
     }

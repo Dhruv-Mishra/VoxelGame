@@ -2,7 +2,6 @@
 window.afPerf = (poses, frames = 20) => {
   const AF = window.__af, R = AF.renderer, gl = R.getContext(), px = new Uint8Array(4);
   if (!AF.modes.probe) AF.modes.probe = { enter() {}, exit() {}, update() { const p = AF._probePose; AF.camera.position.set(p[0], p[1], p[2]); AF.camTarget.set(p[3], p[4], p[5]); AF.camera.lookAt(AF.camTarget); AF.shadowFocus.set(p[3], 0, p[5]); } };
-  if (AF.ui) AF.ui.modalOpen = false;
   const hooks = AF.hooks.tick; const acc = new Map();
   const wrapped = hooks.map((h) => { const fn = h.fn; return [h, fn]; });
   for (const [h, fn] of wrapped) h.fn = (...a) => { const t = performance.now(); fn(...a); acc.set(h.name, (acc.get(h.name) || 0) + performance.now() - t); };

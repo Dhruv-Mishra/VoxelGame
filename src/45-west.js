@@ -42,13 +42,13 @@ try {
 
   // ---- themes (walls, trims, floors, accents) per friend; the rest of the colony picks from the pastel set
   const TH = K.themes = {
-    dhruv:   { name: "Dhruv's House",   wall: 0xf1f3f6, trim: 0x2d3e57, accent: 0x3aa0ff, roof: 0x3b4658, floor: 0x9a6a3e, rug: 0x2d4a7a, sofa: 0x3d4f78, door: 0x2d3e57, board: 0x2d3e57, ink: 0xffffff, flag: 0xe8402a },
-    hunar:   { name: "Hunar's Dreamhouse", wall: 0xf7b6cf, trim: 0xffffff, accent: 0xff4fa3, roof: 0xe86aa6, floor: 0xf6d9e6, rug: 0xff7fbf, sofa: 0xff5fae, door: 0xffffff, board: 0xff4fa3, ink: 0xffffff, flag: 0xffffff },
-    tanishk: { name: "Tanishk's House", wall: 0x2e2e33, trim: 0xd4a84a, accent: 0xf7931a, roof: 0x1d1d20, floor: 0x9a7a5e, rug: 0x7a5a1a, sofa: 0x202024, door: 0xd4a84a, inner: 0xe6e0d4, board: 0x1d1d20, ink: 0xd4a84a, flag: 0xf7931a },
-    diksha:  { name: "Diksha's House",  wall: 0xdcc8f0, trim: 0xfaf6ff, accent: 0x8e5ad6, roof: 0x7a4fb8, floor: 0xe8dcc8, rug: 0xc27ad6, sofa: 0xb68ae0, door: 0x7a4fb8, board: 0x7a4fb8, ink: 0xffffff, flag: 0xff8fc8 },
-    kush:    { name: "Kush & Divyangana's House", wall: 0xeaf1e6, trim: 0x2f7a4a, accent: 0x3bbf6a, roof: 0x2a5a3a, floor: 0xa8773f, rug: 0x2f7a4a, sofa: 0x5a8a5a, door: 0x2f7a4a, board: 0x2f7a4a, ink: 0xffffff, flag: 0xf2c21b },
-    kaybee:  { name: "Kaybee's House",  wall: 0xf3e3c3, trim: 0xb8322a, accent: 0xf2c21b, roof: 0x8a2a22, floor: 0xa06e42, rug: 0xb8322a, sofa: 0x6a4a2a, door: 0xb8322a, board: 0xb8322a, ink: 0xf2c21b, flag: 0xf2c21b },
-    niranjan: { name: "Niranjan's Music House", wall: 0x2f4a56, trim: 0xe0c078, accent: 0xff9a3c, roof: 0x1c2a32, floor: 0x8a5a36, rug: 0x7a2a36, sofa: 0x5a3424, door: 0xe0c078, inner: 0xeadfcc, board: 0x2f4a56, ink: 0xe0c078, flag: 0xff9a3c },
+    dhruv:   { name: "Ruv's House",   wall: 0xf1f3f6, trim: 0x2d3e57, accent: 0x3aa0ff, roof: 0x3b4658, floor: 0x9a6a3e, rug: 0x2d4a7a, sofa: 0x3d4f78, door: 0x2d3e57, board: 0x2d3e57, ink: 0xffffff, flag: 0xe8402a },
+    hunar:   { name: "Hun's Dreamhouse", wall: 0xf7b6cf, trim: 0xffffff, accent: 0xff4fa3, roof: 0xe86aa6, floor: 0xf6d9e6, rug: 0xff7fbf, sofa: 0xff5fae, door: 0xffffff, board: 0xff4fa3, ink: 0xffffff, flag: 0xffffff },
+    tanishk: { name: "Tan's House", wall: 0x2e2e33, trim: 0xd4a84a, accent: 0xf7931a, roof: 0x1d1d20, floor: 0x9a7a5e, rug: 0x7a5a1a, sofa: 0x202024, door: 0xd4a84a, inner: 0xe6e0d4, board: 0x1d1d20, ink: 0xd4a84a, flag: 0xf7931a },
+    diksha:  { name: "Dee's House",  wall: 0xdcc8f0, trim: 0xfaf6ff, accent: 0x8e5ad6, roof: 0x7a4fb8, floor: 0xe8dcc8, rug: 0xc27ad6, sofa: 0xb68ae0, door: 0x7a4fb8, board: 0x7a4fb8, ink: 0xffffff, flag: 0xff8fc8 },
+    kush:    { name: "Kai & Div's House", wall: 0xeaf1e6, trim: 0x2f7a4a, accent: 0x3bbf6a, roof: 0x2a5a3a, floor: 0xa8773f, rug: 0x2f7a4a, sofa: 0x5a8a5a, door: 0x2f7a4a, board: 0x2f7a4a, ink: 0xffffff, flag: 0xf2c21b },
+    kaybee:  { name: "Bee's House",  wall: 0xf3e3c3, trim: 0xb8322a, accent: 0xf2c21b, roof: 0x8a2a22, floor: 0xa06e42, rug: 0xb8322a, sofa: 0x6a4a2a, door: 0xb8322a, board: 0xb8322a, ink: 0xf2c21b, flag: 0xf2c21b },
+    niranjan: { name: "Nir's Music House", wall: 0x2f4a56, trim: 0xe0c078, accent: 0xff9a3c, roof: 0x1c2a32, floor: 0x8a5a36, rug: 0x7a2a36, sofa: 0x5a3424, door: 0xe0c078, inner: 0xeadfcc, board: 0x2f4a56, ink: 0xe0c078, flag: 0xff9a3c },
   };
   const FILLER = [
     { wall: 0xe9e2d0, trim: 0x5a6a7a, roof: 0x4a5058, door: 0x6a4028 }, { wall: 0xd9e6ec, trim: 0x2f4f6a, roof: 0x34414e, door: 0x2f4f6a },
@@ -176,7 +176,7 @@ try {
   const SCREEN_THEME = { dhruv: 3, hunar: 7, tanishk: 2, diksha: 6, kush: 4, kaybee: 4, niranjan: 6 };
   const TV_THEME = { dhruv: 1, hunar: 0, tanishk: 5, diksha: 6, kush: 4, kaybee: 7, niranjan: 3 };
   // back-wall neon: [text, colour, opts, v centre, y bottom] placed clear of the patio window, doors and tall furniture
-  const SIGNS = { dhruv: ['console.log', 0x3affd0, { font: 'script', vs: 1 / 20 }, 20, 2.2], hunar: ['Barbie', 0xff4fa3, { font: 'script' }, 20.9, 2.3], tanishk: ['HODL', 0xf7931a, {}, 21.2, 2.4], diksha: ['Eras', 0xd6b1e8, { font: 'script' }, 17.9, 2.3], kush: ['Kush & Div', 0xff4f7a, { font: 'script', vs: 1 / 20 }, 18.3, 2.4], kaybee: ['ONE PIECE', 0xf2c21b, {}, 9, 2.4], niranjan: ['Encore', 0xffb060, { font: 'script' }, 20.4, 2.3] };
+  const SIGNS = { dhruv: ['console.log', 0x3affd0, { font: 'script', vs: 1 / 20 }, 20, 2.2], hunar: ['Barbie', 0xff4fa3, { font: 'script' }, 20.9, 2.3], tanishk: ['HODL', 0xf7931a, {}, 21.2, 2.4], diksha: ['Eras', 0xd6b1e8, { font: 'script' }, 17.9, 2.3], kush: ['Kai & Div', 0xff4f7a, { font: 'script', vs: 1 / 20 }, 18.3, 2.4], kaybee: ['ONE PIECE', 0xf2c21b, {}, 9, 2.4], niranjan: ['Encore', 0xffb060, { font: 'script' }, 20.4, 2.3] };
   for (const owner of Object.keys(TH)) INTERIOR[owner] = (F, th) => {
     FU.rug(F, 9.5, 13.5, 13.75, 19, th.rug, th.accent);
     F.place(PROPS.sofa(th.sofa), 11.75, FLOOR, 17, 2);
@@ -785,7 +785,8 @@ try {
       const gravel = col(0xb8ad98, { pat: 'none', patTop: 'slab', jitter: 0.35 }), edge = col(0x9a9284, { pat: 'none' });
       F.paint(0.5, 7.75, 2.5, 9.25, gravel); F.paint(0.5, 12.75, 2, 13.75, gravel);
       F.paint(0, 9.25, 7.25, 9.5, edge); F.paint(0, 12.5, 7.25, 12.75, edge);
-      const board = F.place(PROPS.nameBoard(owner === 'kush' ? ['KUSH &', 'DIVYANGANA'] : [owner.toUpperCase()], th.board, th.ink), 1.5, 0.25, 8.4, F.rotLane);
+      const names = AF.friends.cast.filter(c => c.home === owner).map(c => c.name.toUpperCase());
+      const board = F.place(PROPS.nameBoard(names.length > 1 ? [names.join(' & ')] : names, th.board, th.ink), 1.5, 0.25, 8.4, F.rotLane);
       const mailbox = F.place(PROPS.mailbox(th.board, th.flag), 1.2, 0.25, 13.3, F.rotLane);
       F.place(K.text(S.sign[0], S.sign[1], S.sign[2]), 23.6, S.sign[4], S.sign[3], F.rotLane);
       if (S.sign2) F.place(K.text(S.sign2[0], S.sign2[1], { font: 'deco', vs: 1 / 10 }), 23.6, 2.3, S.sign2[2], F.rotLane);

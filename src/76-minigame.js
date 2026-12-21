@@ -179,7 +179,11 @@ try {
       if (!raf) raf = requestAnimationFrame(loop);
     });
   };
-  MG.cancel = () => { if (cur) end(cur, false, { cancelled: true }); };
+  MG.cancel = () => {
+    if (!cur) return;
+    if (cur.ending) finish(cur, cur.res);
+    else end(cur, false, { cancelled: true });
+  };
   MG.close = (ok = true, extra) => { if (cur) end(cur, ok, extra); };
   MG.msg = (text, cls, secs) => setMsg(cur, text, cls || 'info', secs == null ? 3.5 : secs);
   MG.state = () => (cur ? cur.s : null);

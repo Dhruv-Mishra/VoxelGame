@@ -68,7 +68,10 @@ Read `PERF.md` before any change: it is the performance contract (locked items, 
   49 outland quadtree · 49-roads.
 - Actors: 50 vehicles · 51 traffic · 52 planes · 53 air traffic · 54 path walkers · 55 pedestrians · 56 animals ·
   56-wild outland fauna · 57 friends (cast, dialogue) · 58 pets (`AF.pets`: Paws & Claws store on Friends Lane, a following pet per
-  friend in `AF.save.pets`; Hunar starts with Coco the toy poodle).
+  friend in `AF.save.pets`; Hun starts with Coco the toy poodle).
+  Cast labels Ruv, Hun, Tan, Dee, Kai, Div, Bee and Nir are display names only: keep the original IDs for homes, saves and co-op.
+  The title studio edits `AF.friends.custom` (`custom1`–`custom3` in `AF.save.custom`), not the NPC cast. Custom IDs are local
+  slots, not exclusive characters: peers can use the same slot. Use `AF.friends.validName` and `AF.net.cleanLook` on incoming profiles.
 - Player/UI: 70 avatar + walk/aerial (walk swims in water > 1.25 m deep — `AF.player.swimming`, surface `AF.PL.waterAt(x, z)`;
   Space climbs / mantles a ledge ≤ 1.6 m (≤ 1.9 m out of the water) — `AF.player.climbing`) · 71 UI (title, minimal HUD, stacked toasts, menu, dialogue) · 72 touch ·
   73 mission kit (`AF.mission`: `blip/unblip` map + minimap blips with world markers (one instanced draw), `objective`, `bar`,
@@ -122,8 +125,9 @@ Read `PERF.md` before any change: it is the performance contract (locked items, 
   Escape does ONE thing per press (71 `escape`): close the topmost open thing (minigame, casino, shop, bag, map, controls, menu,
   dialogue, weapon wheel, photo mode, an unlocked CCTV feed, or a `UI.onEscape(fn → true)` hook), else open the pause menu; a
   keydown + pointer unlock from the same press count once. Never bind a new key that an existing mode already uses. Touch (72):
-  stick to the rim runs; one context cluster bottom-right (big primary + ≤ 3 secondaries chosen per mode / weapon, `AF.touchUI`) +
-  CAM / JOB / BAG utilities; CROUCH in the cluster; weapons from the HUD chip (tap ▸ = next, hold = the wheel, `AF.combat.wheelOpen/wheelAim/wheelClose`).
+  stick to the rim runs; `AF.touchUI` chooses icons by mode, weapon and nearby interaction (primary + ≤ 3 secondaries).
+  More actions reveals camera, job and bag when applicable; crouch appears in stealth, when armed or via More. Held inputs
+  must release on interruption, rotation or context loss. Weapons use the HUD chip (tap ▸ = next, hold = the wheel, `AF.combat.wheelOpen/wheelAim/wheelClose`).
 - Path walkers (54: airport, outland, island, liner, heist guards) react via `AF.walkers.near/knock/stagger/scare/isDown` (77 bumps,
   hits, run-overs, panic); `CB.onWalkerHit(a, kind, fx, fz, { head, dmg, silenced, weapon })` returning true swallows a hit (the heist's takedowns).
 - Missions (81): steps with checkpoints; `AF.respawnAt()` (76) lets a mission wake a knocked-out player at its checkpoint.
@@ -164,11 +168,15 @@ Read `PERF.md` before any change: it is the performance contract (locked items, 
   with the lent Minigun (`minigun`; 80-coop `standSeat/standHook` hooks, a free all-round over-the-shoulder camera, `PL.seat.stand`); no police
   (`CB.noCops`); the car's hit points live with its driver's client (`chp`/`cdm`/`cph` ops, top HP bar), a wreck fails the job. Every
   client spawns the armoured car at the same spot (netKey-matched). The getaway's `jets` step lends the launchers and runs `CB.jetMission`
-  (`jk` op). Checkpoint retries give back the lent guns held when the checkpoint was reached (`H.cpGuns`, `CB.snapLent/relend`).
+  (`jk` op). In-session retries restore the clock, outfit, completed objectives, partial crew tasks and lent guns
+  (`H.cpGuns`, `CB.snapLent/relend`). Use the attempt-scoped `later`, `current` and `play` helpers for callbacks that must
+  not outlive a failed, skipped or abandoned attempt. On disconnect, free the departed slot's tasks and claims; a guest
+  continuing solo remaps its own progress to slot 0 (`end` supplies the previous slot). A spare officer can cover a lost role.
   Steps may carry a `tip` (general guidance shown on entry — never key names: players may be on touch). Conditional radio lines:
   `radio(id, urgent, when)` re-checks `when()` at play time. Pause menu "Skip step" (`H.skip`, guests send `skip`): the host grants the
   step's facts, enters the next step (`st` with `sk: 1`) and every client is moved near its objective behind the travel veil.
-  Stealth guards show a grey sight cone on the ground (80-stealth `cones`, the active zone only).
+  Stealth guards show outlined sight arcs in the active zone (80-stealth `cones`): teal, amber or red by awareness,
+  clipped with staggered wall samples. These are visual guidance; the authority still tests actual sight lines.
   Stealth (80-stealth): every guard is killable (armed 240 hp); one hit only from behind (melee or a headshot on a guard not yet fighting);
   guards steered off their path stay hittable (54 `WK.near` tests `ctl` actors outside the path bounds); `zone.strict` (the liner): a
   weapon in hand or a carried body seen = instant alarm, any witnessed violence = alarm (`S.witness`); bodies are carried / hidden with

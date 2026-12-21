@@ -52,19 +52,27 @@ try {
   // linear, untoned target is a different program from the canvas); the shadow pass has its own depth programs: one throw-away
   // caster per depth-program variant is drawn into the next shadow map
   const warmed = new Set();
-  ST.warm = async () => {
-    const R = AF.renderer, t0 = performance.now(), pool = (AF.atmos && AF.atmos.pool) || [], P = AF.post;
-    // compileAsync: the driver links in parallel (KHR_parallel_shader_compile) while the loader keeps animating
-    const compile = () => {
-      const prev = R.getRenderTarget();
-      try { R.setRenderTarget(P && P.enabled && P.sceneRT ? P.sceneRT : null); if (R.compileAsync) return R.compileAsync(AF.scene, AF.camera).catch((e) => AF.warnOnce('stream compile', e)); R.compile(AF.scene, AF.camera); }
-      catch (e) { AF.warnOnce('stream compile', e); }
-      finally { R.setRenderTarget(prev); }
-      return Promise.resolve();
-    };
+  const compile = () => {
+    const R = AF.renderer, P = AF.post, prev = R.getRenderTarget();
+    try { R.setRenderTarget(P && P.enabled && P.sceneRT ? P.sceneRT : null); if (R.compileAsync) return R.compileAsync(AF.scene, AF.camera).catch((e) => AF.warnOnce('stream compile', e)); R.compile(AF.scene, AF.camera); }
+    catch (e) { AF.warnOnce('stream compile', e); }
+    finally { R.setRenderTarget(prev); }
+    return Promise.resolve();
+  };
+  const compileScene = () => {
+    const pool = AF.atmos?.pool;
     const jobs = [compile()];
+    if (pool?.length) {
+      const v = pool[0].visible;
+      for (const l of pool) l.visible = !v;
+      try { jobs.push(compile()); } finally { for (const l of pool) l.visible = v; }
+    }
+    return jobs;
+  };
+  ST.warm = async () => {
+    const R = AF.renderer, t0 = performance.now(), P = AF.post;
+    const jobs = compileScene();
     if (P && P.enabled && P.warmJobs) { const prev = R.getRenderTarget(); try { jobs.push(...P.warmJobs(AF.camera)); } catch (e) { AF.warnOnce('post warm', e); } finally { R.setRenderTarget(prev); } }
-    if (pool.length) { const v = pool[0].visible; for (const l of pool) l.visible = !v; jobs.push(compile()); for (const l of pool) l.visible = v; }
     const fd = (() => { try { return collect(AF.scene, []); } catch (e) { AF.warnOnce('first draws', e); return []; } })();
     // nothing renders while the driver links (behind the veil): a frame drawn now would block on every unfinished program,
     // turning the parallel compile back into one long synchronous stall. Capped in case a driver never reports completion.
@@ -136,7 +144,8 @@ try {
   // layer meanwhile, so the light state and the program are the frame's), with the night pool shown and hidden. Every ready program
   // first passes its first use (the synchronous queries) before the proxies queue any GPU work. Warm: all at once behind the veil;
   // compileAhead: one batch a frame from a tick, its promise resolving once drawn.
-  const FD = ST.firstDraws = { queue: [], keys: new Set(), drawn: 0, newProgs: 0, pending: 0, burst: false, layer: 31 };
+  // Layer 31 parks culled actors: drawing it here would link unrelated materials synchronously.
+  const FD = ST.firstDraws = { queue: [], keys: new Set(), drawn: 0, newProgs: 0, pending: 0, burst: false, layer: 30 };
   const layouts = new WeakMap(), INTS = /^(Int|Uint)/;
   const layoutOf = (g) => {
     let L = layouts.get(g); if (L && L.n === g.attributes) return L;
@@ -273,6 +282,12 @@ try {
     ST.loading++;
     try {
       AF.paused = true;
+      // Overlap the opening scene's links with CPU generation. The final warm still
+      // covers streamed objects, post passes and first draws.
+      if (AF.renderer.compileAsync && AF.renderer.extensions.has('KHR_parallel_shader_compile')) {
+        ST.hold++;
+        Promise.race([Promise.all(compileScene()), new Promise(resolve => setTimeout(resolve, 10000))]).finally(() => { ST.hold--; });
+      }
       for (let i = 0; i < gens.length; i++) {
         const s = gens[i]; let t = performance.now();
         progress(i / gens.length * 0.7, label(s.name));

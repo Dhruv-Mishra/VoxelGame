@@ -365,22 +365,32 @@ function greedy(sx, sy, sz, get, scale, origin, uvOff, out, flat) {
 }
 AF.greedy = greedy;
 
-// 2x downsampled, AO-free version of a model geometry (used for distant regions). Cached on the geometry. The generator form lets
+// Downsampled, AO-free version of a model geometry (used for distant regions). Cached on the geometry. The generator form lets
 // the region streamer build a big model's LOD a slab at a time instead of in one long step.
+// Shared sparse histogram, always emptied before yielding to another model.
+const lodVotes = new Uint32Array(AF.PAL.glass.length), lodUsed = new Uint16Array(lodVotes.length);
 AF.lodOfG = function* (g) {
   if (g.userData.lod !== undefined) return g.userData.lod;
   const src = g.userData.src;
   if (!src || src.vs >= 0.45 || src.m.w * src.m.h * src.m.d > 4e6) { g.userData.lod = null; delete g.userData.src; return null; }   // already coarse: keep as is
-  const m = src.m, F = src.vs >= 0.2 ? 2 : Math.max(2, Math.round(0.33 / src.vs)), w = Math.ceil(m.w / F), h = Math.ceil(m.h / F), d = Math.ceil(m.d / F);
+  const m = src.m, F = src.lodFactor || (src.vs >= 0.2 ? 2 : Math.max(2, Math.round(0.33 / src.vs))), w = Math.ceil(m.w / F), h = Math.ceil(m.h / F), d = Math.ceil(m.d / F);
   const L = new Model(w, h, d);
-  const cnt = new Map();
+  const glass = AF.PAL.glass;
   for (let x = 0; x < w; x++) {
+    const x1 = Math.min(m.w, (x + 1) * F);
     for (let y = 0; y < h; y++) for (let z = 0; z < d; z++) {
-      cnt.clear(); let best = 0, bn = 0;
-      for (let a = 0; a < F; a++) for (let b = 0; b < F; b++) for (let c = 0; c < F; c++) {
-        const v = m.get(F * x + a, F * y + b, F * z + c); if (!v || AF.PAL.glass[v]) continue;
-        const k = (cnt.get(v) || 0) + 1; cnt.set(v, k); if (k > bn) { bn = k; best = v; }
+      const y1 = Math.min(m.h, (y + 1) * F), z1 = Math.min(m.d, (z + 1) * F);
+      let best = 0, bn = 0, used = 0;
+      for (let a = F * x; a < x1; a++) for (let b = F * y; b < y1; b++) {
+        const base = (a * m.h + b) * m.d;
+        for (let c = F * z; c < z1; c++) {
+          const v = m.v[base + c]; if (!v || glass[v]) continue;
+          const k = ++lodVotes[v];
+          if (k === 1) lodUsed[used++] = v;
+          if (k > bn) { bn = k; best = v; }
+        }
       }
+      while (used) lodVotes[lodUsed[--used]] = 0;
       if (best) L.v[(x * h + y) * d + z] = best;
     }
     yield;
@@ -434,7 +444,7 @@ AF.mat = {};
   // R1 uniforms (patterns, windows, far shadow cascade). 03-render drives them.
   const U = AF.mat.uniforms = {
     uPalA: { value: texA }, uPalE: { value: texE }, uPalM: { value: texM }, uNight: { value: 0 }, uEmitBoost: { value: 1 }, uEdge: { value: 1 },
-    uAO: { value: new THREE.Vector4(0.42, 0.62, 0.82, 1.0) },
+    uAO: { value: new THREE.Vector4(0.36, 0.59, 0.84, 1.0) },
     uPatK: { value: 1 }, uWinK: { value: 1 }, uAfTime: { value: 0 }, uDayK: { value: 1 }, uEnvDiffuse: { value: 0 }, uSpecOcc: { value: 1 },
     uFarMap: { value: null }, uFarMat: { value: new THREE.Matrix4() }, uFarOn: { value: 0 }, uFarTexel: { value: new THREE.Vector2(1 / 2048, 0.34) }, uFarBias: { value: 0.0006 },
     uNearFade: { value: 0.06 },
@@ -463,16 +473,17 @@ AF.mat = {};
   const nrmCode = `
     float nIdx = mod(aAN, 8.0);
     vec3 objectNormal = nIdx < 0.5 ? vec3(1.,0.,0.) : nIdx < 1.5 ? vec3(-1.,0.,0.) : nIdx < 2.5 ? vec3(0.,1.,0.) : nIdx < 3.5 ? vec3(0.,-1.,0.) : nIdx < 4.5 ? vec3(0.,0.,1.) : vec3(0.,0.,-1.);
-    if (afRk > 0.0) objectNormal = normalize(mix(objectNormal, vec3(0., 1., 0.), afRk));
+    if (aAN >= 64.0) objectNormal = normalize(vec3(aBU.x, 1.0, aBU.y));
+    else if (afRk > 0.0) objectNormal = normalize(mix(objectNormal, vec3(0., 1., 0.), afRk));
     #ifdef USE_TANGENT
       vec3 objectTangent = vec3( tangent.xyz );
     #endif
   `;
   const palCode = `
-    float afRk = aAN > 31.5 ? smoothstep(25.0, 80.0, distance((modelMatrix * vec4(position, 1.0)).xyz, cameraPosition)) : 0.0;
+    float afRk = aAN > 31.5 && aAN < 64.0 ? smoothstep(25.0, 80.0, distance((modelMatrix * vec4(position, 1.0)).xyz, cameraPosition)) : 0.0;
     vec2 pUV = vec2((mod(aPal, 128.0) + 0.5) / 128.0, (floor(aPal / 128.0) + 0.5) / 64.0);
     vec4 pa = texture2D(uPalA, pUV); vec4 pe = texture2D(uPalE, pUV);
-    vAlb = pa.rgb; vJit = pa.a; vEmi = pe; vBU = aBU; vNI = mod(aAN, 8.0);
+    vAlb = pa.rgb; vJit = pa.a; vEmi = pe; vBU = aAN >= 64.0 ? position.xz : aBU; vNI = mod(aAN, 8.0);
     vAO = mix(floor(mod(aAN, 32.0) / 8.0 + 0.001), 3.0, afRk);
     vMat = texture2D(uPalM, pUV); vAfOP = position;
   `;
@@ -707,7 +718,8 @@ AF.mat = {};
       float shade = 1.0 + j * vJit * 0.09 * near * near * (1.0 - 0.5 * afPatOn);   // owner 09-28 'grainy': per-block jitter off once blocks are ~2 px (it read as speckle)
       shade *= 1.0 - edge * 0.22 * edgeK * near;
       shade *= 1.0 + hl * 0.05 * edgeK * near;
-      diffuseColor.rgb *= vAlb * ao * shade * patMul;
+      vec3 skyFill = vec3(1.0) + vec3(-0.09, 0.015, 0.16) * ((1.0 - ao) * uDayK);
+      diffuseColor.rgb *= vAlb * ao * skyFill * shade * patMul;
       afSpecAO = mix(1.0, ao * ao, uSpecOcc);
       // R1: facade-only windows -> fake rooms behind the glass (interior mapping in world space)
       #ifndef AF_LEAN
@@ -818,6 +830,16 @@ AF.mat = {};
         afWinEmit = room * (vEmi.a >= 1.0 ? 1.0 : 0.75);
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.25, uWinK);
         afRoughAdd -= 0.3 * uWinK;
+      }
+      #else
+      // A sky gradient and stable groups of lit windows without tracing rooms on phones.
+      if (vMat.w > 0.5 && side) {
+        vec3 viewRay = normalize(vAfWP - cameraPosition);
+        float sky = smoothstep(-0.22, 0.45, viewRay.y);
+        vec2 pane = floor(vec2(vNI < 1.5 ? vAfWP.z : vAfWP.x, vAfWP.y - 0.25) / vec2(3.8, 3.4));
+        float lit = step(1.0 - uLitFrac, afHash(vec3(pane, vNI)));
+        afWinMask = 1.0;
+        afWinEmit = mix(vec3(0.10, 0.19, 0.29) * (0.18 + sky) * uDayK, vEmi.rgb * (0.08 + 0.8 * lit), uNight);
       }
       #endif
     }
@@ -992,7 +1014,8 @@ AF.removeStatic = (pr) => {
   if (list) { const j = list.indexOf(pr); if (j >= 0) list.splice(j, 1); }
   const reg = AF.world.lod.get(k); if (!reg) return;
   const wasNear = reg.nearBuilt; FADE.cancel(reg); freeNear(reg); dropMesh(reg.far); reg.far = null;
-  const fg = mergeProps(reg.props, farPick); if (fg) { reg.far = regMesh(fg, AF.mat.voxel, true); reg.far.visible = !!reg.farSeen; }
+  const fg = mergeProps(reg.props, farPick); reg.farBytes = fg ? geoBytes(fg) : 0;
+  if (fg) { reg.far = regMesh(fg, AF.mat.voxel, true); reg.far.visible = !!reg.farSeen; }
   if (wasNear) { buildNear(reg); if (reg.showNear) { if (reg.near) reg.near.visible = true; if (reg.nearGlass) reg.nearGlass.visible = true; } }
 };
 AF.addWater = (geo, mat) => { AF.world.water.push({ geo, mat }); };
@@ -1639,6 +1662,7 @@ function* buildNearG(reg) {
   if (reg.nearBuilt || AF.world.lod.get(reg.k) !== reg) { if (g) g.dispose(); if (gg) gg.dispose(); return; }
   reg.near = g ? regMesh(g, AF.mat.voxel, true) : null;
   reg.nearGlass = gg ? regMesh(gg, AF.mat.glass, false) : null;
+  reg.nearBytes = (g ? geoBytes(g) : 0) + (gg ? geoBytes(gg) : 0);
   // hidden until prop-lod shows (or fades) them in
   if (reg.near) reg.near.visible = false;
   if (reg.nearGlass) reg.nearGlass.visible = false;
@@ -1649,7 +1673,7 @@ function buildNear(reg) {
   runSync(buildNearG(reg));
   AF.stats.nearMs = Math.round(performance.now() - t);
 }
-function freeNear(reg) { dropMesh(reg.near); dropMesh(reg.nearGlass); reg.near = reg.nearGlass = null; reg.nearBuilt = false; }
+function freeNear(reg) { dropMesh(reg.near); dropMesh(reg.nearGlass); reg.near = reg.nearGlass = null; reg.nearBuilt = false; reg.nearBytes = 0; }
 
 const dropRegion = (k) => {
   const old = AF.world.regions.get(k); if (old) for (const m of old) dropMesh(m); AF.world.regions.delete(k);
@@ -1737,7 +1761,7 @@ function* meshRegionG(rx, rz, mode = 'both', par = false) {
   }
   if (mkReg && AF.world.lod.has(k)) { if (fg) fg.dispose(); }
   else if (mkReg) {
-    AF.world.lod.set(k, { k, cx: r.cx, cz: r.cz, props, far: fg ? regMesh(fg, AF.mat.voxel, true) : null, near: null, nearGlass: null, nearBuilt: false });
+    AF.world.lod.set(k, { k, cx: r.cx, cz: r.cz, props, far: fg ? regMesh(fg, AF.mat.voxel, true) : null, farBytes: fg ? geoBytes(fg) : 0, near: null, nearGlass: null, nearBuilt: false, nearBytes: 0 });
     if (fg) farQ = fg.attributes.position.count / 4;
   } else if (!props.length) AF.world.lod.delete(k);
   return nO / 4 + farQ;
@@ -1837,6 +1861,7 @@ function evict() {
   const c = AF.camera.position, vy = Math.max(0, c.y - 12) * 0.7, RL = AF.world.regLod, RD = AF.REGION_LOD * AF.LOD.prefetch, FD = Math.min(AF.FAR_LOD || 1e9, 5000), MB = 1048576;
   let bF = 0, bA = 0;
   for (const r of RL.values()) { bF += r.bF; bA += r.bF + r.bC; }
+  for (const reg of AF.world.lod.values()) bA += reg.nearBytes + reg.farBytes;
   const busy = (k) => busyKey(k);
   if (bF > BUDGET.full * MB) {
     const cand = [];
@@ -1848,7 +1873,11 @@ function evict() {
   for (const cl of CLS.values()) {
     if (!cl.built || cl.part || cl.lvl !== 1 || cl.fadeE || cl.regs.some(busy)) continue;
     const d = clDist(cl, c, vy); if (d < FD + 64) continue;
-    let b = 0, any = false; for (const k of cl.regs) { const r = RL.get(k); if (r) { any = true; b += r.bF + r.bC; } else if (AF.world.lod.has(k)) any = true; }
+    let b = 0, any = false; for (const k of cl.regs) {
+      const r = RL.get(k), reg = AF.world.lod.get(k);
+      if (r) { any = true; b += r.bF + r.bC; }
+      if (reg) { any = true; b += reg.nearBytes + reg.farBytes; }
+    }
     if (any) cls.push({ cl, d, b });
   }
   cls.sort((a, b) => b.d - a.d);
@@ -2055,7 +2084,7 @@ AF.onTick('prop-lod', 880, () => {
     if (r.near) r.near.visible = showNear;
     if (r.nearGlass) r.nearGlass.visible = showNear;
     // full-detail props cast only right around the shadow focus; further out their LOD copy casts instead (shadow pass only, layer 1)
-    const proxy = showNear && !!r.far && (r.cx - SN.cx) * (r.cx - SN.cx) + (r.cz - SN.cz) * (r.cz - SN.cz) > 26 * 26;
+    const proxy = AF.shadowQ !== 'off' && showNear && !!r.far && (r.cx - SN.cx) * (r.cx - SN.cx) + (r.cz - SN.cz) * (r.cz - SN.cz) > 26 * 26;
     if (r.near && r.near.castShadow === proxy) r.near.castShadow = !proxy;
     if (r.far) { r.far.visible = showNear ? proxy : farSeen; r.far.layers.set(showNear ? 1 : 0); }
     if (AF.MOBILE && r.far) r.far.castShadow = Math.hypot(r.cx - SN.cx, r.cz - SN.cz) < SN.r + 24;

@@ -113,11 +113,11 @@ try {
   // chase camera: follows the vehicle's position rigidly; only heading, height and boom length are smoothed (a world-space lerp lagged
   // metres behind at speed and stuttered whenever the frame time varied). floor(x, z) = lowest camera height there.
   class Chase {
-    constructor(o = {}) { this.want = new THREE.Vector3(); this.look = new THREE.Vector3(); this.set(o); }
+    constructor(o = {}) { this.want = new THREE.Vector3(); this.look = new THREE.Vector3(); this.pose = new THREE.Euler(); this.set(o); }
     set(o = {}) {
       this.dist0 = o.dist ?? 8.5; this.height = o.height ?? 1.3; this.ahead = o.ahead ?? 1.5; this.floor = o.floor || null; this.radius = o.shadow ?? 60;
       this.eye = o.eye || [0, 1.15, 0.2];   // first-person eye: [right, up, forward] from the vehicle origin
-      this.orbit = 0; this.orbitP = 0; this.dragT = 0; this.init = false;
+      this.orbit = 0; this.orbitP = 0; this.dragT = 0; this.init = false; this.yaw0 = null;
       return this;
     }
     update(dt, x, y, z, yaw, pitch = 0, roll = 0) {
@@ -133,11 +133,11 @@ try {
       if (fp) {
         if (aim && this.yaw0 != null) this.orbit = AF.angDiff(0, this.orbit - AF.angDiff(this.yaw0, yaw));
         this.yaw0 = yaw;
-        const s = Math.sin(yaw), c = Math.cos(yaw), e = this.eye;
-        cam.position.set(x + c * e[0] + s * e[2], y + e[1] + Math.sin(pitch) * e[2], z - s * e[0] + c * e[2]);
-        const a = yaw + this.orbit, p = -this.orbitP * 0.8 - pitch;
-        this.look.set(cam.position.x + Math.sin(a) * Math.cos(p) * 10, cam.position.y + Math.sin(p) * 10, cam.position.z + Math.cos(a) * Math.cos(p) * 10);
-        cam.up.set(Math.sin(roll) * Math.cos(yaw) * 0.5, 1, -Math.sin(roll) * Math.sin(yaw) * 0.5); cam.lookAt(this.look);
+        this.pose.set(pitch, yaw, roll, 'YXZ');
+        cam.position.fromArray(this.eye).applyEuler(this.pose).add(this.want.set(x, y, z));
+        const p = -this.orbitP * 0.8;
+        this.look.set(Math.sin(this.orbit) * Math.cos(p), Math.sin(p), Math.cos(this.orbit) * Math.cos(p)).applyEuler(this.pose).multiplyScalar(10).add(cam.position);
+        cam.up.set(0, 1, 0).applyEuler(this.pose); cam.lookAt(this.look); cam.up.set(0, 1, 0);
         if (AF.camTarget) AF.camTarget.copy(this.look);
         this.init = false; return;
       }

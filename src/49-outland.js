@@ -64,8 +64,8 @@ function* build(entry) {
     let bytes = geo.index.array.byteLength;
     for (const attribute of Object.values(geo.attributes)) bytes += attribute.array.byteLength;
     const mesh = new THREE.Mesh(geo, AF.mat.voxel);
-    mesh.name = 'outland-L' + entry.level; mesh.userData.owner = mesh.name; mesh.receiveShadow = true;     // Serena Isle's sloped tiles (07 meshSlopedG) shade with an up normal, so their own shadow would stripe the slopes facing away
-    // from the sun: they cast only where a building or another tall prop stands on gentle ground (trees are flora and cast anyway)
+    mesh.name = 'outland-L' + entry.level; mesh.userData.owner = mesh.name; mesh.receiveShadow = true;
+    // Keep steep island terrain out of the shadow map; the slope normals provide the relief.
     mesh.castShadow = entry.level <= 1 && (!O.slopedTile(entry) || tall && steep < 0.04);
     mesh.matrixAutoUpdate = false; mesh.updateMatrix(); mesh.visible = false;
     group.add(mesh); entry.meshes.push(mesh); entry.bytes = bytes; R.bytes += bytes;

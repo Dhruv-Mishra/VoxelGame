@@ -29,7 +29,7 @@ try {
     uGust: { value: new THREE.Vector2(-9999, 0.7) },
   };
   AF.onTick('wind', 6, (dt, t) => {
-    const T = AF.clock ? AF.clock.t : t;
+    const T = t;
     WIND.t = T;
     WIND.base = 0.52 + 0.2 * Math.sin(T * 0.071) + 0.1 * Math.sin(T * 0.23 + 1.3);
     const ph = (T % WIND.period) / WIND.period;

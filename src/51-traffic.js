@@ -117,7 +117,7 @@ function selectBoxes(dt) {
     const car = lane.head; if (!car || !car.ai.next || lane.len - car.ai.s > car.halfL + 12) continue;
     const A = car.ai, point = lane.B; A.wait += dt;
     if (!point.owner && A.wait > 12 && exitGap(car, A.next.to) < car.halfL * 2 + 2) for (const option of lane.next) if (exitGap(car, option.to) >= car.halfL * 2 + 2) { A.next = option; break; }
-    if (point.owner || lane.len - A.s > car.halfL + 3 || !green(lane) || exitGap(car, A.next.to) < car.halfL * 2 + 2) continue;
+    if (point.owner || A.node || lane.len - A.s > car.halfL + 3 || !green(lane) || exitGap(car, A.next.to) < car.halfL * 2 + 2) continue;
     const first = point.candidate; if (!first || A.wait > first.ai.wait || (A.wait === first.ai.wait && car.id < first.id)) point.candidate = car;
   }
   for (const point of G.nodes) if (!point.owner && point.candidate) { point.owner = point.candidate; point.age = 0; point.owner.ai.node = point; }
@@ -140,7 +140,8 @@ function aiStep(car, dt) {
   target = Math.min(target, Math.sqrt(8 * Math.max(0, gap))); A.v = Math.max(0, Math.min(target, A.v + 2.6 * dt));
   const travel = Math.min(A.v * dt, Math.max(0, gap)); A.s += travel; car.v = dt > 0 ? travel / dt : A.v;
   while (A.next && A.s >= pc.len) { unlink(car); A.s -= pc.len; pc = A.piece = A.next; A.next = pickNext(pc, car); A.served = -1; A.wait = 0; enqueue(car); changed = true; }
-  if (A.node && pc.kind === 'lane' && A.s > car.halfL + 2) { if (A.node.owner === car) A.node.owner = null; A.node = null; }
+  // Keep the reservation through the approach and turn, until the rear clears the outgoing lane's entrance.
+  if (A.node && pc.kind === 'lane' && pc.A === A.node && A.s > Math.min(car.halfL + 2, pc.len - car.halfL - 0.4)) { if (A.node.owner === car) A.node.owner = null; A.node = null; }
   pieceAt(pc, A.s, PP); const yaw = Math.atan2(PP.dx, PP.dz), turn = AF.angDiff(car.yaw, yaw); car.steer = AF.clamp(Math.atan(car.wheelbase * turn / Math.max(0.1, travel)), -0.6, 0.6); car.yaw = yaw;
   if (Math.abs(A.offsetX || 0) + Math.abs(A.offsetZ || 0) > 0.01) { const decay = Math.exp(-dt * 0.75), x = PP.x + A.offsetX * decay, z = PP.z + A.offsetZ * decay; if (!VV.worldHits(car, x, z, yaw)) { car.x = x; car.z = z; } A.offsetX = car.x - PP.x; A.offsetZ = car.z - PP.z; }
   else { car.x = PP.x; car.z = PP.z; }
@@ -278,8 +279,10 @@ function crossingCase(check) {
 }
 AF.test('traffic: Grand/Charter interior crossing permits a turn', () => crossingCase((car, lane, conn, node) => {
   AF.clock.w = (lane.axis === 'x' ? 2 : 16) - node.light.off;
-  for (let index = 0; index < 300 && car.ai.piece !== conn.to; index++) VV.simTraffic(1 / 30);
-  return { ok: car.ai.piece === conn.to, info: `crossing ${node.inL.length}/${node.outL.length}, ${conn.turn}, reached ${car.ai.piece.name || car.ai.piece.kind}` };
+  VV.simTraffic(PERIOD);
+  const reserved = car.ai.piece === lane && node.owner === car;
+  for (let index = 0; index < 300 && node.owner === car; index++) VV.simTraffic(1 / 30);
+  return { ok: reserved && car.ai.piece === conn.to && car.ai.s > car.halfL && !node.owner, info: `reserved ${reserved}, ${conn.turn}, reached ${car.ai.piece.name || car.ai.piece.kind}` };
 }));
 AF.test('traffic: red stops the car and green releases it', () => crossingCase((car, lane, conn, node) => {
   AF.clock.w = (lane.axis === 'x' ? 16 : 2) - node.light.off; const start = car.ai.s;

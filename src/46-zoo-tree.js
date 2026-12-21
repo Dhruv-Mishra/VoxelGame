@@ -9,6 +9,8 @@ try {
   const T = { x: -421, z: -268 }, F = { x: -400, z: -268 }; // the Great Banyan, the Fig
   const D1 = 6, D2 = 11.5;                                 // deck tops (m)
   const TT = ZOO.treetop = { T, F, D1, D2, poleAt: { x: F.x + 4.75, z: F.z } };
+  TT.deck = { x: T.x - 5, y: D1, z: T.z, yaw: PI / 2 };
+  TT.ramp = { x: -445.5, y: 0.5, z: -249, yaw: PI / 2 };
   const ang = (x, z, c) => Math.atan2(z - c.z, x - c.x);
   AF.onBuild('west-zoo-tree', 314, () => {
     const K = AF.westKit, col = K.col, glow = K.glow, t0 = performance.now();
@@ -111,8 +113,9 @@ try {
     for (const [x, z, y] of [[T.x - 6, T.z + 2, D1 + 1.25], [T.x + 2, T.z + 6.5, D1 + 1.25], [F.x + 3.5, F.z - 1, D1 + 1.25], [T.x - 5.35, T.z + 0.6, D2 + 1.25], [-440, -251, 2.25], [-428, -248, 5.75]]) W.setM(x, y, z, glow(0xffc870, 2.2, 'night'));
     AF.addLight({ x: T.x, y: D1 + 2, z: T.z + 5, color: 0xffd090, intensity: 1, range: 12, kind: 'street' });
     AF.addLight({ x: F.x, y: D1 + 2, z: F.z, color: 0xffd090, intensity: 0.8, range: 9, kind: 'street' });
-    AF.addBuilding({ id: 'zoo-treetop', name: 'Treetop Trail', kind: 'zoo', box: [ax0, 0, az0, ax1, 26, az1], doors: [], interior: false, owner: 'west', label: true });
-    AF.addLabel('The Great Banyan', T.x, T.z, 'place');
+    AF.addBuilding({ id: 'zoo-treetop', name: 'Treetop Trail', kind: 'zoo', box: [ax0, 0, az0, ax1, 26, az1], doors: [], interior: false, owner: 'west', label: false });
+    AF.addLabel('The Great Banyan', T.x, T.z, 'place', TT.deck);
+    AF.addLabel('Treetop Trail', TT.ramp.x, TT.ramp.z, 'building', TT.ramp);
     TT.ms = Math.round(performance.now() - t0);
   });
   AF.onBuild('west-zoo-tree-life', 899, () => {
@@ -131,6 +134,7 @@ try {
     const deck = AF.surfaceBelow(T.x - 5, T.z, D1 + 1, 3), look = AF.surfaceBelow(T.x - 3.5, T.z, D2 + 1, 3), bridge = AF.surfaceBelow(-409, -268, D1 + 1, 3), fig = AF.surfaceBelow(F.x + 2, F.z, D1 + 1, 3);
     if (Math.abs(deck - D1) > 0.01) fail.push('deck ' + deck); if (Math.abs(look - D2) > 0.01) fail.push('lookout ' + look); if (Math.abs(bridge - D1) > 0.01) fail.push('bridge ' + bridge); if (Math.abs(fig - D1) > 0.01) fail.push('fig ' + fig);
     if (AF.boxBlocked(-449, 0.25, -259, 0.3, 1.7)) fail.push('gate blocked');
+    for (const p of [TT.deck, TT.ramp]) if (AF.boxBlocked(p.x, p.y + 0.01, p.z, 0.3, 1.7) || AF.surfaceBelow(p.x, p.z, p.y + 0.4, 1) !== p.y) fail.push('map arrival ' + p.x);
     // a body walks up the spiral from the big deck to the lookout
     const a0 = PI * 0.5 - ((D2 - D1) / 0.25) * 0.11, b = { x: T.x + Math.cos(a0 - 0.15) * 5.5, y: D1, z: T.z + Math.sin(a0 - 0.15) * 5.5, vy: 0, r: 0.3, h: 1.7, onGround: true };
     for (let i = 0; i < 400 && b.y < D2 - 0.01; i++) { const a = Math.atan2(b.z - T.z, b.x - T.x) + 0.25, tx = T.x + Math.cos(a) * 5.5, tz = T.z + Math.sin(a) * 5.5; AF.moveBody(b, (tx - b.x) * 0.15, (tz - b.z) * 0.15, 1 / 30, { step: 0.55 }); }

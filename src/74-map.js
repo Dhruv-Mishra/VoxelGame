@@ -73,10 +73,13 @@ try {
   map.centreMe = centreMe;
   const resize = (initCenter = false) => {
     if (!S.map) return;
+    const zoomLevel = map.ts / map.fitScale;
+    pointers.clear(); lastTap = 0; selection = null;
     boundsRect = stage.getBoundingClientRect(); map.width = Math.max(1, Math.round(boundsRect.width)); map.height = Math.max(1, Math.round(boundsRect.height));
     const res = Math.min(1, 1600 / map.width, 1000 / map.height); cv.width = Math.round(map.width * res); cv.height = Math.round(map.height * res);
     map.fitScale = Math.min((map.width - 40) / (B.x1 - B.x0), (map.height - 40) / (B.z1 - B.z0));
-    if (initCenter) centreMe(); else fit();
+    if (initCenter) centreMe();
+    else { map.ts = map.scale = map.fitScale * zoomLevel; constrain(); }
     pick.classList.add('hide');
   };
   addEventListener('resize', () => resize(false));
@@ -98,6 +101,19 @@ try {
       const bounds = L.bounds;
       ctx.drawImage(L.img, (bounds.x0 - cx) * scale + width / 2, (bounds.z0 - cz) * scale + height / 2, (bounds.x1 - bounds.x0) * scale, L.img.height / L.px * scale);
     }
+    // The baked canopy hides the walkable decks, switchback and rope bridge.
+    const tree = P.west.zoo.treetop;
+    if (!tree || scale < 1 || Math.abs(tree.T.x - cx) > width / (2 * scale) + 26 || Math.abs(tree.T.z - cz) > height / (2 * scale) + 21) return;
+    const { T, F, ramp, deck } = tree;
+    ctx.save(); ctx.translate(width / 2 - cx * scale, height / 2 - cz * scale); ctx.scale(scale, scale);
+    ctx.lineJoin = 'round'; ctx.beginPath();
+    ctx.moveTo(ramp.x, ramp.z); ctx.lineTo(deck.x - 0.5, ramp.z); ctx.lineTo(deck.x - 0.5, T.z); ctx.lineTo(F.x, F.z);
+    ctx.strokeStyle = '#65503a'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.strokeStyle = ctx.fillStyle = '#efd4a2'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.strokeStyle = '#65503a'; ctx.lineWidth = 0.6;
+    ctx.beginPath(); ctx.arc(T.x, T.z, 7, 0, TAU); ctx.moveTo(F.x + 4, F.z); ctx.arc(F.x, F.z, 4, 0, TAU); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#526d48'; ctx.beginPath(); ctx.arc(T.x, T.z, 2.5, 0, TAU); ctx.moveTo(F.x + 1, F.z); ctx.arc(F.x, F.z, 1, 0, TAU); ctx.fill();
+    ctx.restore();
   };
   const playerMarker = (ctx, x, y, yaw) => {
     ctx.save(); ctx.translate(x, y); ctx.rotate(Math.PI - yaw);
@@ -120,18 +136,27 @@ try {
       if (label.kind === 'street') continue;
       const building = label.kind === 'building' ? byName.get(label.name) || null : null;
       const category = /station|airport|airfield|terminal|ferry|pier|stop/i.test(label.name) ? 'transport' : /lake|park|wood|farm|garden|mount|falls|zoo|trail|beach/i.test(label.name) ? 'nature' : 'place';
-      entries.push({ name: label.name, x: label.x, z: label.z, category, min: building ? 5 : 2.6, building });
+      entries.push({ name: label.name, x: label.x, z: label.z, category, min: building ? 5 : 2.6, building, arrival: label.arrival });
     }
+    entries.sort((a, b) => Number(!!b.arrival) - Number(!!a.arrival));
     labelCount = AF.labels.length;
     while (boxes.length < entries.length) { boxes.push([0, 0, 0, 0]); hits.push({ entry: null, x: 0, y: 0, width: 0 }); }
   };
   let hitCount = 0;
+  map.labelAt = (name, x, y) => {
+    for (let i = 0; i < hitCount; i++) {
+      const hit = hits[i];
+      if (hit.entry.name === name && Math.abs(hit.x - x) < hit.width / 2 && Math.abs(hit.y - y) < 16) return hit;
+    }
+  };
   const drawLabels = () => {
     const level = map.scale / map.fitScale; let count = 0; hitCount = 0;
     g.font = '500 12px system-ui'; g.textBaseline = 'middle'; g.textAlign = 'center';
     for (const entry of entries) {
       if (level < entry.min || entry.category === 'area' && level > 7) continue;
-      const x = (entry.x - map.x) * map.scale + map.width / 2, y = (entry.z - map.z) * map.scale + map.height / 2;
+      const x = (entry.x - map.x) * map.scale + map.width / 2;
+      let y = (entry.z - map.z) * map.scale + map.height / 2;
+      if (entry.arrival && map.scale >= 1) y += entry.arrival === P.west.zoo.treetop.deck ? -7 * map.scale - 14 : 16;
       const width = (entry.tw || (entry.tw = g.measureText(entry.name).width)) + (entry.category === 'area' ? 16 : 30), half = width / 2;
       if (x - half < 12 || x + half > map.width - 12 || y < 18 || y > map.height - 28) continue;
       let blocked = false;
@@ -161,7 +186,13 @@ try {
   const selectPoint = (x, y) => {
     selection = null;
     for (let index = hitCount - 1; index >= 0; index--) { const hit = hits[index]; if (Math.abs(hit.x - x) < hit.width / 2 && Math.abs(hit.y - y) < 13) { selection = hit.entry; break; } }
-    if (!selection) { const point = map.screenToWorld(x, y); if (point.x < B.x0 || point.x > B.x1 || point.z < B.z0 || point.z > B.z1) return; selection = { name: 'Selected location', x: point.x, z: point.z }; }
+    if (!selection) {
+      const point = map.screenToWorld(x, y), tree = P.west.zoo.treetop;
+      if (point.x < B.x0 || point.x > B.x1 || point.z < B.z0 || point.z > B.z1) return;
+      if (tree && Math.hypot(point.x - tree.T.x, point.z - tree.T.z) <= 7) selection = entries.find(e => e.arrival === tree.deck);
+      else if (tree && Math.hypot(point.x - tree.ramp.x, point.z - tree.ramp.z) <= 2) selection = entries.find(e => e.arrival === tree.ramp);
+      if (!selection) selection = { name: 'Selected location', x: point.x, z: point.z };
+    }
     pick.querySelector('b').textContent = selection.name; pick.style.left = AF.clamp(x - 80, 8, map.width - 192) + 'px'; pick.style.top = AF.clamp(y + 16, 8, map.height - 146) + 'px'; pick.classList.remove('hide');
   };
   const travel = walk => {
@@ -169,7 +200,9 @@ try {
     const point = selection; let x = point.x, z = point.z, yaw = 0;
     const door = point.building && point.building.doors && point.building.doors[0];
     if (door) { yaw = door.yaw || 0; x = door.x - Math.sin(yaw) * 1.4; z = door.z - Math.cos(yaw) * 1.4; }
-    const y = W.groundY(x, z); UI.toggleMap(false);
+    const arrival = point.arrival;
+    if (walk && arrival) { x = arrival.x; z = arrival.z; yaw = arrival.yaw; }
+    const y = walk && arrival ? arrival.y : W.groundY(x, z); UI.toggleMap(false);
     if (walk && AF.noTravel && AF.noTravel()) { AF.emit('toast', { text: 'No fast travel mid-heist \u2014 drive, fly or walk there.', kind: 'warn' }); return; }
     if (walk) AF.stream.travel({ label: point.name, go: () => AF.setMode('walk', { x, y, z, yaw, snap: true }) });
     else if (point.view) AF.flyTo(point.view.pos, point.view.target);
@@ -208,7 +241,7 @@ try {
       else { selectPoint(x, y); lastTap = now; lastTapX = x; lastTapY = y; }
     }
   };
-  cv.addEventListener('pointerup', pointerUp); cv.addEventListener('pointercancel', pointerUp);
+  cv.addEventListener('pointerup', pointerUp); cv.addEventListener('pointercancel', pointerUp); cv.addEventListener('lostpointercapture', pointerUp);
   cv.addEventListener('keydown', event => { if (event.code === 'Equal' || event.code === 'NumpadAdd') zoom(1.6); else if (event.code === 'Minus' || event.code === 'NumpadSubtract') zoom(1 / 1.6); else if (event.code === 'ArrowLeft') map.pan(-60 / map.scale, 0); else if (event.code === 'ArrowRight') map.pan(60 / map.scale, 0); else if (event.code === 'ArrowUp') map.pan(0, -60 / map.scale); else if (event.code === 'ArrowDown') map.pan(0, 60 / map.scale); else return; event.preventDefault(); });
   let lastRevision = -1, lastX = NaN, lastZ = NaN, lastYaw = NaN;
   // map.miniOverlays: draw(ctx, to(x, z) -> {x, y}) on the minimap (one shared point, no allocation)

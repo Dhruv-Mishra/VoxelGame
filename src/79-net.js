@@ -243,7 +243,8 @@ try {
   const peerOf = (q) => {
     if (!q || typeof q !== 'object' || !Number.isInteger(q.slot) || q.slot < 0 || q.slot > 3) return null;
     const B = AF.friends && AF.friends.byId, F = B && typeof q.friend === 'string' && Object.hasOwn(B, q.friend) ? B[q.friend] : null; if (!F) return null;
-    return { slot: q.slot, name: String(q.name || F.name).slice(0, 24), friend: q.friend, look: N.cleanLook(q.look, F.look), rtt: 0, x: +q.x || 0, z: +q.z || 0 };
+    if (F.custom && !AF.friends.validName(q.name)) return null;
+    return { slot: q.slot, name: F.custom ? q.name : F.name, friend: q.friend, look: N.cleanLook(q.look, F.look), rtt: 0, x: +q.x || 0, z: +q.z || 0 };
   };
   const onHello = (l, m) => {
     if (l.ok) return;
@@ -253,7 +254,7 @@ try {
     if (!slot) return reject('full');
     const me = N.hello ? N.hello() : {}, p = peerOf(Object.assign({}, m, { slot }));
     if (!p) return reject('friend');
-    if (me.friend === p.friend || [...N.peers.values()].some((q) => q.friend === p.friend)) return reject('taken');
+    if (!AF.friends.byId[p.friend].custom && (me.friend === p.friend || [...N.peers.values()].some((q) => q.friend === p.friend))) return reject('taken');
     l.slot = slot; l.ok = true; links.set(slot, l); N.peers.set(slot, p);
     const roster = [Object.assign({ slot: 0 }, me)].concat([...N.peers.values()].filter((q) => q.slot !== l.slot));
     l.sendRel(JSON.stringify({ t: 'welcome', slot: l.slot, roster, extra: N.welcomeExtra ? N.welcomeExtra(l.slot) : null }));
@@ -370,8 +371,9 @@ try {
     for (const l of links.values()) l.close();
     for (const l of sids.values()) l.close();
     links.clear(); sids.clear(); N.peers.clear(); OQ.clear(); clearTimeout(flushT); flushT = 0;
+    const previousSlot = N.me;
     N.role = 'off'; N.code = ''; N.me = 0;
-    status(why || ''); fire('end', why || '');
+    status(why || ''); fire('end', why || '', previousSlot);
   };
   N.kick = (slot) => { const l = links.get(slot); if (N.role === 'host' && l) drop(l, 'kicked'); };
   N.debug = () => [...links.values()].map((l) => ({ slot: l.slot, ok: l.ok, open: l.open, pc: l.pc.connectionState, ice: l.pc.iceConnectionState, sig: l.pc.signalingState, rel: l.rel && l.rel.readyState, fast: l.fast && l.fast.readyState, rtt: Math.round(l.rtt) }));

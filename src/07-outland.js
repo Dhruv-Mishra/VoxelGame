@@ -1067,6 +1067,7 @@ function emit(buf, xa, za, xb, zb, lo, hi, color, normal, soft = false) {
 // any level or style still meet crack-free. Round the smugglers' tube's openings (and its cleft) level-0 cells stay terraced, as
 // its shell (44-island) is fitted to them; walls close the seams between those cells and the slope.
 const cornerE = new Float32Array(65 * 65), cornerC = new Float32Array(65 * 65), cornerK = new Int16Array(65 * 65), cornerA = new Uint8Array(65 * 65), MIXED = 0xffff;
+const slopeX = new Float32Array(65 * 65), slopeZ = new Float32Array(65 * 65);
 // one sloped cell: corners 00 (xa,za), 01 (xa,zb), 11 (xb,zb), 10 (xb,za) with their heights, palette ids and AO; `turn` splits it
 // along 01-10 instead of 00-11 (same winding as quadS, which would pick the diagonal from the AO instead)
 function slopeQuad(buf, xa, za, xb, zb, a, turn, p00, p01, p11, p10) {
@@ -1074,9 +1075,11 @@ function slopeQuad(buf, xa, za, xb, zb, a, turn, p00, p01, p11, p10) {
   const C = cornerC, A = cornerA, P = buf.p, U = buf.uv, L = buf.pal, N = buf.an, v = base * 3, t = base * 2;
   P[v] = xa; P[v + 1] = C[a]; P[v + 2] = za; P[v + 3] = xa; P[v + 4] = C[a + 65]; P[v + 5] = zb;
   P[v + 6] = xb; P[v + 7] = C[a + 66]; P[v + 8] = zb; P[v + 9] = xb; P[v + 10] = C[a + 1]; P[v + 11] = za;
-  U[t] = xa * 4; U[t + 1] = za * 4; U[t + 2] = xa * 4; U[t + 3] = zb * 4; U[t + 4] = xb * 4; U[t + 5] = zb * 4; U[t + 6] = xb * 4; U[t + 7] = za * 4;
+  // Bit 6: store the slope in place of redundant world XZ (float UVs are divided by four on upload).
+  U[t] = slopeX[a]; U[t + 1] = slopeZ[a]; U[t + 2] = slopeX[a + 65]; U[t + 3] = slopeZ[a + 65];
+  U[t + 4] = slopeX[a + 66]; U[t + 5] = slopeZ[a + 66]; U[t + 6] = slopeX[a + 1]; U[t + 7] = slopeZ[a + 1];
   L[base] = p00; L[base + 1] = p01; L[base + 2] = p11; L[base + 3] = p10;
-  N[base] = A[a] * 8 + 2; N[base + 1] = A[a + 65] * 8 + 2; N[base + 2] = A[a + 66] * 8 + 2; N[base + 3] = A[a + 1] * 8 + 2;
+  N[base] = A[a] * 8 + 66; N[base + 1] = A[a + 65] * 8 + 66; N[base + 2] = A[a + 66] * 8 + 66; N[base + 3] = A[a + 1] * 8 + 66;
   const I = buf.idx, o = base / 4 * 6, f = turn ? 1 : 0;
   I[o] = base + f; I[o + 1] = base + f + 1; I[o + 2] = base + f + 2; I[o + 3] = base + f; I[o + 4] = base + f + 2; I[o + 5] = base + (f + 3) % 4;
   buf.n += 4;
@@ -1161,11 +1164,15 @@ function* meshSlopedG(entry, rim, step) {
       const at = iz * 65 + ix, x = entry.x + ix * step, z = entry.z + iz * step;
       const c = C[at], l = ix > 0 ? C[at - 1] : c, r = ix < 64 ? C[at + 1] : c, u = iz > 0 ? C[at - 65] : c, d = iz < 64 ? C[at + 65] : c;
       const slope = Math.abs(r - l) / ((ix > 0 && ix < 64 ? 2 : 1) * step) + Math.abs(d - u) / ((iz > 0 && iz < 64 ? 2 : 1) * step);
+      const edge = !ix || ix === 64 || !iz || iz === 64;
+      // Use the same derivative on both sides of a tile seam, even across LODs.
+      slopeX[at] = edge ? (O.hNat(x - 1, z) - O.hNat(x + 1, z)) * 2 : (l - r) * 2 / step;
+      slopeZ[at] = edge ? (O.hNat(x, z - 1) - O.hNat(x, z + 1)) * 2 : (u - d) * 2 / step;
       const hollow = ((ix > 0 && ix < 64 ? (l + r) * 0.5 - c : 0) + (iz > 0 && iz < 64 ? (u + d) * 0.5 - c : 0)) / step;
       ribLast = 2;
       K[at] = inside(x, z) ? -1 : colorIndex(x, z, c, slope, step);
       if (slope > 0.45) steep++;
-      let occl = smooth(0.55, 1.6, slope) * 0.9 + smooth(0.03, 0.3, hollow) * 0.9;
+      let occl = smooth(0.55, 1.6, slope) * 0.35 + smooth(0.03, 0.3, hollow) * 0.9;
       const cd = Math.hypot(x - cone.x, z - cone.z);
       if (cd < cone.r && cd > cone.craterR + 6) occl += Math.max(0, -(ribLast < 2 ? ribLast : isleRib(x, z, Math.atan2(z - cone.z, x - cone.x)))) * 0.35 * smooth(cone.r, cone.r * 0.7, cd);
       // fine tiles dither per corner; coarse tiles (corners metres apart) round on a smooth field so the far cone reads as soft

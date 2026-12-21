@@ -101,6 +101,7 @@ try {
     g.hp0 = o.hp != null ? o.hp : g.armed ? 240 : 100; g.hp = g.hp0;
     if (g.path) g.a = g.path.actors[0];
     if (g.npc) g.a = g.npc;
+    g.sightDepth = new Float32Array(ARC + 1); g.sightSample = -1;
     if (g.a) { g.a.weapon = g.armed ? (g.weapon || 'revolver') : null; g.a.torch = g.torch || null; }
     z.guards.push(g); return g;
   };
@@ -209,14 +210,19 @@ try {
     const p = g.route[g.ri], dx = p.x - c.x, dz = p.z - c.z, d = Math.hypot(dx, dz);
     if (d < 0.35) { g.ri++; return g.ri >= g.route.length; }
     const st = Math.min(d, speed * dt); let nx = c.x + dx / d * st, nz = c.z + dz / d * st;
-    const y0 = AF.surfaceBelow(nx, nz, c.y + 0.7, 2.5), y = Number.isFinite(y0) && Math.abs(y0 - c.y) < 1.2 ? y0 : c.y, by = Math.max(y, c.y) + 0.55;
+    const y0 = AF.surfaceBelow(nx, nz, c.y + 0.7, 2.5), by = Math.max(Number.isFinite(y0) && Math.abs(y0 - c.y) < 1.2 ? y0 : c.y, c.y) + 0.55;
     // blocked: slide along whichever axis is free (0.5 m floor steps are walked, like the player's 0.55 step), else skip ahead
     if (AF.boxBlocked(nx, by, nz, 0.22, 1.2)) {
-      if (!AF.boxBlocked(nx, by, c.z, 0.22, 1.2)) nz = c.z; else if (!AF.boxBlocked(c.x, by, nz, 0.22, 1.2)) nx = c.x; else { g.ri++; return g.ri >= g.route.length; }
+      const slideX = Math.abs(nx - c.x) > st * 0.1 && !AF.boxBlocked(nx, by, c.z, 0.22, 1.2);
+      const slideZ = Math.abs(nz - c.z) > st * 0.1 && !AF.boxBlocked(c.x, by, nz, 0.22, 1.2);
+      if (slideX && (!slideZ || Math.abs(dx) > Math.abs(dz))) nz = c.z;
+      else if (slideZ) nx = c.x;
+      else { c.moving = false; g.ri++; return g.ri >= g.route.length; }
     }
-    c.x = nx; c.z = nz; c.y = y;
-    c.moving = true; c.ph += st * 4.2;
-    const want = Math.atan2(dx, dz); c.yaw += AF.angDiff(c.yaw, want) * (1 - Math.exp(-dt * 9));
+    const y = nx === c.x || nz === c.z ? AF.surfaceBelow(nx, nz, c.y + 0.7, 2.5) : y0;
+    const want = Math.atan2(nx - c.x, nz - c.z); c.yaw += AF.angDiff(c.yaw, want) * (1 - Math.exp(-dt * 9));
+    c.moving = true; c.ph += Math.hypot(nx - c.x, nz - c.z) * 4.2;
+    c.x = nx; c.z = nz; if (Number.isFinite(y) && Math.abs(y - c.y) < 1.2) c.y = y;
     return false;
   };
   const goTo = (g, x, y, z) => { const a = g.a, c = a.ctl || a; g.route = route(Z(g.z), c.x, c.y, c.z, x, y, z); g.ri = 0; };
@@ -511,9 +517,12 @@ try {
 
   // ---------------------------------------------------------------- the 15 Hz sense step (authority only) + per-frame motion
   let senseAcc = 0, syncAcc = 0;
+  const sightRange = (g, z) => {
+    const range = (g.torch ? g.torch.range ?? 9 : g.range) * z.sight * (S.caution > 0 ? 1.35 : 1) * (z.alarm ? 1.5 : 1);
+    return g.torch ? Math.min(range, g.torch.range ?? 9) : range;
+  };
   const sense = (z, dt) => {
     const np = gather(z); z.seen = false;
-    const caution = S.caution > 0 ? 1.35 : 1;
     for (const g of z.guards) {
       if (g.down || !g.a || g.path && !g.path.enabled) continue;
       const a = g.a, yaw = a.ctl ? a.ctl.yaw : a.yaw, fx = Math.sin(yaw), fz = Math.cos(yaw), ex = a.x, ey = a.y + g.eye, ez = a.z;
@@ -531,7 +540,7 @@ try {
           if (loud > loudest) { loudest = loud; heard = q; }
         }
         // sight
-        const rng = (g.torch ? g.torch.range ?? 9 : g.range) * z.sight * caution * (z.alarm ? 1.5 : 1);
+        const rng = sightRange(g, z);
         if (d > rng) continue;
         const c = (dx * fx + dz * fz) / (d || 1);
         if (d > 1.3 && c < g.fov) continue;
@@ -805,18 +814,21 @@ try {
     }
   };
 
-  // sight cones: a rough grey fan on the ground in front of every guard on duty in the active zone (one instanced, dithered draw)
-  const CONE = { im: null, ready: false, max: 48 }, CM = new THREE.Matrix4(), CP = new THREE.Vector3(), CQ = new THREE.Quaternion(), CS = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+  // World-width strokes keep the ground readable where several patrols overlap.
+  const ARC = 16, CONE = { im: null, ready: false, max: 48 * (ARC + 2) }, CM = new THREE.Matrix4();
+  const calm = new THREE.Color(0x7daca8), wary = new THREE.Color(0xf5b351), alert = new THREE.Color(0xe35e47);
   const coneMesh = () => {
     if (CONE.im) return CONE.im;
-    const n = 12, half = 1.05, pos = [0, 0, 0], col = [0.32, 0.32, 0.34, 0.45], idx = [];
-    for (let i = 0; i <= n; i++) { const a = -half + 2 * half * i / n; pos.push(Math.sin(a), 0, Math.cos(a)); col.push(0.32, 0.32, 0.34, 0.05); }
-    for (let i = 1; i <= n; i++) idx.push(0, i, i + 1);
-    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 4)); geo.setIndex(idx); geo.computeVertexNormals();
-    // lit (it darkens with the night like the ground under it; an unlit grey glowed white under the night exposure)
-    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, alphaHash: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const geo = new THREE.PlaneGeometry(1, 1).rotateX(-PI / 2);
+    const mat = new THREE.MeshLambertMaterial({ depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     const im = new THREE.InstancedMesh(geo, mat, CONE.max); im.name = 'guard-cones'; im.frustumCulled = false; im.castShadow = im.receiveShadow = false; im.count = 0; im.visible = false;
+    im.setColorAt(0, calm);
     AF.scene.add(im); return (CONE.im = im);
+  };
+  const stroke = (im, n, x, y, z, dx, dz, width, col) => {
+    const k = width / Math.hypot(dx, dz);
+    CM.set(dz * k, 0, dx, x + dx * 0.5, 0, 1, 0, y, -dx * k, 0, dz, z + dz * 0.5, 0, 0, 0, 1);
+    im.setMatrixAt(n, CM); im.setColorAt(n, col);
   };
   AF.on('preloaded', () => {
     if (!AF.stream || !AF.stream.compileAhead) { coneMesh(); CONE.ready = true; return; }
@@ -831,12 +843,26 @@ try {
         if (n >= CONE.max) break;
         if (g.down || !g.a || (g.path && !g.path.enabled)) continue;
         const c = g.a.ctl || g.a; if ((c.x - cp.x) ** 2 + (c.z - cp.z) ** 2 > R2) continue;
-        const r = (g.torch ? g.torch.range ?? 9 : g.range) * z.sight;
-        CP.set(c.x, c.y + 0.06, c.z); CQ.setFromAxisAngle(UP, c.yaw || 0); CS.set(r * (g.torch ? 0.6 : 1), 1, r);
-        im.setMatrixAt(n++, CM.compose(CP, CQ, CS));
+        const r = sightRange(g, z), half = Math.acos(AF.clamp(g.torch ? Math.max(g.fov, g.torch.cone ?? 0.8) : g.fov, -1, 1));
+        if (!(r > 0.5 && half > 0)) continue;
+        const y = c.y + 0.035, col = z.alarm || g.st === 'alert' ? alert : g.lv > 0.1 || S.caution > 0 ? wary : calm;
+        // Stagger eye-height wall tests across patrols; keep the outline moving every frame.
+        const sample = Math.floor(AF.clock.t * 8 + (g.i % 8) / 8);
+        const refresh = sample !== g.sightSample || g.sightR !== r || Math.abs(c.yaw - g.sightYaw) > 0.18;
+        if (refresh) { g.sightSample = sample; g.sightR = r; g.sightYaw = c.yaw; }
+        let x = 0, z0 = 0, prev = 0;
+        for (let i = 0; i <= ARC; i++) {
+          const a = c.yaw + half * (2 * i / ARC - 1), sx = Math.sin(a), sz = Math.cos(a);
+          if (refresh) g.sightDepth[i] = Math.min(r, AF.rayHit(c.x, c.y + (g.torch?.eye ?? g.eye), c.z, sx, 0, sz, 0, r));
+          const d = g.sightDepth[i];
+          if ((i === 0 || i === ARC) && d > 0.45) stroke(im, n++, c.x + sx * 0.45, y, c.z + sz * 0.45, sx * (d - 0.45), sz * (d - 0.45), 0.065, col);
+          const nx = c.x + sx * d, nz = c.z + sz * d;
+          if (d > 0.45 && prev > 0.45 && Math.abs(d - prev) < r * 0.25) stroke(im, n++, x, y, z0, nx - x, nz - z0, 0.085, col);
+          x = nx; z0 = nz; prev = d;
+        }
       }
     }
-    if (n || im.count) { im.count = n; im.instanceMatrix.needsUpdate = true; }
+    if (n || im.count) { im.count = n; im.instanceMatrix.needsUpdate = im.instanceColor.needsUpdate = true; }
     const vis = n > 0; if (im.visible !== vis) im.visible = vis;
   };
 

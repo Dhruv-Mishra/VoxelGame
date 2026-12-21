@@ -653,8 +653,6 @@ try {
         while (A.pool.length > n) { const pl = A.pool.pop(); S.remove(pl); pl.dispose && pl.dispose(); }
       };
       A.setLights(AF.gfx && AF.gfx.tierCfg ? AF.gfx.tierCfg().lights : 12);
-      // compile the other light variant (pool shown / hidden) while the loading screen is still up
-      AF.on('ready', () => { try { if (!A.pool.length) return; const v = A.pool[0].visible; for (const p of A.pool) p.visible = !v; AF.renderer.compile(S, AF.camera); for (const p of A.pool) p.visible = v; } catch (e) { AF.warnOnce('light variant compile', e); } });
     }
 
     // ---- water
@@ -686,18 +684,14 @@ try {
     const tex = A.softTex = softTex();
     // leaves: tiny voxel leaves (instanced boxes)
     {
-      const N = 140;
-      const geo = new THREE.BoxGeometry(0.15, 0.022, 0.11);
+      const N = AF.MOBILE ? 64 : 140;
+      const geo = new THREE.BoxGeometry(0.11, 0.016, 0.075);
       const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
       const im = A.leaves = new THREE.InstancedMesh(geo, mat, N);
       im.frustumCulled = false; im.castShadow = false; im.receiveShadow = false; im.name = 'leaves';
       const pal = [0xb8322a, 0xcf4a2c, 0xd66a28, 0xe4882e, 0xdca22c, 0xe9b93c, 0x8e2a24, 0xa8843a, 0xf0b82e, 0x9a5a2a];
       const c = new THREE.Color();
-      A.leafData = [];
-      for (let i = 0; i < N; i++) {
-        c.setHex(pal[i % pal.length]); im.setColorAt(i, c);
-        A.leafData.push({ x: 0, y: -999, z: 0, vy: 0, ph: Math.random() * 6.28, rs: 0.5 + Math.random() * 2, land: 0, rest: 0, ax: Math.random() * 6.28, az: Math.random() * 6.28 });
-      }
+      for (let i = 0; i < N; i++) { c.setHex(pal[i % pal.length]); im.setColorAt(i, c); }
       im.instanceColor.needsUpdate = true;
       S.add(im);
     }
@@ -859,48 +853,38 @@ try {
   }
 
   const dummy = new THREE.Object3D();
-  function updateLeaves(dt, t) {
+  const nearTrees = [];
+  let leafX = Infinity, leafZ = Infinity;
+  function updateLeaves(t) {
     const im = A.leaves; if (!im) return;
-    const gy = W.groundY(camP.x, camP.z);
-    const active = camP.y - gy < 70 && A.indoor < 0.5;
-    im.visible = active;
-    if (!active) return;
-    // nearby trees (refresh every ~30 frames)
-    if (frameN % 30 === 0 || !A.nearTrees) {
-      const tr = ((AF.land && AF.land.trees) || []).concat(Array.isArray(AF.streetTrees) ? AF.streetTrees : [], (AF.park && Array.isArray(AF.park.trees)) ? AF.park.trees : [], (AF.streets && Array.isArray(AF.streets.trees)) ? AF.streets.trees : []).filter((q) => q && Number.isFinite(q.x) && Number.isFinite(q.z));
-      A.nearTrees = tr.filter((q) => Math.abs(q.x - camP.x) < 45 && Math.abs(q.z - camP.z) < 45);
-    }
-    const NT = A.nearTrees;
-    const Wd = AF.wind, wind = Wd ? 0.35 + 0.75 * Math.min(1.6, Wd.strength) : 0.6 + 0.4 * Math.sin(t * 0.13), wx = Wd ? Wd.x : 0.94, wz = Wd ? Wd.z : 0.34, gust = Wd ? Wd.gust || 0 : 0;
-    for (let i = 0; i < A.leafData.length; i++) {
-      const p = A.leafData[i];
-      const far = Math.abs(p.x - camP.x) > 45 || Math.abs(p.z - camP.z) > 45;
-      if (p.y < -900 || far || (p.rest > 0 && (p.rest -= dt) <= 0)) {
-        // respawn
-        if (NT.length && Math.random() < 0.75) {
-          const tq = NT[(Math.random() * NT.length) | 0], a = Math.random() * 6.28, rr = Math.random() * (tq.r || 4);
-          p.x = tq.x + Math.cos(a) * rr; p.z = tq.z + Math.sin(a) * rr; p.y = W.groundY(p.x, p.z) + 3 + Math.random() * 6;
-        } else {
-          p.x = camP.x + (Math.random() - 0.5) * 50; p.z = camP.z + (Math.random() - 0.5) * 50; p.y = W.groundY(p.x, p.z) + 3 + Math.random() * 6;
-        }
-        p.land = AF.surfaceBelow ? AF.surfaceBelow(p.x, p.z, p.y, 30) : W.groundY(p.x, p.z);
-        p.vy = 0.55 + Math.random() * 0.6; p.rest = 0; p.lifeGrace = 0;
-        if (Math.random() < 0.3) p.y = p.land + 0.5 + Math.random() * (p.y - p.land);   // stagger so the air is never empty
+    if (A.indoor >= 0.5 || camP.y - W.groundY(camP.x, camP.z) > 45) { im.visible = false; return; }
+    if (Math.abs(camP.x - leafX) > 8 || Math.abs(camP.z - leafZ) > 8) {
+      leafX = camP.x; leafZ = camP.z; nearTrees.length = 0;
+      for (const q of AF.canopies) {
+        if (Math.abs(q.x - leafX) < 50 && Math.abs(q.z - leafZ) < 50 && q.id !== 'pine' && q.id !== 'spruce') nearTrees.push(q);
       }
-      if (p.rest <= 0) {
-        p.y -= p.vy * dt;
-        p.x += (Math.sin(t * p.rs + p.ph) * 0.9 + wind * wx * 1.1) * dt;
-        p.z += (Math.cos(t * p.rs * 0.8 + p.ph) * 0.6 + wind * wz * 1.1) * dt;
-        if (gust > 0.25) p.y += gust * 0.9 * dt * (0.5 + 0.5 * Math.sin(t * 3 + p.ph));   // a gust lifts them again
-        p.ax += dt * p.rs * 2.2; p.az += dt * p.rs * 1.6;
-        if (p.y <= p.land + 0.03) { p.y = p.land + 0.03; p.rest = 2 + Math.random() * 4; p.ax = 0; p.az = Math.random() * 0.3; }
-      } else if (gust > 0.3) { p.x += wx * gust * 1.8 * dt; p.z += wz * gust * 1.8 * dt; p.ax += dt * 6 * gust; }
-      dummy.position.set(p.x, p.y, p.z);
-      dummy.rotation.set(Math.sin(p.ax) * 1.2, p.ph + p.ax * 0.3, Math.cos(p.az) * 1.1);
-      dummy.updateMatrix();
-      im.setMatrixAt(i, dummy.matrix);
     }
-    im.instanceMatrix.needsUpdate = true;
+    // Each canopy sheds on its own schedule. No camera-relative spawns over runways or water.
+    const wind = AF.wind, cap = im.instanceMatrix.count;
+    let n = 0;
+    for (const q of nearTrees) {
+      if ((q.x - camP.x) ** 2 + (q.z - camP.z) ** 2 > 42 * 42) continue;
+      const gust = wind.gustAt(q.x, q.z);
+      for (let j = 0; j < 3 && n < cap; j++) {
+        const cycle = t / 12 + AF.whash(q.x * 4, q.z * 4, j), u = cycle - Math.floor(cycle);
+        const a = AF.whash(q.x * 4, q.z * 4, Math.floor(cycle) * 3 + j) * 6.283;
+        const phase = a + u * 32, drift = u * 4 + gust;
+        const x = q.x + Math.cos(a) * q.r * 0.7 + Math.sin(phase) * 0.5 + wind.x * drift;
+        const z = q.z + Math.sin(a) * q.r * 0.7 + Math.cos(phase) * 0.5 + wind.z * drift;
+        const y = q.y - u * 12 + gust * 0.6;
+        if (y <= W.groundY(x, z) || (x - camP.x) ** 2 + (z - camP.z) ** 2 < 1) continue;
+        dummy.position.set(x, y, z); dummy.rotation.set(Math.sin(phase), a + u * 10, Math.cos(phase * 1.3));
+        dummy.updateMatrix(); im.setMatrixAt(n++, dummy.matrix);
+      }
+      if (n >= cap) break;
+    }
+    im.count = n; im.visible = n > 0;
+    if (n) im.instanceMatrix.needsUpdate = true;
   }
 
   const drawSize = new THREE.Vector2();
@@ -1054,7 +1038,7 @@ try {
     // clouds drift east, wrap around the town
     if (A.clouds) for (const c of A.clouds) { c.position.x += c.userData.v * dt; if (c.position.x > 1000) c.position.x -= 2000; }
     if (frameN % 3 === 1 || AF.SHOT) updatePool();
-    updateLeaves(dt, t); updateSmoke(dt, t); if (AF.PLAN.falls.x > -900) updateMist(dt, t); if (A.mist) A.mist.visible = AF.PLAN.falls.x > -900; updateDust(dt, t); if (A.fireflies) A.fireflies.visible = false;
+    updateLeaves(t); updateSmoke(dt, t); if (AF.PLAN.falls.x > -900) updateMist(dt, t); if (A.mist) A.mist.visible = AF.PLAN.falls.x > -900; updateDust(dt, t); if (A.fireflies) A.fireflies.visible = false;
   });
 
   // ============================================================ tests

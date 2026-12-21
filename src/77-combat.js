@@ -2071,7 +2071,7 @@ try {
     const path = WK && WK.paths.find((p) => p.enabled && p.actors.length >= 2 && p.activeRadius >= 100 && p.actors.every((q) => !q.ctl && !q.dead && !q.unconscious));
     if (!path) return { ok: false, info: 'no walker path' };
     const [a, b] = path.actors, keepP = cam.position.clone(), keepQ = cam.quaternion.clone(), slot = CB.slot, heat = CB.heat, stars = CB.stars, aim = AF.PL.aim, onHit = CB.onWalkerHit;
-    const WKc = AF.PL.walk, pitch = WKc.camPitch, yaw = WKc.camYaw;
+    const WKc = AF.PL.walk, pitch = WKc.camPitch, yaw = WKc.camYaw, speed = WKc.speed, grounded = P.body.onGround;
     const ev = AF._ev.gunshot || (AF._ev.gunshot = []); let heard = null; const on = (e) => { if (e.weapon === 'sniper') heard = { loud: e.loud, silenced: e.silenced }; }; ev.push(on);
     const hits = [];
     try {
@@ -2086,6 +2086,8 @@ try {
       if (!line) return { ok: false, info: 'no clear line' };
       a.ctl = { x: line.x, y: line.y, z: line.z, yaw: 0, moving: false, ph: 0 }; b.ctl = { x: line.x + line.sx, y: line.y, z: line.z + line.sz, yaw: 0, moving: false, ph: 0 };
       cam.position.set(P.x, line.oy, P.z); cam.up.set(0, 1, 0);
+      // The elevated camera is a stationary scope, not a shot taken mid-jump after a previous test.
+      P.body.onGround = true; WKc.speed = 0; CB.bloom = 0;
       AF.PL.aim = true; CB.scoped = true; WK.reach = 2.2; WK.update(0.01, AF.clock.w);
       const reachable = WK.near(P.x, P.z, GUNS.sniper.range).includes(a), tight = spreadNow(GUNS.sniper) < 0.001;
       CB.onWalkerHit = (q, kind, fx, fz, info) => { hits.push({ q, kind, head: info.head, dmg: info.dmg, silenced: info.silenced, weapon: info.weapon }); return onHit ? onHit(q, kind, fx, fz, info) : false; };
@@ -2100,7 +2102,7 @@ try {
       ev.splice(ev.indexOf(on), 1); CB.onWalkerHit = onHit;
       for (const q of [a, b]) { q.ctl = null; if (q.rx) { Object.assign(q.rx, { down: 0, fall: 0, st: 0, fear: 0, hold: 0, ox: 0, oz: 0, vx: 0, vz: 0 }); q.rxOn = false; q.tilt = q.lift = 0; } }
       CB.scoped = false; AF.PL.aim = aim; WK.reach = 1; CB.unlend(); CB.slot = slot; CB.heat = heat; CB.stars = stars; CB.kick = 0; CB.bloom = 0; attachHeld();
-      WKc.camPitch = pitch; WKc.camYaw = yaw;
+      WKc.camPitch = pitch; WKc.camYaw = yaw; WKc.speed = speed; P.body.onGround = grounded;
       cam.position.copy(keepP); cam.quaternion.copy(keepQ); cam.updateMatrixWorld(); WK.update(0, AF.clock.w);
     }
   });
