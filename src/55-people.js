@@ -1124,13 +1124,14 @@ try {
         else if (J.type === 'follow') {
           const Ld = J.leader, ry = Ld.yaw, rx = Math.cos(ry), rz = -Math.sin(ry);
           let tx = Ld.x - rx * 0.62, tz = Ld.z - rz * 0.62;
-          if (Ld.pose === 'sit' || Ld.state !== 'walk') { if (AF.boxBlocked(tx, p.y + 0.3, tz, 0.22, 1.2)) { tx = Ld.x - Math.sin(ry) * 0.8; tz = Ld.z - Math.cos(ry) * 0.8; } }
+          // beside the leader; along a wall or a hedge on the other side, or else right behind
+          if (AF.boxBlocked(tx, Ld.y + 0.55, tz, 0.22, 0.9)) { tx = Ld.x + rx * 0.62; tz = Ld.z + rz * 0.62; if (AF.boxBlocked(tx, Ld.y + 0.55, tz, 0.22, 0.9)) { tx = Ld.x - Math.sin(ry) * 0.8; tz = Ld.z - Math.cos(ry) * 0.8; } }
           const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz);
-          if (d > 6) { p.x = tx; p.z = tz; }
+          if (d > 6) { p.x = tx; p.z = tz; p.y = Ld.y; }
           else if (d > 0.06 && !AF.boxBlocked(p.x + dx / d * 0.3, p.y + 0.3, p.z + dz / d * 0.3, 0.2, 1.2)) { sp = Math.min(d / Math.max(pdt, 1e-3), Math.max(Ld.speed, p.speed) * 1.25); const st = Math.min(d, sp * pdt); p.x += dx / d * st; p.z += dz / d * st; moving = d > 0.12; p.tyaw = moving ? Math.atan2(dx, dz) : Ld.yaw; }
           else if (Ld.state === 'walk') p.tyaw = Ld.yaw;
           if (Ld.state !== 'walk' && d < 0.12) p.tyaw = Math.atan2(Ld.x - p.x, Ld.z - p.z);
-          const gy = AF.surfaceBelow(p.x, p.z, p.y + 0.6, 3); if (Number.isFinite(gy)) p.y += (gy - p.y) * Math.min(1, pdt * 14);
+          const gy = AF.surfaceBelow(p.x, p.z, Math.min(p.y, (Ld.pose === 'sit' ? AF.W.groundY(p.x, p.z) : Ld.y) + 0.35) + 0.6, 3); if (Number.isFinite(gy)) p.y += (gy - p.y) * Math.min(1, pdt * 14);
         }
       }
       // separation from other walkers (cheap: only walkers near the camera)
