@@ -374,8 +374,8 @@ try {
       mark: () => (roofLeft() ? nextGuard(HB.roofGuards(false)) : AF.player.y > 15.5 ? HB.spots.deckStair : HB.spots.bulkhead), enter: () => parkCar(), done: () => roofLeft() === 0 && near(HB.spots.bulkhead, 5, 2.5), mu: 'mu_stealth', time: 0.9, cues: [['vera.n9']] },
     { id: 'door', where: 'the Harbour Trust roof', sc: 'bank', at: () => HB.spots.bulkhead, tag: 'Roof door', line: () => (H.got.hatch ? 'Go in through the {roof door}' : 'Unlock the {roof door}'), mark: () => HB.spots.bulkhead, done: () => inStair() || inBank(), got: ['hatch'], mu: 'mu_stealth', cues: [['vera.n12', () => !H.got.hatch], ['vera.hatch2', () => !!H.got.hatch]] },
     { id: 'vault', where: 'the bank stairs', sc: 'bank', at: () => HB.spots.landing, tag: 'Vault', line: 'Reach the {vault door}', mark: () => HB.spots.gate, done: () => near(HB.spots.gate, 2.8, 2), mu: 'mu_stealth', cues: [['vera.cams'], ['vera.tip', () => H.t > 45]] },
-    { id: 'keys', where: 'the vault door', sc: 'bank', at: () => HB.spots.gate, tag: 'Vault keys', line: () => (H.lockT > 0 ? 'Turn {both keys} \u2014 ' + Math.ceil(H.lockT) + ' s' : 'Override the {time lock} on the tablet'), mark: () => HB.spots.keys[H.grip[0] > 0 ? 1 : 0], done: () => !!H.got.gate, got: ['gate'], mu: 'mu_stealth', cues: [['vera.keys']] },
-    { id: 'lasers', where: 'the vault', sc: 'bank', at: () => HB.spots.laserIn, tag: 'Cage', line: () => (H.got.lasersOff ? 'Walk to the {deposit cage}' : 'Get past the {laser grid}'), mark: () => HB.spots.cage, done: () => inVaultFar() || !!H.got.cage, mu: 'mu_stealth', cues: [['vera.laser']] },
+    { id: 'keys', where: 'the bank stairs', sc: 'bank', at: () => HB.spots.landing, tag: 'Vault keys', line: () => (H.lockT > 0 ? 'Turn {both keys} \u2014 ' + Math.ceil(H.lockT) + ' s' : 'Override the {time lock} on the tablet'), mark: () => HB.spots.keys[H.grip[0] > 0 ? 1 : 0], done: () => !!H.got.gate, got: ['gate'], mu: 'mu_stealth', cues: [['vera.keys']] },
+    { id: 'lasers', where: 'the bank stairs', sc: 'bank', at: () => HB.spots.landing, tag: 'Cage', line: () => (H.got.lasersOff ? 'Walk to the {deposit cage}' : 'Get past the {laser grid}'), mark: () => HB.spots.cage, done: () => inVaultFar() || !!H.got.cage, mu: 'mu_stealth', cues: [['vera.laser']] },
     { id: 'drill', where: 'the deposit cage', sc: 'bank', at: () => HB.spots.cage, tag: 'Drill', line: 'Drill open the {deposit cage}', mark: () => HB.spots.cage, done: () => !!H.got.cage, got: ['cage'], mu: 'mu_stealth', cues: [['vera.drill'], ['vera.loadout', () => S && S.zone && S.zone.alarm && !H.loadout]] },
     { id: 'cash', where: 'the deposit cage', sc: 'bank', at: () => HB.spots.cage, tag: 'Cash', line: () => 'Grab the {cash bags} \u2014 ' + H.bags.filter(Boolean).length + ' of 4', mark: () => nextBag(), done: () => H.bags.every(Boolean), mu: 'mu_stealth', cues: [['vera.cash']] },
     { id: 'escape', big: true, where: 'the fire exit', act: 'Act V \u00b7 The Getaway', sc: 'bank', at: () => (H.got.exit ? HB.spots.fire : HB.spots.exitIn), tag: () => (H.got.exit ? 'Armoured car' : 'Fire exit'), line: () => (H.got.exit ? 'Get to the {armoured car}' : 'Open the {fire exit}'),
@@ -489,10 +489,10 @@ try {
     if (n) speak('kit.f2', n);
     later(() => { if (!SEC()) return; if (s.open) s.open(true); sfx('latch'); if (n) speak('kit.f3', n); }, AF.TEST ? 0 : 2400);
   };
-  // the last clear standing spot of the passage, where it breaks into the Morettis' tube
-  const passEnd = () => {
+  // a clear standing spot at the end of the passage, back `m` metres from where it breaks into the Morettis' tube (out of the guards' sight)
+  const passEnd = (m = 9) => {
     const s = SEC(); if (!s) return A.tunnelEntry; const P = s.path || [];
-    for (let i = P.length - 1; i > P.length - 12 && i > 0; i--) { const q = P[i]; if (!AF.boxBlocked(q[0], q[1] + 0.05, q[2], 0.3, 1.7)) return { x: q[0], y: q[1], z: q[2], yaw: Math.atan2(s.exit.x - P[i - 1][0], s.exit.z - P[i - 1][2]) }; }
+    for (let i = P.length - 1; i > 0; i--) { const q = P[i]; if (Math.hypot(q[0] - s.exit.x, q[2] - s.exit.z) >= m && !AF.boxBlocked(q[0], q[1] + 0.05, q[2], 0.3, 1.7)) return { x: q[0], y: q[1], z: q[2], yaw: Math.atan2(s.exit.x - P[i - 1][0], s.exit.z - P[i - 1][2]) }; }
     return s.exit;
   };
   const inPassage = () => { const s = SEC(), p = AF.player; if (!s || AF.mode !== 'walk') return false; return (s.tunnelIn && near(s.tunnelIn, 3, 3)) || (dist(p, s.stairTop || s.room) < 14 && p.y < (s.room ? s.room.y : p.y) - 1.6); };
@@ -1999,7 +1999,7 @@ try {
     setTimeout(() => {
       if (H.on || online() || UI.modalOpen() || AF.mode !== 'walk') return;
       sheetOpen = true;
-      AF.shop.open({ title: 'Continue the job?', sub: placeLine(q), onClose: () => { sheetOpen = false; }, items: () => continueItems(q).map((it) => Object.assign(it, it.icon === ICON.play ? { desc: '' } : null)).concat({ icon: ICON.no, name: 'Not now', desc: 'It waits in the pause menu', tag: ' ', act: () => AF.shop.close() }) });
+      AF.shop.open({ title: 'Continue the job?', sub: placeLine(q), ask: true, onClose: () => { sheetOpen = false; }, items: () => continueItems(q).map((it) => Object.assign(it, it.icon === ICON.play ? { desc: '', name: it.name === 'Continue the job' ? 'Continue' : it.name } : null)).concat({ icon: ICON.no, name: 'Not now', desc: 'It waits in the pause menu', tag: ' ', act: () => AF.shop.close() }) });
     }, 700);
   };
   AF.on('friend', () => { if (!(UI.titleOpen && UI.titleOpen())) askResume(); });
