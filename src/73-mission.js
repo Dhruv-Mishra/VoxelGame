@@ -7,8 +7,9 @@ try {
 //   The primary blip also gets a distance tag on screen, or an arrow on the screen edge while it's out of view.
 // AF.mission.objective(text, title) — the objective line, bottom centre ({words} in gold).  bar(id, { label, value, pct, hot } | null)
 //   — timer / counter bars, bottom right.  shard(title, sub, kind, ms) — the big centred title (start | pass | fail | info).
-// AF.mission.cut.play({ shots, pose, end, onEnd }) — a letterboxed cutscene: shots [{ cam, cam2, look, look2, d, say: [who, text] }],
-//   Space / E / click / tap skips. Plays on each client by itself (co-op: every player sees their own copy); never in ?test.
+// AF.mission.cut.play({ shots, pose, end, onEnd }) — a letterboxed cutscene (the shot format is documented at CUT below); Space / E /
+//   Esc / click / tap skips at once. Plays on each client by itself (co-op: every player sees their own copy); never in ?test.
+//   fadeUp(s): the picture comes up from black (after a cutscene or a checkpoint retry moved everything).
 {
   const UI = AF.ui, root = document.getElementById('ui'), PI = Math.PI;
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -83,6 +84,7 @@ try {
   M.clearBars = (prefix) => { for (const id of [...BARS.keys()]) if (!prefix || id.startsWith(prefix)) M.bar(id, null); };
   let shardT = 0;
   M.shard = (title, sub, kind = 'start', ms = 4200) => {
+    if (CUT.on) return;   // a scene brings its own title
     shardEl.firstChild.textContent = title || ''; shardEl.lastChild.textContent = sub || '';
     shardEl.className = 'on ' + kind; shardT = ms / 1000;
   };
@@ -241,75 +243,188 @@ try {
   };
 
   // ---------------------------------------------------------------- cutscenes ('cutscene' mode)
-  const CUT = M.cut = { on: false, shots: null, i: 0, t: 0, o: null, st: { phase: 0, speed: 0, air: 0, t: 0, land: 0 }, a: new THREE.Vector3(), b: new THREE.Vector3(), skipT: 0 };
+  // cut.play({ title, sub, shots, pose, end, unarmed, onEnd }). A shot:
+  //   cam / look (cam2 / look2: an eased move over the shot) = [x, y, z], or fn(u 0..1, t s, out[3]) for a camera that follows something
+  //   vo: a recorded line (it holds the shot until it is over) | cont: the line of the shot before runs on over this cut |
+  //   hold: s: leave after exactly s seconds and let the line run on into the next (cont) shot | say: [who, text] a caption, no voice
+  //   on: the subject {x, y, z, h} or { of: an actor, h } (h = height of what must stay visible, default a head): the camera is checked against walls, props
+  //     and bystanders when the shot starts and swings / lifts / closes in to the nearest clear spot (fixCam)
+  //   frame: [x, y] where the subject sits in the picture (-1..1; a third = 0.33) · fit: the narrowest aspect framed in full (portrait
+  //     phones widen the lens down to it) · fov · who: the speaker (an AF.npc; gestures while the line runs) · plain: said in person
+  //     (no radio filter) · fade: dip through black into this shot (a jump in place or time) · act(): runs once as it starts
+  const CUT = M.cut = { on: false, shots: null, i: 0, t: 0, o: null, st: { phase: 0, speed: 0, air: 0, t: 0, land: 0 }, a: new THREE.Vector3(), b: new THREE.Vector3(), skipT: 0, duration: null, fixed: 0 };
   const cutSub = cutEl.querySelector('.sub'), cutSkip = cutEl.querySelector('.sk'), cutTitle = cutEl.querySelector('.ti');
+  // the dip to black (location jumps, the way in and out): its own layer over the picture, under the subtitles' text
+  const cutFade = document.createElement('div'); cutFade.id = 'h-cutfade'; cutFade.style.cssText = 'position:absolute;inset:0;background:#000;opacity:0;display:none;pointer-events:none;z-index:5'; root.appendChild(cutFade);
+  let fadeV = 0, fadeOutT = 0;
+  const fadeTo = (v) => { v = Math.round(AF.clamp(v, 0, 1) * 25) / 25; if (v === fadeV) return; fadeV = v; cutFade.style.opacity = v; cutFade.style.display = v > 0 ? 'block' : 'none'; };
+  // a short fade-up from black in play (after a cutscene, a checkpoint retry): the caller has already moved everything
+  M.fadeUp = (s = 0.35) => { if (AF.TEST) return; fadeOutT = s; CUT.fadeS = s; fadeTo(1); };
   cutSkip.textContent = AF.touch ? 'TAP TO SKIP \u203a' : 'SPACE  SKIP \u203a';
-  cutSkip.addEventListener('pointerdown', (e) => { e.preventDefault(); CUT.skip(); });
-  const lerp3 = (out, a, b, k) => out.set(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k);
-  const ease = (k) => k * k * (3 - 2 * k);
-  const subtitle = (s) => {
-    if (!s) { cutSub.classList.remove('on'); return; }
-    const [who, line] = Array.isArray(s) ? s : ['', s];
-    cutSub.innerHTML = (who ? '<b>' + esc(who) + '</b>' : '') + esc(line); cutSub.classList.add('on');
+  cutSkip.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); CUT.skip(); });
+  addEventListener('pointerdown', (e) => { if (CUT.on && e.pointerType === 'touch' && !UI.modalOpen()) CUT.skip(); });
+  if (UI.onEscape) UI.onEscape(() => { if (!CUT.on) return false; CUT.skip(true); return true; });
+  const ease = (k) => k * k * (3 - 2 * k), P0 = [0, 0, 0], P1 = [0, 0, 0];
+  const point = (out, a, b, k, t) => {
+    if (typeof a === 'function') { const q = a(k, t, P0) || P0; return out.set(q[0], q[1], q[2]); }
+    b = b || a; return out.set(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k);
+  };
+  // subtitles: a long line is shown a sentence or two at a time, each for its share of the recording
+  const LINE = { parts: [], ends: [], i: -1, t: 0, len: 0, who: '', on: false };
+  const splitLine = (text) => {
+    const max = innerWidth < 620 ? 62 : 92, out = [];
+    for (const s of String(text).match(/[^.!?]+[.!?\u2026]*["\u201d\u2019]?\s*/g) || [String(text)]) {
+      let q = s.trim(); if (!q) continue;
+      while (q.length > max) {
+        let cut = -1; for (const re of [/[;:,\u2014]\s/g, /\s/g]) { let m, best = 1e9; while ((m = re.exec(q))) { const at = m.index + (re.source[0] === '[' ? 1 : 0), d = Math.abs(at - Math.min(max * 0.8, q.length / 2)); if (at > 18 && at <= max && d < best) { best = d; cut = at; } } if (cut > 0) break; }
+        if (cut <= 0) break;
+        out.push(q.slice(0, cut).trim()); q = q.slice(cut).trim();
+      }
+      const last = out[out.length - 1];
+      if (last && /[.!?\u2026]$/.test(last) && last.length + q.length < max) out[out.length - 1] = last + ' ' + q; else out.push(q);
+    }
+    return out;
+  };
+  const subPaint = (i) => {
+    if (i === LINE.i) return; LINE.i = i;
+    const text = i >= 0 ? LINE.parts[i] : ''; if (!text) { cutSub.classList.remove('on'); return; }
+    cutSub.innerHTML = (LINE.who ? '<b>' + esc(LINE.who) + '</b>' : '') + esc(text); cutSub.classList.add('on');
+  };
+  const lineStart = (who, text, len) => {
+    LINE.who = who || ''; LINE.parts = splitLine(text); LINE.ends.length = 0; LINE.i = -1; LINE.t = 0; LINE.len = len; LINE.on = LINE.parts.length > 0;
+    let all = 0, n = 0; for (const p of LINE.parts) all += p.length + 6;
+    for (const p of LINE.parts) { n += p.length + 6; LINE.ends.push(n / all * len); }
+    subPaint(LINE.on ? 0 : -1);
+  };
+  const lineTick = (dt) => {
+    if (!LINE.on) return; LINE.t += dt;
+    if (LINE.t > LINE.len + 0.35) { LINE.on = false; subPaint(-1); return; }
+    let i = 0; while (i < LINE.ends.length - 1 && LINE.t > LINE.ends[i]) i++;
+    subPaint(i);
+  };
+  const lineStop = () => { LINE.on = false; subPaint(-1); };
+  // ---- a clear camera: nothing solid between the lens and the subject, the lens itself in the open, no bystander in the way
+  const FX = { a: 0, k: 1, h: 0 }, SW = [0, 0.2, -0.2, 0.42, -0.42, 0.68, -0.68, 1, -1, 1.4, -1.4, 1.9, -1.9, 2.5, -2.5, 3.1], LIFT = [0, 0.35, 0.8], CLOSE = [1, 0.8, 0.62];
+  const swung = (c, s, a, k, h, out) => { const dx = (c[0] - s.x) * k, dz = (c[2] - s.z) * k, ca = Math.cos(a), sa = Math.sin(a); out[0] = s.x + dx * ca - dz * sa; out[1] = s.y + (c[1] - s.y) * k + h; out[2] = s.z + dx * sa + dz * ca; return out; };
+  const inWay = (b, c, s, on) => {
+    if (!b || b === on || b.hidden || (b.root && b.root.visible === false)) return false;
+    const vx = s.x - c[0], vz = s.z - c[2], L2 = vx * vx + vz * vz || 1, bx = b.x - c[0], bz = b.z - c[2];
+    if (Math.abs(b.y - s.y) > 3 || bx * bx + bz * bz > 400) return false;
+    if (bx * bx + bz * bz < 0.5) return true;
+    const u = (bx * vx + bz * vz) / L2; if (u < 0.02 || u > 0.88 || Math.hypot(b.x - s.x, b.z - s.z) < 0.35) return false;
+    return Math.hypot(bx - vx * u, bz - vz * u) < 0.36 && c[1] + (s.y - c[1]) * u < b.y + 1.95;
+  };
+  const camClear = (c, s, sh) => {
+    if (AF.boxBlocked(c[0], c[1] - 0.2, c[2], 0.2, 0.4) || !AF.segClear(c[0], c[1], c[2], s.x, s.y, s.z)) return false;
+    if (sh.over) return true;
+    const q = sh.on.of || sh.on; if (inWay(AF.player, c, s, q)) return false;
+    for (const n of AF.npcs || []) if (inWay(n, c, s, q)) return false;
+    if (AF.coop && AF.coop.players) for (const r of AF.coop.players.values()) if (r.seen && inWay(r, c, s, q)) return false;
+    return true;
+  };
+  const SUBJ = { x: 0, y: 0, z: 0 }, C1 = [0, 0, 0], C2 = [0, 0, 0];
+  const fixCam = (sh) => {
+    FX.a = 0; FX.k = 1; FX.h = 0; sh.fx = null;
+    if (!sh.on || typeof sh.cam === 'function') return;
+    const s = SUBJ, q = sh.on.of || sh.on, c2 = sh.cam2 || null; s.x = q.x; s.y = (q.y || 0) + (sh.on.h ?? 1.55); s.z = q.z;
+    if (camClear(sh.cam, s, sh) && (!c2 || camClear(c2, s, sh))) return;
+    for (const h of LIFT) for (const k of CLOSE) for (const a of SW) {
+      swung(sh.cam, s, a, k, h, C1); if (Math.hypot(C1[0] - s.x, C1[2] - s.z) < 0.95 && k < 1) continue;
+      if (!camClear(C1, s, sh)) continue;
+      let to = null; if (c2) { swung(c2, s, a, k, h, C2); to = camClear(C2, s, sh) ? C2.slice() : null; }
+      sh.fx = { cam: C1.slice(), cam2: to }; CUT.fixed++; return;
+    }
+  };
+  // speech: a small nod and a talking hand, over whatever pose the body has (runs after the NPCs' own animation)
+  const gesture = () => {
+    const sh = CUT.on && CUT.shots && CUT.shots[CUT.i], w = sh && (sh.who || (sh.cont && CUT.who)); if (!w || !w.parts || !LINE.on) return;
+    const P = w.parts, t = LINE.t, k = Math.min(1, t * 3) * Math.min(1, Math.max(0, LINE.len - t) * 3);
+    if (P.head) { P.head.rotation.x += Math.sin(t * 5.3) * 0.045 * k; P.head.rotation.z = Math.sin(t * 1.7) * 0.035 * k; }
+    if (P.armR && !P.sitting) { P.armR.rotation.x -= (0.5 + 0.3 * Math.sin(t * 2.3)) * k * Math.max(0, Math.sin(t * 0.9 + 0.6)); P.armR.rotation.z += 0.12 * k; }
   };
   CUT.play = (o) => {
     if (AF.TEST || !o || !o.shots || !o.shots.length || !AF.player) { if (o && o.onEnd && !AF.TEST) o.onEnd(false); return false; }
     if (CUT.on) CUT.finish(true);
-    CUT.o = o; CUT.shots = o.shots; CUT.i = 0; CUT.t = 0; CUT.duration = null; CUT.skipT = 0.6;
+    CUT.o = o; CUT.shots = o.shots; CUT.i = 0; CUT.t = 0; CUT.duration = null; CUT.skipT = 0.35; CUT.who = null; CUT.fixed = 0;
     AF.setMode('cutscene', o);
     return true;
   };
-  CUT.skip = () => { if (CUT.on && CUT.skipT <= 0) CUT.finish(false); };
+  CUT.skip = (now) => { if (CUT.on && (now || CUT.skipT <= 0)) CUT.finish(false); };
   CUT.finish = (silent) => {
     if (!CUT.on) return;
     const o = CUT.o; CUT.on = false;
     const P = AF.player, end = (o && o.end) || { x: P.x, y: P.y, z: P.z, yaw: P.yaw };
     if (AF.mode === 'cutscene') AF.setMode('walk', { x: end.x, y: end.y, z: end.z, yaw: end.yaw ?? P.yaw, snap: true });
     if (o && o.onEnd && !silent) o.onEnd(true);
+    if (!silent) M.fadeUp(0.3);
   };
   AF.modes.cutscene = {
     enter(o = {}) {
-      CUT.on = true; root.classList.add('cine'); cutEl.classList.add('on'); subtitle(null);
+      CUT.on = true; root.classList.add('cine'); cutEl.classList.add('on'); lineStop();
+      shardT = 0; shardEl.classList.remove('on');
       const P = AF.player;
       if (o.pose) P.teleport(o.pose.x, o.pose.y, o.pose.z, o.pose.yaw ?? P.yaw);
       P.setVisible(true); if (P.mesh) { P.mesh.position.set(P.body.x, P.body.y, P.body.z); P.mesh.rotation.set(0, P.yaw, 0); }
+      CUT.busy = !!o.unarmed && !AF.PL.busy; if (CUT.busy) AF.PL.busy = true;
       AF.interactTarget = null; AF.emit('hud', { speed: null }); AF.emit('hint', '');
       cutTitle.innerHTML = o.title ? esc(o.title) + (o.sub ? '<small>' + esc(o.sub) + '</small>' : '') : ''; cutTitle.classList.toggle('on', !!o.title);
       if (AF.input.releaseLock) AF.input.releaseLock();
+      fadeOutT = 0; fadeTo(1);
     },
     exit() {
-      CUT.on = false; root.classList.remove('cine'); cutEl.classList.remove('on'); subtitle(null); cutTitle.classList.remove('on');
+      CUT.on = false; root.classList.remove('cine'); cutEl.classList.remove('on'); lineStop(); cutTitle.classList.remove('on'); fadeTo(0);
+      if (CUT.busy) { CUT.busy = false; AF.PL.busy = false; }
+      if (CUT.focus && AF.stream && AF.stream.focus === CUT.focus) AF.stream.focus = null; CUT.focus = null;
       if (AF.audio && AF.audio.stopVoice) AF.audio.stopVoice();
-      CUT.o = CUT.shots = null;
+      CUT.o = CUT.shots = CUT.who = null;
       const cam = AF.camera;
       if (cam.fov !== 50) { cam.fov = 50; cam.updateProjectionMatrix(); }
       if (AF.input.requestLock) setTimeout(() => { if (AF.mode === 'walk' && !AF.ui.modalOpen()) AF.input.requestLock(); }, 0);
     },
     update(dt) {
-      CUT.t += dt; CUT.skipT -= dt;
+      if (CUT.t === 0 && CUT.duration == null && dt > 0.05) dt = 0.05;   // the first frames may be long: the opening line is never eaten
+      CUT.t += dt; CUT.skipT -= dt; lineTick(dt);
       const I = AF.input;
-      if (CUT.skipT <= 0 && (I.hit('Space') || I.hit('Enter') || I.hit('KeyE') || I.mouse.clicked)) { CUT.skip(); return; }
+      if (CUT.skipT <= 0 && !UI.modalOpen() && (I.hit('Space') || I.hit('Enter') || I.hit('KeyE') || I.mouse.clicked)) { CUT.skip(); return; }
       let sh;
       while (CUT.on) {
         sh = CUT.shots[CUT.i]; if (!sh) { CUT.finish(false); return; }
         if (CUT.duration == null) {
-          const line = sh.vo && AF.voLine && AF.voLine(sh.vo);
-          const len = sh.vo && AF.audio?.voice ? AF.audio.voice(sh.vo) : 0;
-          CUT.duration = Math.max(sh.d, len > 0 ? len + 0.45 : 0);
-          if (CUT.i) cutTitle.classList.remove('on');
-          subtitle(sh.say || (line && [line[1], line[2]]));
           if (sh.act) { try { sh.act(); } catch (e) { console.warn('[af] cutscene act', e); } }
           if (!CUT.on || sh !== CUT.shots[CUT.i]) return;
+          if (!sh.cont) {
+            const line = sh.vo && AF.voLine && AF.voLine(sh.vo), len = sh.vo && AF.audio?.voice ? AF.audio.voice(sh.vo, sh.plain ? { radio: false } : undefined) : 0;
+            const say = sh.say || (line && [line[1], line[2]]);
+            if (say) lineStart(say[0], say[1], len > 0 ? len : Math.max(1.6, Math.min(sh.d || 3, 1.2 + say[1].length * 0.055))); else lineStop();
+            CUT.who = sh.who || null;
+          }
+          CUT.duration = sh.hold || Math.max(sh.d || 0, LINE.on ? LINE.len - LINE.t + 0.45 : 0);
+          if (CUT.i) cutTitle.classList.remove('on');
+          fixCam(sh);
+          // the next place streams in while this shot runs, so the cut shows it finished
+          const nx = CUT.shots.slice(CUT.i + 1).find((q) => q.far); if (nx && AF.stream) { CUT.focus = nx.far; AF.stream.focus = nx.far; } else if (CUT.focus) { if (AF.stream && AF.stream.focus === CUT.focus) AF.stream.focus = null; CUT.focus = null; }
         }
         if (CUT.t < CUT.duration) break;
         CUT.t -= CUT.duration; CUT.duration = null; CUT.i++;
       }
-      const k = ease(CUT.t / CUT.duration);
-      lerp3(CUT.a, sh.cam, sh.cam2 || sh.cam, k); lerp3(CUT.b, sh.look, sh.look2 || sh.look, k);
-      const cam = AF.camera; cam.position.copy(CUT.a); cam.up.set(0, 1, 0); cam.lookAt(CUT.b); AF.camTarget.copy(CUT.b);
-      const fov = sh.fov || 42; if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
+      const u = AF.clamp(CUT.t / CUT.duration, 0, 1), k = ease(u), next = CUT.shots[CUT.i + 1], f = sh.fx;
+      fadeTo(Math.max(!CUT.i || sh.fade ? 1 - CUT.t / 0.35 : 0, next && next.fade ? (CUT.t - CUT.duration) / 0.3 + 1 : 0));
+      point(CUT.a, f ? f.cam : sh.cam, f ? f.cam2 || null : sh.cam2, typeof sh.cam === 'function' ? u : k, CUT.t); point(CUT.b, sh.look, sh.look2, typeof sh.look === 'function' ? u : k, CUT.t);
+      // the lens: a portrait or square screen widens it until `fit` (the shot's narrowest full framing) is covered
+      const cam = AF.camera, asp = cam.aspect || innerWidth / innerHeight, base = Math.tan((sh.fov || 42) * PI / 360), fit = sh.fit || 1.25;
+      const th = asp < fit ? Math.min(base * fit / asp, 0.8) : base, fov = Math.atan(th) * 360 / PI;
+      if (sh.frame) {
+        const dx = CUT.b.x - CUT.a.x, dz = CUT.b.z - CUT.a.z, d = CUT.a.distanceTo(CUT.b), l = Math.hypot(dx, dz) || 1, off = sh.frame[0] * (asp < 1 ? 0.35 : 1) * th * asp * d;
+        CUT.b.x += dz / l * off; CUT.b.z -= dx / l * off; CUT.b.y -= (sh.frame[1] || 0) * th * d;
+      }
+      cam.position.copy(CUT.a); cam.up.set(0, 1, 0); cam.lookAt(CUT.b); AF.camTarget.copy(CUT.b);
+      if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
       AF.shadowFocus.set(CUT.b.x, 0, CUT.b.z); AF.shadowRadius = 40;
-      const P = AF.player; if (P.parts) AF.avatar.animate(P.parts, CUT.st, dt, 0, true);
+      const P = AF.player, w = sh.who || CUT.who;
+      if (P.parts) {
+        CUT.st.lookYaw = w ? AF.lerp(CUT.st.lookYaw || 0, AF.clamp(AF.angDiff(P.yaw, Math.atan2(w.x - P.x, w.z - P.z)), -1, 1), 1 - Math.exp(-dt * 5)) : null;
+        AF.avatar.animate(P.parts, CUT.st, dt, 0, true);
+      }
     },
   };
   AF.on('mode', (name) => { if (name !== 'cutscene' && CUT.on) { CUT.on = false; } if (name !== 'cutscene') { const c = AF.camera; if (c.fov !== 50 && AF.mode !== 'walk') { c.fov = 50; c.updateProjectionMatrix(); } } });
@@ -410,6 +525,7 @@ try {
   let mapT = 0;
   AF.onTick('mission', 948, (dt, t) => {
     if (shardT > 0 && (shardT -= dt) <= 0) shardEl.classList.remove('on');
+    if (CUT.on) gesture(); else if (fadeOutT > 0) { fadeOutT -= dt; fadeTo(fadeOutT / (CUT.fadeS || 0.3)); }
     if (!M.blips.size) { gpsTick(dt); if (MK.mesh && MK.mesh.visible) { MK.mesh.visible = false; MK.mesh.count = 0; MK.n = 0; } if (edgeEl.style.display !== 'none') indicator(); return; }
     markers(t); indicator(); gpsTick(dt);
     // moving blips (a crewmate's plane, a pet store guide) redraw the minimap at 4 Hz once they've moved a metre

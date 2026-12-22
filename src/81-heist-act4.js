@@ -44,6 +44,7 @@ try {
     G(-4.5, 0, -7, -4, 5, 7); G(4, 0, -7, 4.5, 5, 7); G(-4.5, 0, 6.5, 4.5, 5, 7);
     G(-4.5, 0, -7, -3.25, 5, -6.5); G(3.25, 0, -7, 4.5, 5, -6.5); G(-3.25, 3.75, -7, 3.25, 5, -6.5); G(-4.5, 4.75, -7, 4.5, 5.25, 7);
     G(3.1, 0, 2, 3.95, 0.95, 5.5);   // the workbench
+    AF.addLight({ x: gx, y: gy + 4.2, z: gz, color: 0xffc890, intensity: 1.1, range: 11, kind: 'interior' });
     const P = (lx, lz, yaw) => ({ x: gx + gf * lx, y: gy, z: gz + gf * lz, yaw: yaw == null ? undefined : gf > 0 ? yaw : yaw + PI });
     gar.in = P(0, 0.5); gar.door = P(0, -11, 0); gar.out = P(-3, -9.5, PI); gar.side = P(-2.6, 3.5, 0);
     const b0 = P(-3.2, -5.2), b1 = P(3.2, 5.6); gar.box = [Math.min(b0.x, b1.x), Math.min(b0.z, b1.z), Math.max(b0.x, b1.x), Math.max(b0.z, b1.z)];
@@ -97,7 +98,7 @@ try {
       const cr = yield* g('crates', crates, 1 / 8); put(a, cr, -6, a.y, 4); put(a, cr, 7, a.y, 3, 1); put(a, cr, -13, a.y, -1, 2); yield;
     }
     if (r) {
-      put(r, yield* g('garage', () => garage(false), 0.25, { outer: () => garage(true) }), 0, r.y - 0.25, 0); yield;
+      put(r, yield* g('garage', () => garage(false), 0.25, { outer: () => garage(true) }), 0, r.y - 0.21, 0); yield;
       const s = sign(); put(r, yield* g('sign', () => s, 1 / 16), 0, r.y + 4.1, -7.1, 2); yield;
     }
     X4.ready = true;
