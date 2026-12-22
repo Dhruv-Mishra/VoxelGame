@@ -748,7 +748,7 @@ try {
   N.on('join', (p) => { addRemote(p); toast(p.name + ' joined.'); });
   N.on('left', (p) => { removeRemote(p.slot); toast(p.name + ' left.'); });
   N.on('end', (why) => { for (const slot of [...RP.keys()]) removeRemote(slot); if (AF.mode === 'passenger') getOut(true); C.pvp = false; if (CB) CB.pvp = false; if (why) toast(why); });
-  N.on('hosting', (code) => toast('Hosting co-op \u2014 code ' + code + '. Esc \u2192 Co-op to share the invite link.'));
+  N.on('hosting', (code) => toast({ icon: 'users', text: 'Your game is open. Code ' + code }));
   N.on('welcome', (m) => {
     const x = m.extra || {};
     C.pvp = !!x.pvp; if (CB) CB.pvp = C.pvp;
@@ -835,7 +835,7 @@ try {
   #ui .coop-tag{position:absolute;left:0;top:0;display:none;align-items:center;gap:5px;padding:3px 10px 3px 8px;border-radius:12px;background:rgba(8,19,28,.7);font-size:12px;font-weight:600;white-space:nowrap;pointer-events:none;will-change:transform} #ui .coop-tag i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px} #ui .coop-tag .i{display:inline-block;width:12px;height:12px;margin-left:2px;vertical-align:-1px;color:var(--accent);fill:currentColor}
   #ui.photo .coop-tag{display:none!important}
   #ui .lob{display:grid;gap:10px;padding:10px 0 6px} #ui .lob .jn{display:flex;gap:8px} #ui .lob .jn input{flex:1;font-weight:700;letter-spacing:.2em;text-transform:uppercase;text-align:center} #ui .lob .jn input::placeholder{letter-spacing:0;font-weight:500;text-transform:none}
-  #ui .lob .st{font-size:14px;color:var(--dim)} #ui .lob .st:empty{display:none} #ui .lob .code{display:flex;align-items:center;gap:10px;font-size:26px;font-weight:750;letter-spacing:.14em} #ui .lob .code span{flex:1;-webkit-user-select:text;user-select:text}
+  #ui .lob .st{font-size:14px;color:var(--dim)} #ui .lob .st:empty{display:none} #ui .lob .code{display:flex;align-items:center;gap:10px;font-size:26px;font-weight:750;letter-spacing:.14em} #ui .lob .code .btn{font-size:14px;letter-spacing:0} #ui .lob .code span{flex:1;-webkit-user-select:text;user-select:text}
   #ui .lob .pl{display:flex;align-items:center;gap:10px;min-height:44px} #ui .lob .pl>i{width:10px;height:10px;border-radius:50%} #ui .lob .pl span{flex:1;min-width:0;font-weight:600} #ui .lob .pl small{color:var(--dim)} #ui #m-coop>.panel{width:min(400px,100%)} #ui #m-coop .bd{padding:0 20px 20px}`));
   const WHY = { version: 'Your friend is on a different version. Reload both pages.', taken: 'Someone already plays that character. Pick another.', friend: 'Pick a character first.', 'no such lobby': 'No game with that code.', 'lobby full': 'That game is full (4 players).', full: 'That game is full (4 players).', code: 'Codes are 6 letters or digits.', timeout: 'Could not reach the lobby server.', closed: 'Could not reach the lobby server.' };
   const why = (e) => e && e.message === 'left' ? '' : WHY[e && e.message] || 'Could not connect (' + (e && e.message || 'error') + ').';
@@ -856,7 +856,7 @@ try {
       out.push(who(N.me, (AF.friends.current ? AF.friends.current.name : 'You') + ' (you)'));
       for (const r of RP.values()) { const p = N.peers.get(r.slot); out.push(who(r.slot, r.peer.name, p && p.rtt ? Math.round(p.rtt) + ' ms' : r.slot === 0 ? 'host' : '', btn('ibtn', 'travel', '', () => { UI.resume(); C.goTo(r.slot); }, 'Go to ' + r.peer.name), N.role === 'host' ? btn('ibtn', 'close', '', () => N.kick(r.slot), 'Remove ' + r.peer.name) : null)); }
       if (N.role === 'host') { const s = UI.el('button', 'sw'); s.type = 'button'; s.setAttribute('role', 'switch'); s.setAttribute('aria-label', 'Friendly fire'); s.setAttribute('aria-checked', !!C.pvp); s.addEventListener('click', () => { C.setPvp(!C.pvp); paint(true); }); out.push(UI.el('div', 'row', [UI.el('label', '', 'Friendly fire'), s])); }
-      out.push(btn('btn', 'exit', 'Leave the game', () => N.leave('You left the co-op session.')), st); if (!st.textContent) st.textContent = N.status || ''; L.replaceChildren(...out);
+      out.push(btn('btn', 'exit', 'Leave the game', () => N.leave('You left the co-op session.')), st); if (!st.textContent && !/^Hosting/.test(N.status)) st.textContent = N.status || ''; L.replaceChildren(...out);
     };
     lobbies.push({ paint, st, code }); paint(); host.append(L); return { paint, st, code };
   };

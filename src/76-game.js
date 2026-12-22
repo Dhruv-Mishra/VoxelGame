@@ -65,9 +65,9 @@ try {
   const st = document.createElement('style');
   st.textContent = `
   /* status, top right: wanted stars and cash only while they matter */
-  #ui #h-stat{display:flex;flex-direction:column;align-items:flex-end;gap:4px;text-shadow:var(--shade)}
+  #ui #h-stat{display:flex;flex-direction:column;align-items:flex-end;gap:6px} #ui #h-stat>div{padding:4px 14px;border-radius:18px;background:var(--glass)}
   #ui #h-stat .m{display:flex;align-items:baseline;gap:10px;font-size:24px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;opacity:0;transition:opacity .35s} #ui #h-stat.cash .m{opacity:1} #ui #h-stat .gain{font-size:16px} #ui #h-stat .gain.pos{color:var(--ok)} #ui #h-stat .gain.neg{color:var(--bad)}
-  #ui #h-stat .st{display:flex;gap:3px} #ui #h-stat .st.none{display:none} #ui #h-stat .st .i{width:22px;height:22px;color:rgba(244,247,248,.4);filter:drop-shadow(0 1px 2px rgba(3,10,16,.8))} #ui #h-stat .st .i.on{color:var(--accent);fill:currentColor} #ui #h-stat .st.ev .i.on{animation:gPulse .7s infinite}
+  #ui #h-stat .st{display:flex;gap:3px;padding:6px 10px!important} #ui #h-stat .st.none{display:none} #ui #h-stat .st .i{width:22px;height:22px;color:rgba(244,247,248,.4);} #ui #h-stat .st .i.on{color:var(--accent);fill:currentColor} #ui #h-stat .st.ev .i.on{animation:gPulse .7s infinite}
   #ui.touch #h-stat{min-height:44px;padding-right:56px;justify-content:center} #ui.touch #h-stat .m{font-size:20px} #ui.touch #h-stat .st .i{width:19px;height:19px}
   /* health: the ring round the minimap; armour is a second, outer arc */
   #ui #h-hp{position:absolute;inset:0;transform:rotate(-90deg)} #ui #h-hp circle{fill:none;stroke-width:3;stroke:rgba(244,247,248,.16)} #ui #h-hp .v{stroke:#dbe5eb;stroke-linecap:round;transition:stroke-dashoffset .25s,stroke .25s} #ui #h-hp.hurt .v{stroke:var(--accent)} #ui #h-hp.low .v{stroke:var(--bad);animation:gPulse 1s infinite} #ui #h-hp .a{stroke:var(--info);stroke-linecap:round} #ui #h-hp:not(.arm) .a{display:none}

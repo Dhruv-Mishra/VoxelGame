@@ -29,14 +29,14 @@ try {
   #ui #h-shard.on{opacity:1} #ui #h-shard h1{margin:0;font-size:clamp(30px,5vw,56px);font-weight:750;letter-spacing:-.03em;line-height:1.05} #ui #h-shard p{margin:8px 0 0;font-size:16px;color:#dbe5eb} #ui #h-shard.pass h1{color:var(--accent)} #ui #h-shard.fail h1{color:var(--bad)}
   #ui #h-edge{position:absolute;left:0;top:0;width:34px;height:34px;margin:-17px 0 0 -17px;pointer-events:none;display:none;will-change:transform} #ui #h-edge svg{width:100%;height:100%}
   #ui #h-edge span{position:absolute;left:50%;top:100%;transform:translateX(-50%);font-size:12px;font-weight:700;white-space:nowrap;text-shadow:var(--shade)}
-  #ui #h-mdist{position:absolute;left:0;top:0;font-size:13px;font-weight:700;text-shadow:var(--shade);pointer-events:none;display:none;white-space:nowrap;will-change:transform} #ui #h-mdist b{color:var(--accent);margin-right:6px}
+  #ui #h-mdist{position:absolute;left:0;top:0;padding:4px 11px;border-radius:14px;background:var(--glass);font-size:13px;font-weight:700;pointer-events:none;display:none;white-space:nowrap;will-change:transform} #ui #h-mdist b{color:var(--accent);margin-right:6px}
   #ui #h-cut{position:absolute;inset:0;pointer-events:none;display:none;z-index:6} #ui #h-cut.on{display:block} #ui #h-cut .lb{position:absolute;left:0;right:0;height:11.5vh;background:#03080c} #ui #h-cut .t{top:0} #ui #h-cut .b{bottom:0}
   #ui #h-cut .sub{position:absolute;left:50%;bottom:calc(11.5vh + 18px);transform:translateX(-50%);width:min(760px,86vw);text-align:center;font-size:18px;line-height:1.4;text-shadow:var(--shade);opacity:0;transition:opacity .3s} #ui #h-cut .sub.on{opacity:1} #ui #h-cut .sub b{color:var(--accent);margin-right:8px}
   #ui #h-cut .sk{position:absolute;right:var(--sr);bottom:calc(11.5vh + 14px);background:rgba(8,19,28,.6)}
   #ui #h-cut .ti{position:absolute;left:calc(var(--sl) + 8px);top:calc(11.5vh + 18px);font-size:28px;font-weight:750;letter-spacing:-.02em;text-shadow:var(--shade);opacity:0;transition:opacity .8s} #ui #h-cut .ti.on{opacity:1} #ui #h-cut .ti small{display:block;font-size:14px;font-weight:500;letter-spacing:0;color:#dbe5eb;margin-top:2px}
   #ui.cine #h-dlg,#ui.cine .bubble,#ui.photo #h-shard,#ui.paused #h-shard,#ui.mapping #h-shard{display:none!important}
   #ui.touch #h-obj{font-size:14px;max-width:320px} #ui.touch .tb{height:30px;padding:0 12px} #ui.touch .tb b{font-size:14px} #ui.touch .tb .pb{width:70px}
-  @media(orientation:portrait){#ui.touch #h-obj{max-width:100%} #ui #h-cut .sub{font-size:16px}}`;
+  @media(orientation:portrait){#ui.touch #h-obj{max-width:100%} #ui #h-cut .sub{font-size:16px} #ui #h-shard{top:40%}}`;
   document.head.appendChild(css);
   const h = (tag, id, html) => { const e = document.createElement(tag); e.id = id; if (html) e.innerHTML = html; root.appendChild(e); return e; };
   const objEl = h('div', 'h-obj', '<span class="oi"></span><div><span class="ot"></span><span class="ol"></span><span class="om"></span><span class="og"></span></div>'), shardEl = h('div', 'h-shard', '<h1></h1><p></p>');
@@ -190,8 +190,13 @@ try {
     if (n) { mesh.instanceMatrix.needsUpdate = true; MK.iCol.needsUpdate = true; MK.iP.needsUpdate = true; MK.mat.uniforms.uTime.value = t; }
   };
   // the primary blip on screen: a distance tag under it, or an arrow on the screen rim while it's out of view
-  // the tag and the arrow keep off the objective chip (top left under the thumbs' layout, bottom left on a desktop)
-  const TOP = !!AF.touch, FLOOR = () => (innerHeight > innerWidth ? 196 : 128), keepOff = (x, y) => (TOP ? (x < innerWidth * 0.55 || innerHeight > innerWidth) && y < FLOOR() ? FLOOR() : y : x < 540 && y > innerHeight - 190 ? innerHeight - 190 : y);
+  // the tag and the arrow slide off the objective chip and the thumb controls
+  const TOP = !!AF.touch, K = { x: 0, y: 0 }, keepOff = (x, y) => {
+    const W = innerWidth, H = innerHeight, tall = H > W, top = tall ? 196 : 128, dx = x - W + 250, dy = y - H + 230;
+    if (!TOP) { if (x < 540 && y > H - 190) y = H - 190; }
+    else { if ((tall || x < W * 0.55) && y < top) y = top; if (dy > 0 && (tall || dx > dy)) y = H - 230; else if (dy > 0 && dx > 0) x = W - 250; }
+    K.x = x; K.y = y;
+  };
   const indicator = () => {
     const b = lead(), title = UI.state && (UI.state.title || UI.state.map), cut = AF.mode === 'cutscene';
     if (!b || !live(b) || title || cut) { if (edgeEl.style.display !== 'none') edgeEl.style.display = 'none'; if (distEl.style.display !== 'none') distEl.style.display = 'none'; return; }
@@ -208,7 +213,7 @@ try {
     const px = (V.x + 1) / 2 * W2, py = (1 - V.y) / 2 * H2, on = front && Math.abs(px - W2 / 2) < rx && Math.abs(py - H2 / 2) < ry;
     if (on) {
       if (edgeEl.style.display !== 'none') edgeEl.style.display = 'none';
-      const x = Math.round(px), y = keepOff(x, Math.max(44, Math.round(py) - 34)), name = b.label || '';
+      keepOff(Math.round(px), Math.max(44, Math.round(py) - 34)); const { x, y } = K, name = b.label || '';
       if (distEl.firstChild.textContent !== name) distEl.firstChild.textContent = name;
       if (distEl.lastChild.textContent !== dt) distEl.lastChild.textContent = dt;
       const tf = 'translate(' + x + 'px,' + y + 'px) translate(-50%,-100%)'; if (distEl._t !== tf) { distEl._t = tf; distEl.style.transform = tf; }
@@ -220,7 +225,7 @@ try {
     // growing from zero at the camera's side plane so the arrow never jumps
     const dx = cx, dy = -cy + Math.max(0, cz) * 1.5 + 1e-6;
     const a = Math.atan2(dy, dx), k = 1 / Math.max(Math.abs(Math.cos(a)) / rx, Math.abs(Math.sin(a)) / ry);
-    const x = Math.round(W2 / 2 + Math.cos(a) * k), y = keepOff(x, Math.round(H2 / 2 + Math.sin(a) * k)), tf = 'translate(' + x + 'px,' + y + 'px)', rot = 'rotate(' + Math.round((a + PI / 2) * 180 / PI) + 'deg)';
+    keepOff(Math.round(W2 / 2 + Math.cos(a) * k), Math.round(H2 / 2 + Math.sin(a) * k)); const { x, y } = K, tf = 'translate(' + x + 'px,' + y + 'px)', rot = 'rotate(' + Math.round((a + PI / 2) * 180 / PI) + 'deg)';
     if (edgeEl._t !== tf) { edgeEl._t = tf; edgeEl.style.transform = tf; }
     if (edgeArrow._r !== rot) { edgeArrow._r = rot; edgeArrow.style.transform = rot; }
     if (edgeTxt.textContent !== dt) edgeTxt.textContent = dt;

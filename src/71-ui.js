@@ -18,14 +18,14 @@ try {
   // ------------------------------------------------------------------ style
   const css = `
   #ui.titling .hud,#ui.cine .hud,#ui.mapping .hud,#ui.paused .hud,#ui.modal .hud,#ui.photo .hud{display:none!important}
-  #ui.cine #h-toasts,#ui.mapping #h-toasts,#ui.photo #h-toasts,#ui.mapping #h-dlg,#ui.mapping .bubble,#ui.photo .bubble,#ui.modal .bubble,#ui.paused .bubble{display:none!important}
+  #ui.cine #h-toasts,#ui.paused #h-toasts,#ui.mapping #h-toasts,#ui.photo #h-toasts,#ui.mapping #h-dlg,#ui.mapping .bubble,#ui.photo .bubble,#ui.modal .bubble,#ui.paused .bubble{display:none!important}
   /* wayfinding, one cluster: minimap (health ring round it), objective beside it, the feed stacked on it */
   #ui #h-nav{position:absolute;z-index:11;left:var(--sl);bottom:var(--sb);display:flex;flex-direction:column;align-items:flex-start;gap:12px;max-width:min(500px,calc(100% - var(--sl) - var(--sr)))}
   #ui #h-mm{display:flex;align-items:center;gap:12px;max-width:100%}
   #ui #h-mini{position:relative;flex:none;width:148px;height:148px;border-radius:50%;background:var(--glass)}
   #ui #h-mini canvas{position:absolute;left:6px;top:6px;width:136px;height:136px;border-radius:50%;background:#5d8796}
   #ui #h-right{position:absolute;right:var(--sr);top:var(--st);display:flex;flex-direction:column;align-items:flex-end;gap:8px}
-  #ui #h-br{display:flex;flex-direction:column;align-items:flex-end;gap:10px;text-align:right;text-shadow:var(--shade)}
+  #ui #h-br{display:flex;flex-direction:column;align-items:flex-end;gap:6px;text-align:right} #ui #h-clock,#ui #h-speed{padding:7px 14px;border-radius:18px;background:var(--glass)}
   #ui>#h-br{position:absolute;right:var(--sr);bottom:var(--sb)}
   #ui #h-clock{opacity:0;transition:opacity .35s} #ui #h-clock.on{opacity:1}
   #ui #h-clock .p{font-size:18px;font-weight:700;letter-spacing:-.01em;line-height:1.25} #ui #h-clock .t{font-size:13px;color:#dbe5eb;font-variant-numeric:tabular-nums}
@@ -74,6 +74,8 @@ try {
   root.addEventListener('pointerdown', (e) => { if (e.target.closest('.pe')) UI.pointerOnPanel = true; }, true);
   for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => { UI.pointerOnPanel = false; }, true);
   addEventListener('blur', () => { UI.pointerOnPanel = false; });
+  // a hidden page holds no keys (blur does not always come first)
+  const drop = () => { AF.input.down.clear(); AF.input.mouse.buttons = 0; }; addEventListener('pagehide', drop); document.addEventListener('visibilitychange', () => { if (document.hidden) drop(); });
   // Safari: no page pinch, no rubber band, and the page never stays scrolled after the on-screen keyboard closes
   for (const t of ['gesturestart', 'gesturechange']) document.addEventListener(t, (e) => e.preventDefault(), { passive: false });
   document.addEventListener('touchmove', (e) => { if (e.cancelable && !(e.target.closest && e.target.closest('.scroll,input'))) e.preventDefault(); }, { passive: false });
@@ -256,7 +258,7 @@ try {
   const exitLock = () => AF.input.releaseLock();
   const toggleMenu = UI.toggleMenu = (on, back = true) => {
     S.menu = on ?? !S.menu;
-    if (S.menu) { syncMenu(); S.help = false; if (S.map) UI.toggleMap(false, false); help.el.classList.remove('open'); exitLock(); }
+    if (S.menu) { syncMenu(); S.help = false; for (const t of S.toasts) t.until = 0; if (S.map) UI.toggleMap(false, false); help.el.classList.remove('open'); exitLock(); }
     menu.el.classList.toggle('open', S.menu); root.classList.toggle('paused', S.menu || S.help); if (!S.menu && back) AF.input.requestLock();
   };
   const toggleHelp = UI.toggleHelp = (on) => {

@@ -26,7 +26,7 @@ try {
   #ui #t-title .tabs{display:flex;flex:none;padding:3px;border-radius:25px;background:var(--fill)} #ui #t-title .tabs button{display:grid;place-items:center;flex:1;height:44px;border-radius:22px;color:var(--dim)} #ui #t-title .tabs button[aria-selected=true]{background:var(--ink);color:#0f1d28}
   #ui #t-title .opts{flex:1;min-height:0;margin:-4px;padding:4px} #ui #t-title .ths{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:8px} #ui #t-title .ths+.sws,#ui #t-title .sws+.ths{margin-top:16px}
   #ui #t-title .ths button{aspect-ratio:1;border-radius:var(--r2);background:var(--fill);overflow:hidden} #ui #t-title .ths .face{width:100%;height:100%;border-radius:0;background:none} #ui #t-title [aria-pressed=true]{box-shadow:0 0 0 3px var(--accent)}
-  #ui #t-title .sws{display:grid;grid-template-columns:repeat(auto-fill,minmax(46px,1fr));gap:10px 4px} #ui #t-title .sws button{justify-self:center;width:44px;height:44px;border-radius:50%} #ui #t-title .sws [aria-pressed=true]{box-shadow:0 0 0 3px #10212e,0 0 0 6px var(--accent)}
+  #ui #t-title .sws{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:6px 0} #ui #t-title .sws button{justify-self:center;width:44px;height:44px;border:4px solid transparent;border-radius:50%;background-clip:padding-box} #ui #t-title .sws [aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 3px #10212e}
   #ui #t-title.make{background:linear-gradient(180deg,rgba(6,16,24,.3),rgba(6,16,24,0) 30%,rgba(6,16,24,0) 60%,rgba(6,16,24,.6))}
   #ui #t-title.make .who,#ui #t-title.make .foot,#ui #t-title.make header{display:none} #ui #t-title.make .stage{left:2%;right:min(424px,48%);bottom:0}
   @media(orientation:portrait){
@@ -211,7 +211,7 @@ try {
     [PV.ty, PV.td] = CROP[TABS[k].cam]; if (TABS[k].cam !== 'full') PV.td *= 1.3;
     opts.replaceChildren(...TABS[k].rows.map((row) => el('div', row[0] === 'sw' ? 'sws' : 'ths', row[1].map((v, i) => {
       const b = button('', '', row[5] ? row[5][i] : row[0] === 'sw' ? TABS[k].name + ' colour ' + (i + 1) : v); b._o = { row, v };
-      if (row[0] === 'sw') b.style.background = '#' + v.toString(16).padStart(6, '0'); else { b._img = el('img'); b._img.alt = ''; b.append(el('span', 'face', b._img)); }
+      if (row[0] === 'sw') b.style.backgroundColor = '#' + v.toString(16).padStart(6, '0'); else { b._img = el('img'); b._img.alt = ''; b.append(el('span', 'face', b._img)); }
       return b;
     }))));
     opts.scrollTop = 0; paint();
