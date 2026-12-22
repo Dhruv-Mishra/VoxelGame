@@ -52,7 +52,7 @@ try {
       if (!this.valid()) return this.end(`Job over \u2014 you left the ${this.need}.`);
       if (s.t != null && (s.t -= dt) <= 0) return this.end(s.late || 'Too slow.');
       const d = Math.hypot(s.x - f.x, s.z - f.z);
-      if (d < (s.r || 5) && speedNow() < 2.5) { if ((s.hold += dt) >= (s.wait || 0)) this.arrive(s); } else s.hold = 0;
+      if (d < (s.r || 5) && speedNow() < 2.5) { if ((s.hold += dt) >= (s.wait || 0)) { this.arrive(s); return; } } else s.hold = 0;
       if (this.tick) this.tick(dt, s);
       const H = this.hud || (this.hud = { title: this.title, line: '', t: null, pay: null }), m = Math.round(d);
       if (H.at !== s || H.m !== m) { H.at = s; H.m = m; H.line = s.short + ' \u00b7 ' + m + ' m'; }

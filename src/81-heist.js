@@ -696,7 +696,7 @@ try {
     H.took = {}; H.tookBy = {}; H.mg = {}; H.busy = H.drilling = H.dealing = H.drillR = false; AF.PL.still = false;
     H.crack = 0; H.cracker = -1; H.crackOn = false; H.siege = null; H.pitHold = 0; H.laced = false; H.detT = 0; H.detGone = false; SN.zoo = SN.roof = 1; SN.said = {};
     H.bankWave = null; H.loadout = false; H.exitT = 0; H.ccLeft = null; H.carHp = null;
-    chaseClear(); ccClear(); heliClear();
+    chaseClear(); ccClear(true); heliClear();
     if (S && S.carrying) S.carrying = null;
     if (LN() && LN().openStaff) LN().openStaff(false);
     if (H.roadblock) { for (const c of H.roadblock.cars) dropCar(c, soft); H.roadblock = null; }
@@ -1386,9 +1386,10 @@ try {
       const ccMax = () => Math.min(20, 12 + 3 * crewN());
       const heliN = () => Math.min(5, 2 + crewN());
       const isChaser = (c) => !!c && !c.dead && c.type && c.type.id === CC_TYPE && (host() ? !!c.chaser : c.net === 0 && isAny(CHASE));
-      const ccClear = () => {
-        for (const c of CC.list) { c.netOwned = false; c.hostile = false; if (!c.dead) { c.parked = true; c.v = c.vx = c.vz = 0; } if (seenFrom(c, 160) && !AF.TEST) { c.chaser = null; c.mission = false; c.temp = true; } else dropCar(c); }
-        CC.list.length = 0; CC.on = false; CC.left = 0; CC.fleeT = 0; rbClear(); mineClear();
+      // all: a restore (the screen is black) takes every car away; otherwise the ones in sight stay behind as abandoned cars
+      const ccClear = (all) => {
+        for (const c of CC.list) { c.netOwned = false; c.hostile = false; if (!c.dead) { c.parked = true; c.v = c.vx = c.vz = 0; } if (!all && seenFrom(c, 160) && !AF.TEST) { c.chaser = null; c.mission = false; c.temp = true; } else dropCar(c); }
+        CC.list.length = 0; CC.on = false; CC.left = 0; CC.fleeT = 0; rbClear(all); mineClear();
       };
       const ccPlace = (c, T, k, n, tries) => {
         const hy = T.yaw || 0;
@@ -1494,7 +1495,7 @@ try {
       const ccLeftN = () => (host() ? CC.left : H.ccLeft == null ? 6 : H.ccLeft);
       // ---- roadblocks: two limousines across the road ahead of the armoured car and three men on the tarmac (host)
       const RB = { cars: [], at: null, t: 0 };
-      const rbClear = () => { for (const c of RB.cars) { c.netOwned = false; c.rb = false; if (seenFrom(c, 160) && !AF.TEST) { c.mission = false; c.temp = true; } else dropCar(c); } RB.cars.length = 0; RB.at = null; const C = CB(); if (C) C.clearGoons(); };
+      const rbClear = (all) => { for (const c of RB.cars) { c.netOwned = false; c.rb = false; if (!all && seenFrom(c, 160) && !AF.TEST) { c.mission = false; c.temp = true; } else dropCar(c); } RB.cars.length = 0; RB.at = null; const C = CB(); if (C) C.clearGoons(); };
       const rbStart = (T) => {
         if (!T || Math.abs(T.v || 0) < 8 || !VV || !VV.makeCar) return false;
         const hx = Math.sin(T.yaw), hz = Math.cos(T.yaw), d = 150 + Math.min(80, Math.abs(T.v) * 2);
