@@ -139,6 +139,13 @@ try {
     U.uShD.value = map.depthTexture; U.uShMD.value.copy(sun.shadow.matrix);
     const B = U.uShBD.value, px = sun.shadow.mapSize.x; B.x = Math.max(0.02, 2 * AF.shadowNear.r / px * 0.8); B.y = 0.0004; B.z = 1 / px; B.w = SH.on ? 1 : 0;
   };
+  // both depth programs of the cached maps (plain + instanced), linked behind the veil; the next moving-caster pass sees the warm-up's proxies
+  SH.warm = () => {
+    dynT = -1; if (SH.warmed || !near.back) return; SH.warmed = true;
+    const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3)), a = new THREE.Mesh(g, depthMat), b = new THREE.InstancedMesh(g, depthMat, 1), prev = R.getRenderTarget(), ac = R.autoClear, en = R.shadowMap.enabled;
+    a.frustumCulled = b.frustumCulled = false; pass.children.length = 0; pass.children.push(a, b); R.shadowMap.enabled = false; R.autoClear = false;
+    try { R.setRenderTarget(near.back); R.render(pass, near.cam); } finally { pass.children.length = 0; R.setRenderTarget(prev); R.autoClear = ac; R.shadowMap.enabled = en; b.dispose(); g.dispose(); if (near.job) near.job = null; near.ver = -1; }
+  };
   // the moving map hugs the subject; texel-snapped in light space so nothing shimmers
   AF.shadowNear = { r: 24, cx: 0, cz: 0, k: 0 };
   AF.onTick('shadow-follow', 890, () => {

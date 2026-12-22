@@ -94,6 +94,7 @@ try {
       }
     });
     ST.stats.depthWarm = (ST.stats.depthWarm || 0) + proxies.length;
+    if (AF.shadow && AF.shadow.warm && AF.shadowQ !== 'off') AF.shadow.warm();
     if (proxies.length) { AF.shadowDirty = true; await ST.nextFrame(); await ST.nextFrame(); for (const m of proxies) { AF.scene.remove(m); if (m.dispose) m.dispose(); } }
     tri.dispose();
     if (fd.length) await ST.gpuIdle(3000);
