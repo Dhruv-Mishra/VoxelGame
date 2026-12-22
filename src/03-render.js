@@ -160,12 +160,22 @@ try {
     notice.addEventListener('click', () => location.reload());
     document.body.appendChild(notice);
   };
+  // iOS drops WebGL contexts and whole pages while the app is in the background. The world cannot be re-uploaded (its CPU copies are
+  // released), so the page reloads itself and the player continues where they stood: a small note in sessionStorage, good for 20 minutes.
+  const BACK = 'portSolace.back';
+  AF.comeBack = {
+    note(force) { try { const P = AF.player, q = P && isFinite(P.x) ? P : null; if (!q || !AF.ready || AF.TEST || AF.mode === 'cine' || (!force && !document.hidden)) return; sessionStorage.setItem(BACK, JSON.stringify({ t: Date.now(), x: +q.x.toFixed(2), y: +(q.y + 0.1).toFixed(2), z: +q.z.toFixed(2), yaw: +(q.yaw || 0).toFixed(2), who: AF.playerId || (AF.ui && AF.ui.state && AF.ui.state.pick) || null, hours: +AF.time.hours.toFixed(2), auto: !!force })); } catch (e) { /* storage blocked */ } },
+    take() { try { const v = JSON.parse(sessionStorage.getItem(BACK) || 'null'); sessionStorage.removeItem(BACK); return v && v.auto && Date.now() - v.t < 1.2e6 && isFinite(v.x + v.y + v.z) ? v : null; } catch (e) { return null; } },
+  };
+  const recover = () => {
+    let n = 0; try { n = +sessionStorage.getItem('portSolace.resets') || 0; sessionStorage.setItem('portSolace.resets', String(n + 1)); } catch (e) { n = 9; }
+    AF.comeBack.note(true); if (n >= 2) { graphicsNotice(); return; }      // a device that keeps failing gets the button, not a loop
+    if (!document.hidden) location.reload(); else document.addEventListener('visibilitychange', () => { if (!document.hidden) location.reload(); }, { once: true });
+  };
   cv.addEventListener('webglcontextlost', (event) => {
-    event.preventDefault(); AF.contextLost = true; graphicsReset = true; AF.paused = true; graphicsNotice();
+    event.preventDefault(); if (graphicsReset) return; AF.contextLost = true; graphicsReset = true; AF.paused = true; AF.emit('graphics-lost'); recover();
   });
-  cv.addEventListener('webglcontextrestored', () => {
-    AF.contextLost = false; AF.paused = true; graphicsNotice();
-  });
+  setTimeout(() => { try { if (!graphicsReset) sessionStorage.removeItem('portSolace.resets'); } catch (e) { /* storage blocked */ } }, 180000);
   // near sun shadows re-render every frame on High, every 2nd on Balanced, every 3rd on Standard + Low (the map stays consistent in between)
   R.shadowMap.autoUpdate = false;
   const lastSF = { x: 0, z: 0 };
