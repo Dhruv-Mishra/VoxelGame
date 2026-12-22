@@ -246,7 +246,7 @@ try {
       PL.cur = pl; FL.init = false; FL.orbit = FL.orbitP = FL.idle = 0; FL.zoom = 1;
       if (AF.player) AF.player.setVisible(false);
       FPC.set({ eye: pl.T.P.eye, lean: 0.88, tilt: -0.14, fov: 64, shadow: 90 }); pl.inP = pl.inR = 0;
-      AF.ui.help(AF.touch ? 'Hold [+] for throttle. Push the stick up to lift off.' : '[Space/Shift] Throttle · [W/S] Pitch · [A/D] Steer · [F1] Controls', 6500);
+      AF.ui.help(AF.touch ? 'Slide the throttle up, then push the stick up to lift off.' : '[Space/Shift] Throttle · [W/S] Pitch · [A/D] Steer · [F1] Controls', 6500);
     },
     exit() {
       const pl = PL.cur; PL.cur = null;
@@ -344,7 +344,7 @@ try {
       if (!SK.rig) SK.rig = buildRig();
       SK.rig.visible = false; SK.rig.scale.setScalar(0.05);
       if (AF.player) AF.player.setVisible(true);
-      AF.emit('toast', AF.touch ? 'Freefall! Tap CHUTE to open the parachute.' : 'Freefall! Space opens the parachute \u2014 W/S dive or flare, A/D turn.');
+      AF.emit('toast', AF.touch ? 'Freefall! Tap the parachute.' : 'Freefall! Space opens the parachute \u2014 W/S dive or flare, A/D turn.');
     },
     exit() { if (SK.rig) SK.rig.visible = false; AF.emit('hud', { speed: null }); },
     update(dt) {
