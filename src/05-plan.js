@@ -220,6 +220,7 @@ AF.PLAN = (() => {
       cone: { x: -10, z: 625 + IZ, r: 85, y: 55, craterR: 13 },
       airstrip: { x0: -230, x1: 90, z: 540 + IZ, w: 22, y: 2 },
       resort: { x: -170, z: 640 + IZ, r: 45, y: 3 },
+      pool: { x: -170, z: 663 + IZ, rx: 10, rz: 5, y: 0.75, waterY: 2.9 },   // (07 digs its pit, 44-island tiles and fills it)
       // the Solace Belle: a fast ferry on the shared world clock (44-island); the lane (x -20..0) passes 200 m east of the Queen
       ferry: { cityPier: [0, 260], islandPier: [-20, 424 + IZ], path: [[0, 277], [-20, 405 + IZ]], dwell: 25, crossing: 200 },
       landing: { x: -20, z: 478 + IZ, r: 20, y: 2, pier: { x0: -24, x1: -16, z0: 420 + IZ, z1: 478 + IZ } },
@@ -242,13 +243,26 @@ AF.PLAN = (() => {
         ledge: { x0: 102, x1: 106, z0: 3145, z1: 3155, y: 1 }, dock: { x0: 105.5, x1: 116, z: 3150, w: 2.5, y: 1.5 } },
       // a spring-fed stream down the south flank, over a basalt terrace (the falls) to the party beach
       stream: { pts: [[-32, 3160], [-38, 3166], [-44, 3174], [-46, 3180], [-48, 3184], [-54, 3196], [-62, 3210], [-66, 3224], [-66, 3242]], w: 3 },
-      reef: { x: -230, z: 3228, rx: 30, rz: 10 } },
+      reef: { x: -230, z: 3228, rx: 30, rz: 10 },
+      // sea stacks [x, z, radius, height] off the cliffs, low rock shelves with tide pools, and the worn paths (07-outland cuts them in)
+      stacks: [[188, 3074, 5.2, 9.5], [197, 3090, 3.2, 5], [130, 3207, 5, 9], [143, 3199, 3, 4.5], [-279, 3126, 3, 3.5]],
+      shelves: [{ x: 54, z: 3219, rx: 17, rz: 9 }, { x: -272, z: 3083, rx: 13, rz: 10 }, { x: -262, z: 3140, rx: 12, rz: 9 }],
+      paths: [
+        { name: 'Pier Walk', w: 2.8, pts: [[-20, 2996], [-20, 3012], [-34, 3016], [-84, 3015], [-98, 3024], [-128, 3076], [-142, 3104], [-144, 3122], [-145, 3152], [-144, 3178]] },
+        { name: 'Crater Trail', w: 2.4, pts: [[-143, 3137], [-118, 3142], [-100, 3136], [-88, 3126], [-76, 3112], [-64, 3101], [-50, 3097], [-42, 3102], [-46, 3112], [-50, 3122], [-46, 3132], [-38, 3138], [-29, 3139], [-27.5, 3132], [-27, 3126]] },
+        { name: 'Falls Walk', w: 2.2, pts: [[-112, 3180], [-98, 3188], [-84, 3192], [-70, 3192], [-60, 3190]] },
+        { name: 'Party Walk', w: 2.4, pts: [[-96, 3189], [-84, 3198], [-72, 3204], [-60, 3206], [-44, 3205], [-28, 3206]] },
+        { name: 'Lighthouse Walk', w: 2.2, pts: [[-194, 3150], [-212, 3146], [-228, 3134], [-242, 3120], [-250, 3112]] },
+        { name: 'East Cliffs Walk', w: 2.2, pts: [[-2, 2999], [14, 3010], [24, 3022], [32, 3034], [44, 3056], [60, 3066], [84, 3076], [108, 3084], [130, 3092], [146, 3099]] },
+        { name: 'Landing Path', w: 2, pts: [[-38, 2984], [-52, 2979], [-66, 2974]] },
+      ] },
     // CORSAIR KEY (44-key): Silas Crane's private island, 300 m east of Serena Isle — a short airstrip, a hangar, a villa on the
     // hill, a jetty and a lighthouse. The heist's finale lands here.
     key: { name: 'Corsair Key', cx: 560, cz: 692 + IZ, rx: 130, rz: 76,
       hill: { x: 515, z: 726 + IZ, r: 48, y: 15 },
       airstrip: { x0: 465, x1: 655, z: 676 + IZ, w: 20, y: 2 },
-      hangar: { x: 610, z: 698 + IZ, y: 2 }, villa: { x: 512, z: 726 + IZ, y: 13 }, dock: { x: 676, z: 712 + IZ, y: 2 } },
+      hangar: { x: 610, z: 698 + IZ, y: 2 }, villa: { x: 512, z: 726 + IZ, y: 13 }, dock: { x: 676, z: 712 + IZ, y: 2 },
+      paths: [{ name: 'Villa Path', w: 2.2, pts: [[516, 3214], [527, 3207], [540, 3203], [552, 3197], [564, 3191], [572, 3190]] }, { name: 'Jetty Path', w: 2, pts: [[662, 3199], [670, 3201], [676, 3205]] }] },
     roads: [
       { name: 'Coast Road', w: 10, surface: 'asphalt', points: [[-660, 0], [-820, -10], [-1000, -40]], heights: [0, 5, 10] },
       { name: 'Eastwood Road', w: 10, surface: 'asphalt', joinsRing: true, points: [[460, 0], [700, -40], [965, -142]], heights: [0, 10, 19] },   // T into the ring's side (Eastwood Loop runs straight on into the ring)

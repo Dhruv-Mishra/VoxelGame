@@ -10,7 +10,7 @@ const terrainBuf = O.terrainBuf;
 R.scratchBytes = terrainBuf.p.byteLength + terrainBuf.uv.byteLength + terrainBuf.pal.byteLength + terrainBuf.an.byteLength + terrainBuf.idx.byteLength;
 function node(x, z, level, parent) {
   const size = 32 * 2 ** level;
-  const entry = { x, z, level, size, parent, children: null, meshes: [], ins: [], outs: [], rim: new Float32Array(260), ready: false, split: false, busy: false, fadeE: null, used: stamp, bytes: 0, queued: false, dirty: false, hx: 1e9, hz: 1e9, hh: 0, hx2: 1e9, hz2: 1e9, hh2: 0, hk: 0, isle: undefined };
+  const entry = { x, z, level, size, parent, children: null, meshes: [], ins: [], outs: [], rim: new Float32Array(512), fine: -1, coarse: undefined, ready: false, split: false, busy: false, fadeE: null, used: stamp, bytes: 0, queued: false, dirty: false, hx: 1e9, hz: 1e9, hh: 0, hx2: 1e9, hz2: 1e9, hh2: 0, hk: 0, isle: undefined };
   entry.finish = () => { entry.busy = false; };
   nodes.push(entry); return entry;
 }
@@ -43,15 +43,14 @@ function geometryFrom(pre) {
 function* build(entry) {
   const revision = entry.propRevision ?? 0, pre = entry.pre;
   entry.pre = null;
-  let geo, steep = 0;
-  if (pre) { R.workerBuilt++; entry.rim.set(pre.rim); geo = pre.n ? geometryFrom(pre) : null; steep = pre.steep || 0; }
-  else { const n = yield* O.meshTileG(entry, entry.rim); steep = terrainBuf.steep || 0; geo = n ? yield* terrainBuf.geometryG(true) : null; }
+  let geo;
+  if (pre) { R.workerBuilt++; entry.rim.set(pre.rim); geo = pre.n ? geometryFrom(pre) : null; entry.fine = pre.fine; }
+  else { const n = yield* O.meshTileG(entry, entry.rim); entry.fine = terrainBuf.fine; geo = n ? yield* terrainBuf.geometryG(true) : null; }
   yield;
-  let tall = false;
   if (O.props.length) {
     const props = [];
     if (geo) props.push({ geo, x: 0, y: 0, z: 0, rot: 0 });
-    for (const prop of O.props) if (prop.x >= entry.x && prop.x < entry.x + entry.size && prop.z >= entry.z && prop.z < entry.z + entry.size && !(entry.level >= 3 && prop.geo.userData.small)) { props.push(prop); if (!tall && entry.level <= 1 && prop.top > O.h(prop.x, prop.z) + 2.5) tall = true; }
+    for (const prop of O.props) if (prop.x >= entry.x && prop.x < entry.x + entry.size && prop.z >= entry.z && prop.z < entry.z + entry.size && !(entry.level >= 3 && prop.geo.userData.small)) props.push(prop);
     if (props.length > (geo ? 1 : 0)) {
       const pick = (prop) => entry.level >= 3 && prop.geo.userData.lod2 ? prop.geo.userData.lod2 : entry.level > 0 && prop.geo.userData.lod ? prop.geo.userData.lod : prop.geo;
       const merged = yield* AF.world.mergePropsG(props, pick, true);
@@ -65,8 +64,7 @@ function* build(entry) {
     for (const attribute of Object.values(geo.attributes)) bytes += attribute.array.byteLength;
     const mesh = new THREE.Mesh(geo, AF.mat.voxel);
     mesh.name = 'outland-L' + entry.level; mesh.userData.owner = mesh.name; mesh.receiveShadow = true;
-    // Keep steep island terrain out of the shadow map; the slope normals provide the relief.
-    mesh.castShadow = entry.level <= 1 && (!O.slopedTile(entry) || tall && steep < 0.04);
+    mesh.castShadow = entry.level <= 1;
     mesh.matrixAutoUpdate = false; mesh.updateMatrix(); mesh.visible = false;
     group.add(mesh); entry.meshes.push(mesh); entry.bytes = bytes; R.bytes += bytes;
     AF.releaseStaticGeometry(geo);
@@ -98,17 +96,27 @@ function frozen(entry) {
 // tiles that may split: the play area, and the islands far out at sea (the open sea between has no terrain tiles at all)
 const isleRects = [plan.island, plan.key].filter(Boolean).map((isle) => [isle.cx - isle.rx * 1.45 - 8, isle.cz - isle.rz * 1.45 - 8, isle.cx + isle.rx * 1.45 + 8, isle.cz + isle.rz * 1.45 + 8]);
 const nearIsle = (x0, z0, size) => isleRects.some((r) => x0 < r[2] && x0 + size > r[0] && z0 < r[3] && z0 + size > r[1]);
+// a tile whose blocks are drawn exactly as the ground is stepped has nothing to gain from finer cells: it only splits for props that have
+// a finer model (07's meshTileG counts the cells that hide detail)
+function finer(entry) {
+  if (entry.coarse === undefined || entry.coarseN !== O.props.length) {
+    entry.coarseN = O.props.length; entry.coarse = false;
+    for (const prop of O.props) if (prop.x >= entry.x && prop.x < entry.x + entry.size && prop.z >= entry.z && prop.z < entry.z + entry.size && prop.geo.userData.lod && prop.geo.userData.lod !== prop.geo) { entry.coarse = true; break; }
+  }
+  return entry.coarse;
+}
+const detailed = (entry) => entry.fine !== 0 || finer(entry);
 function wants(entry, cp, split, reach = 1) {
-  if (entry.level <= 0) return false;
+  if (entry.level <= 0 || !detailed(entry)) return false;
   const horizon = (entry.x + entry.size < plan.play.x0 || entry.x > plan.play.x1 || entry.z + entry.size < plan.play.z0 || entry.z > plan.play.z1 + 40) && !(entry.isle ??= nearIsle(entry.x, entry.z, entry.size));
   if (horizon) return false;
-  const threshold = entry.level === 1 ? 100 * AF.LOD.view : entry.size * AF.LOD.outland;
+  const threshold = entry.level === 1 ? (finer(entry) ? 100 : 60) * AF.LOD.view : entry.size * AF.LOD.outland * (entry.level === 2 ? 0.66 : 0.61);   // 2 / 4 / 8 m cells come in at about 8 px
   return Math.min(distance(entry, cp.x, cp.y, cp.z), distance(entry, ahead.x, cp.y, ahead.z) + 24) < threshold * (split ? 1.25 : 1) * reach;
 }
 // load ahead of display: every tile the view will split into within AF.LOD.prefetch x its split distance is built (all levels at
 // once, nearest first), so an approach only ever cross-fades to tiles that are already resident
 function prefetch(entry, cp) {
-  if (!wants(entry, cp, false, AF.LOD.prefetch)) return;
+  if (!wants(entry, cp, false, AF.LOD.prefetch) || entry.fine < 0) return;   // (its own mesh tells whether a split shows anything)
   makeChildren(entry);
   for (const child of entry.children) { child.used = stamp; enqueue(child); prefetch(child, cp); }
 }
@@ -266,7 +274,7 @@ function work(ms) {
 }
 function scan() {
   const cp = AF.camera.position, reach = Math.max(1, AF.LOD.view ** 2); stamp++;
-  R.maxNodes = Math.round((AF.MOBILE ? 720 : 960) * reach); R.maxBytes = Math.min(AF.MOBILE ? 224 : 400, (AF.MOBILE ? 176 : 240) * reach) * 1048576;
+  R.maxNodes = Math.round((AF.MOBILE ? 420 : 640) * reach); R.maxBytes = Math.min(AF.MOBILE ? 128 : 224, (AF.MOBILE ? 96 : 150) * reach) * 1048576;
   for (const entry of nodes) if (entry.dirty && entry.ready && !entry.fadeE && !entry.busy) {
     let parent = entry.parent, blocked = false;
     while (parent) { if (parent.fadeE || parent.busy) { blocked = true; break; } parent = parent.parent; }
@@ -294,7 +302,7 @@ function scan() {
       if (kept <= R.maxNodes && R.bytes <= R.maxBytes) break;
       if (!entry.ready || frozen(entry.parent)) continue;
       const n = readyIn(entry);
-      if (!dispose(entry)) break;
+      if (!dispose(entry)) continue;
       kept -= n;
     }
   }
@@ -328,16 +336,17 @@ R.diagnose = () => {
   const visible = nodes.filter(entry => entry.meshes.some(mesh => mesh.visible && mesh.material === AF.mat.voxel));
   const cover = nodes.filter(entry => entry.meshes.some(mesh => mesh.visible));
   let overlaps = 0, pairs = 0, maxGap = 0, holes = 0, samples = 0;
-  const sample = (entry, side, value) => { const along = AF.clamp((value - (side < 2 ? entry.z : entry.x)) / entry.size * 64, 0, 64), index = Math.min(63, Math.floor(along)); return AF.lerp(entry.rim[side * 65 + index], entry.rim[side * 65 + index + 1], along - index); };
+  // along a shared edge the higher side's faces must reach down to the lower side's top
+  const sample = (entry, side, value, foot) => entry.rim[side * 128 + (foot ? 64 : 0) + Math.min(63, Math.floor((value - (side < 2 ? entry.z : entry.x)) / entry.size * 64))];
   for (let first = 0; first < visible.length; first++) for (let second = first + 1; second < visible.length; second++) {
     const left = visible[first], right = visible[second], x0 = Math.max(left.x, right.x), x1 = Math.min(left.x + left.size, right.x + right.size), z0 = Math.max(left.z, right.z), z1 = Math.min(left.z + left.size, right.z + right.size);
     if (x1 > x0 && z1 > z0) overlaps++;
     const vertical = x0 === x1 && z1 > z0, horizontal = z0 === z1 && x1 > x0;
     if (!vertical && !horizontal) continue;
-    const side = vertical ? left.x < right.x ? 1 : 0 : left.z < right.z ? 3 : 2, low = vertical ? z0 : x0, high = vertical ? z1 : x1;
-    for (let value = low; value <= high; value += Math.min(left.size, right.size) / 64) {
-      const gap = Math.abs(sample(left, side, value) - sample(right, side ^ 1, value));
-      if (gap > maxGap) { maxGap = gap; R.worstGap = { a: [left.x, left.z, left.level], b: [right.x, right.z, right.level], side, at: value, ha: sample(left, side, value), hb: sample(right, side ^ 1, value) }; }
+    const side = vertical ? left.x < right.x ? 1 : 0 : left.z < right.z ? 3 : 2, low = vertical ? z0 : x0, high = vertical ? z1 : x1, step = Math.min(left.size, right.size) / 64;
+    for (let value = low + step / 2; value < high; value += step) {
+      const a = sample(left, side, value), b = sample(right, side ^ 1, value), gap = a > b ? sample(left, side, value, true) - b : b > a ? sample(right, side ^ 1, value, true) - a : 0;
+      if (gap > maxGap) { maxGap = gap; R.worstGap = { a: [left.x, left.z, left.level], b: [right.x, right.z, right.level], side, at: value, ha: a, hb: b }; }
     }
     pairs++;
   }
@@ -345,7 +354,7 @@ R.diagnose = () => {
     if (inside(x, z) || O.h(x, z) < -1.25) continue;
     samples++; if (!cover.some(entry => x >= entry.x && x < entry.x + entry.size && z >= entry.z && z < entry.z + entry.size)) holes++;
   }
-  return { overlaps, edgePairs: pairs, maxGap, holes, coverSamples: samples, speculativeSkirts: 0 };
+  return { overlaps, edgePairs: pairs, maxGap, holes, coverSamples: samples };
 };
 // solid boxes that follow a prop's shape (0.5 m columns of the source model, runs merged across gaps under 1 m, equal columns merged
 // into rectangles), cached per geometry; null = no model kept (or too many boxes) -> the bounding box
@@ -438,15 +447,15 @@ AF.onBuild('outland-lake', 498, () => {
   for (const river of O.rivers) {
     let prev = -1, along = 0;
     const vertex = (end) => {
-      const point = river.pts[end], before = river.pts[Math.max(0, end - 1)], after = river.pts[Math.min(river.pts.length - 1, end + 1)], tx = after[0] - before[0], tz = after[1] - before[1], tl = Math.hypot(tx, tz) || 1, half = river.hw + 0.8, base = fp.length / 3;
-      fp.push(point[0] - tz / tl * half, river.levels[end] + 0.12, point[1] + tx / tl * half, point[0] + tz / tl * half, river.levels[end] + 0.12, point[1] - tx / tl * half); fuv.push(-half, along, half, along);
+      const point = river.pts[end], before = river.pts[Math.max(0, end - 1)], after = river.pts[Math.min(river.pts.length - 1, end + 1)], tx = after[0] - before[0], tz = after[1] - before[1], tl = Math.hypot(tx, tz) || 1, half = river.hw + 0.15, base = fp.length / 3;
+      fp.push(point[0] - tz / tl * half, river.levels[end] + 0.06, point[1] + tx / tl * half, point[0] + tz / tl * half, river.levels[end] + 0.06, point[1] - tx / tl * half); fuv.push(-half, along, half, along);
       return base;
     };
     for (let index = 1; index < river.pts.length; index++) {
       const a = river.pts[index - 1], b = river.pts[index], length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
       if ((river.levels[index - 1] - river.levels[index]) / length <= 0.2) { prev = -1; continue; }
       if (prev < 0) { along = 0; prev = vertex(index - 1); }
-      along += length; const base = vertex(index); fi.push(prev, base, prev + 1, prev + 1, base, base + 1); prev = base;
+      along += Math.hypot(length, river.levels[index - 1] - river.levels[index]); const base = vertex(index); fi.push(prev, base, prev + 1, prev + 1, base, base + 1); prev = base;
     }
   }
   if (fi.length) {
