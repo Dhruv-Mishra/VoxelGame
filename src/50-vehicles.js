@@ -717,7 +717,7 @@ AF.modes.drive = {
     avatarShadow(DR.bike);
     // tall bodies (vans, the armoured car) lift and lengthen the boom so the roof never fills the view
     const tall = car.type.big || DR.bike ? 0 : Math.max(0, (car.height || 2) - 2.2), F = VV.fitOf(car.type);
-    DR.chase.set({ dist: car.type.big ? 13 : DR.solo ? 5.5 : DR.bike ? 6.2 : 8.5 + tall * 3, height: (DR.bike ? 1.5 : 1.3) + (car.type.big ? 1.2 : 0) + tall * 1.3, eye: VV.eyeOf(car, 0).slice(), tilt: DR.bike ? -0.2 : car.type.big ? -0.12 : -0.085, lean: DR.solo ? 0.5 : 0.7, inside: F.hw ? F.hw - 0.1 : 0 });
+    DR.chase.set({ dist: car.type.big ? 13 : DR.solo ? 7.4 : DR.bike ? 7.8 : 8.5 + tall * 3, height: (DR.bike ? 1.5 : 1.3) + (car.type.big ? 1.2 : 0) + tall * 1.3, eye: VV.eyeOf(car, 0).slice(), tilt: DR.bike ? -0.2 : car.type.big ? -0.12 : -0.085, lean: DR.solo ? 0.5 : 0.7, inside: F.hw ? F.hw - 0.1 : 0 });
     if (!AF.touch) AF.ui.help('[W/S] Throttle \u00b7 [A/D] Steer \u00b7 [Space] Handbrake \u00b7 [E] Exit', 4500);
   },
   exit(to) {

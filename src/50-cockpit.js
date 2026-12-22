@@ -283,7 +283,7 @@ AF.onTick('cockpit', 206, (dt) => {
   CT.gunK = ease(CT.gunK, shoot ? 1 : 0, 14, dt); const gun = PARTS.gun, showGun = CT.gunK > 0.35 && CB && CB.heldId && CB.heldGeo && mine;
   if (CT.gunK > 0.02 && mine && VF) {
     grp.updateMatrix(); INV.setFromEuler(grp.rotation).invert(); D3.copy(VF.dir).applyQuaternion(INV).normalize();
-    const kick = (CB.recoil || 0) * 0.04, sx = -D3.z, sz = D3.x, hl = Math.hypot(sx, sz) || 1, d = 0.46 - kick, hx = ex + D3.x * d + sx / hl * 0.13, hy = ey + D3.y * d - 0.13, hz = ez + D3.z * d + sz / hl * 0.13, k = CT.gunK;
+    const kick = (CB.recoil || 0) * 0.04, sx = -D3.z, sz = D3.x, hl = Math.hypot(sx, sz) || 1, d = 0.6 - kick, hx = ex + D3.x * d + sx / hl * 0.2, hy = ey + D3.y * d - 0.21, hz = ez + D3.z * d + sz / hl * 0.2, k = CT.gunK;
     P3.set(AF.lerp(AR.position.x, hx, k), AF.lerp(AR.position.y, hy, k), AF.lerp(AR.position.z, hz, k)); AR.position.copy(P3); Q.setFromUnitVectors(DOWN, D3); AR.quaternion.slerp(Q, k);
   }
   if (showGun && gunId !== CB.heldId) { gunId = CB.heldId; const g = CB.heldGeo(gunId); if (g) gun.geometry = g; else gunId = null; }
