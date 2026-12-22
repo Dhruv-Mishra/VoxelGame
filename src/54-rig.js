@@ -68,13 +68,13 @@ try {
   const materials = () => {
     if (mat) return;
     mat = RIG.mat = AF.mat.patchVoxel(AF.mat.voxelInst.clone(), 'rig');
-    const base = mat.onBeforeCompile;
+    const base = mat.onBeforeCompile, AT = '#include <defaultnormal_vertex>';   // right before it the rest normal is known and nothing has used it
     mat.onBeforeCompile = (sh, r) => {
       base(sh, r);
       let v = sh.vertexShader;
       v = v.replace('void main() {', HEAD + PALH + 'void main() {\n rgPal = rgSlot();');
-      if (!v.includes('#include <skinnormal_vertex>') || !v.includes('#include <begin_vertex>')) AF.warnOnce('rig shader', new Error('voxel vertex program changed: the rig hooks are missing'));
-      sh.vertexShader = v.replace('#include <skinnormal_vertex>', '#include <skinnormal_vertex>\n rgRun(objectNormal); objectNormal = rgN;').replace('#include <begin_vertex>', '#include <begin_vertex>\n transformed = rgP;');
+      if (!v.includes(AT) || !v.includes('#include <begin_vertex>')) AF.warnOnce('rig shader', new Error('voxel vertex program changed: the rig hooks are missing'));
+      sh.vertexShader = v.replace(AT, ' rgRun(objectNormal); objectNormal = rgN;\n' + AT).replace('#include <begin_vertex>', '#include <begin_vertex>\n transformed = rgP;');
     };
     mat.customProgramCacheKey = () => 'af-rig';
     depth = RIG.depth = AF.mat.depthInst.clone();

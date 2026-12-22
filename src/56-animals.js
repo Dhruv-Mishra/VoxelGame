@@ -470,11 +470,14 @@ try {
     if (SLOT.f < tw) { const e = SLOT.f / tw; a.x = TA.x + (TB.x - TA.x) * e; a.z = TA.z + (TB.z - TA.z) * e; a.tyaw = Math.atan2(TB.x - TA.x, TB.z - TA.z); a.phase = (SLOT.f * v) * 9 / Math.max(0.5, sp); return true; }
     a.x = TB.x; a.z = TB.z; return false;
   };
-  let uidN = 0;
-  const animalsTick = (dt, t) => {
-    if (!animals.length) return;
+  // animals on the ground that are too far off to watch closely move every third / sixth frame (where they are is a function of t anyway)
+  const CALM = { grazer: 1, yarddog: 1, cat: 1, pigeon: 1, pigeonlady: 1 };
+  let uidN = 0, frameN = 0;
+  const animalsTick = (dt0, t) => {
+    if (!animals.length) return; frameN++;
     const cam = AF.camera.position, pp = playerPos();
     for (const a of animals) {
+      let dt = dt0;
       if (a.t0 === undefined) { a.t0 = seed0(a); a.uid = 7000 + uidN++; a.x0 = a.x ?? a.root.position.x; a.z0 = a.z ?? a.root.position.z; a.ang0 = a.ang || 0; }
       if (a.type === 'geese' || a.type === 'murmur' || a.type === 'dogwalk') a.t = t + a.t0 * 20;
       if (a.type === 'geese') { // always visible in the sky
@@ -492,6 +495,7 @@ try {
       const vis = dc < (a.type === 'gullfly' ? 340 : 200); if (a.root.visible !== vis) a.root.visible = vis; if (a.leash) a.leash.visible = vis;
       if (dc < 140) { const m0 = a.body || a.root; if (m0.layers.mask !== 1 || (a.head && a.head.layers.mask !== 1)) a.root.traverse((o) => { if (o.isMesh && o.layers.mask !== 1) o.layers.set(0); }); }   // workaround for AF.CULL layer-31 restore bug
       if (!vis && a.type !== 'dog') continue;
+      if (dc > 45 && CALM[a.type] && a.state !== 'fly') { const k = dc > 100 ? 6 : 3; if ((frameN + a.uid) % k) continue; dt *= k; }
       a.t = t + a.t0 * 20;   // only for animals that animate this frame (a double written to hundreds of far animals was per-frame garbage)
       switch (a.type) {
         case 'dog': {

@@ -7,7 +7,7 @@ try {
 //   fill sweeps out from him toward you as he notices you (calm -> amber -> red). Laid on the ground he stands on (terrain, stairs, decks).
 //   Only the guards who matter are strong: near, facing you or already suspicious; the rest are faint; at most FAN.max. Where two overlap
 //   the more important one covers the other (each lies a few mm higher and writes depth). One draw, one material, compiled at 'preloaded'.
-// MARK: AF.alertMark.set(id, x, y, z, level 0..1, state 1 | 2, camera?) / clear(id) / clearAll(): one pooled DOM icon whose shape fills
+// MARK: AF.alertMark.set(id, x, y, z, level 0..1, state 1 | 2, camera?, pin to the screen edge?) / clear(id) / clearAll(): one pooled DOM icon whose shape fills
 //   with the level (state 2 = alerted); pinned to the screen edge with a pointer when it is off screen.
 {
   const PI = Math.PI, TAU = PI * 2;
@@ -36,10 +36,10 @@ try {
     return `<svg viewBox="0 0 26 30" aria-hidden="true"><clipPath id="${id}"><path d="${d}"/></clipPath><path class="bk" d="${d}"/><g clip-path="url(#${id})"><rect class="fl" x="1" y="1" width="24" height="28"/></g><path class="ey" d="M6.4 12.2C8.2 9.6 10.4 8.3 13 8.3s4.8 1.3 6.6 3.9c-1.8 2.6-4 3.9-6.6 3.9s-4.8-1.3-6.6-3.9z"/><circle class="pu" cx="13" cy="12.2" r="1.9"/><path class="ex" d="M11.3 5.6h3.4l-.6 8.2h-2.2zM11.4 15.4h3.2v3h-3.2z"/></svg>`;
   };
   const AM = AF.alertMark = {
-    set(id, x, y, z, lv, st, cam) {
+    set(id, x, y, z, lv, st, cam, pin = true) {
       let m = MKS.get(id);
       if (!m) { const el = document.createElement('div'); el.className = 'am'; el.innerHTML = icon(); layer.appendChild(el); m = { el, x: 0, y: 0, z: 0, lv: -1, st: -1, cam: false, edge: false, t: 0, shown: false }; MKS.set(id, m); }
-      m.x = x; m.y = y; m.z = z; m.t = AF.clock.t;
+      m.x = x; m.y = y; m.z = z; m.t = AF.clock.t; m.pin = pin;
       const l = Math.round(AF.clamp(lv, 0, 1) * 40) / 40;
       if (l !== m.lv) { m.lv = l; m.el.style.setProperty('--p', l); }
       if (st !== m.st || !!cam !== m.cam) { m.st = st; m.cam = !!cam; m.el.classList.toggle('al', st === 2); m.el.classList.toggle('cam', !!cam && st !== 2); }
@@ -56,6 +56,7 @@ try {
       V3.set(m.x, m.y, m.z).project(cam);
       let sx = (V3.x * 0.5 + 0.5) * W, sy = (-V3.y * 0.5 + 0.5) * Hh;
       const behind = V3.z > 1, off = behind || sx < 20 || sx > W - 20 || sy < 24 || sy > Hh - 20;
+      if (off && !m.pin) { if (m.shown) { m.el.style.display = 'none'; m.shown = false; } continue; }
       if (off) {
         // pin to the edge, pointing at it: a marker on the border shows where the threat is
         let dx = sx - W / 2, dy = sy - Hh / 2; if (behind) { dx = -dx; dy = -dy; if (Math.abs(dy) < 1) dy = Hh; }
@@ -154,6 +155,7 @@ try {
         if (!off && F.see && d < far + r) {
           const facing = -(dx * Math.sin(c.yaw) + dz * Math.cos(c.yaw)) / (d || 1), near = 1 - AF.smooth(r * 0.8, r + (scoped ? 220 : 26), d), aware = Math.max(g.lv, g.st === 'alert' || g.st === 'combat' ? 1 : g.st === 'patrol' ? 0 : 0.5);
           want = Math.min(1, near * (0.42 + 0.34 * AF.smooth(-0.25, 0.7, facing) + (d < r * 1.3 ? 0.24 : 0)) + aware * 0.6);
+          if (g.st === 'combat') want *= S.lostYou(g) ? 0.5 : 0.22;   // once they shoot the wedge says nothing new; while they search it does
           if (want < 0.05) want = 0;
         }
         F.want = want; F.rank = want + F.a * 0.25; if (want > 0 || F.a > 0.01) LIST.push(g);
@@ -171,7 +173,7 @@ try {
       const e = 1 - Math.exp(-dt * 11); for (let i = 0; i < BINS; i++) if (F.ring[i] >= 0) F.cur[i] += (F.ring[i] - F.cur[i]) * e;
       // awareness: colour and the sweep ease, the front reaches the player as the meter fills
       const hot = g.st === 'alert' || g.st === 'combat' || z.alarm, lv = hot ? 1 : g.lv; F.lv += (lv - F.lv) * (1 - Math.exp(-dt * 8)); F.hot += ((hot ? 1 : 0) - F.hot) * (1 - Math.exp(-dt * 9));
-      const q = g.spotT > 0 || g.see ? Math.hypot(g.tgt.x - c.x, g.tgt.z - c.z) : r, sweep = F.lv > 0.03 ? F.lv * Math.min(r, Math.max(2, q)) * (hot ? 1.4 : 1) : -1; F.sw += (sweep - F.sw) * (1 - Math.exp(-dt * 10));
+      const q = g.spotT > 0 || g.see ? Math.hypot(g.tgt.x - c.x, g.tgt.z - c.z) : r, sweep = F.lv > 0.03 && g.st !== 'combat' ? F.lv * Math.min(r, Math.max(2, q)) * (hot ? 1.4 : 1) : -1; F.sw += (sweep - F.sw) * (1 - Math.exp(-dt * 10));
       const u = AF.smooth(0.03, 0.4, F.lv), A0 = COL[0], A1 = COL[1], A2 = COL[2], pulse = F.hot > 0.5 ? 0.9 + 0.1 * Math.sin(t * 9) : 1, al = F.a * pulse;
       const cr = AF.lerp(AF.lerp(A0[0], A1[0], u), A2[0], F.hot), cg = AF.lerp(AF.lerp(A0[1], A1[1], u), A2[1], F.hot), cb = AF.lerp(AF.lerp(A0[2], A1[2], u), A2[2], F.hot);
       // the ground: open terrain follows the height map, everything else the floor under each point (never up onto a table or a crate)

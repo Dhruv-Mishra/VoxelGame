@@ -570,7 +570,7 @@ try {
       // AF.view near / far; aiming (PL.aim, 77-combat) pulls in over the shoulder
       const tele = PL.aim ? AF.clamp((44 - (PL.aimFov || 40)) / 22, 0, 1) : 0, zoom = PL.aim ? 0.45 + 0.13 * tele : AF.view.dist[AF.view.i];   // a longer lens stands further back and further out
       const maxBoom = AF.lerp(5.4 * zoom, 2.8 * Math.min(1.2, zoom), WK.indoor);
-      WK.shK = AF.lerp(WK.shK ?? 0, PL.aim ? 1 : 0, 1 - Math.exp(-dt * 9)); let shoulder = AF.lerp(AF.lerp(0.55, 0.36, WK.indoor), AF.lerp(0.68, 0.5, WK.indoor) + 0.22 * tele, WK.shK);
+      WK.shK = AF.lerp(WK.shK ?? 0, PL.aim ? 1 : 0, 1 - Math.exp(-dt * 9)); let shoulder = AF.lerp(AF.lerp(0.6, 0.46, WK.indoor), AF.lerp(0.74, 0.6, WK.indoor) + 0.22 * tele, WK.shK);
       for (let s = 0.1; s <= shoulder; s += 0.1) if (solid(hx + rx * (s + 0.12), hy, hz + rz * (s + 0.12))) { shoulder = Math.max(0, s - 0.2); break; }
       shoulder = WK.sh = Math.min(shoulder + 0.1, AF.lerp(WK.sh ?? shoulder, shoulder, 1 - Math.exp(-dt * 12)));   // a doorpost slides the view over, it doesn't jerk it
       const px = hx + rx * shoulder, py = hy, pz = hz + rz * shoulder;

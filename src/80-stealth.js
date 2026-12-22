@@ -823,13 +823,16 @@ try {
     const v = !z ? '' : S.reflex ? 'reflex' : z.alarm && z.seen ? 'on' : '';
     if (v !== vigOn || force) { vigOn = v; vig.className = v === 'reflex' ? 'on reflex' : v; }
   };
+  // fighting, but without you in sight (other clients read it off his lowered gun)
+  S.lostYou = (g) => g.st === 'combat' && (S.isAuth() ? AF.clock.t - (g.seenT || 0) > 1.5 : !(g.a.aim > 0.6));
   const marks = (z) => {
     const cp = AF.camera.position;
     for (const g of z.guards) {
       const id = 'g' + z.id + g.i;
       if (g.down || !g.a || (g.lv < 0.04 && g.st !== 'alert' && g.st !== 'combat') || (g.a.x - cp.x) ** 2 + (g.a.z - cp.z) ** 2 > (S.reflex === g ? 3600 : 900)) { AF.alertMark.clear(id); continue; }
-      const st = g.st === 'alert' || g.st === 'combat' ? 2 : 1;
-      AF.alertMark.set(id, g.a.x, g.a.y + 2.3, g.a.z, st === 2 ? 1 : g.lv, st);
+      // searching: back to an eye, half full, and no arrow at the edge of the screen: only those who have you get that
+      const lost = S.lostYou(g), st = !lost && (g.st === 'alert' || g.st === 'combat') ? 2 : 1;
+      AF.alertMark.set(id, g.a.x, g.a.y + 2.3, g.a.z, st === 2 ? 1 : lost ? 0.55 : g.lv, st, false, !lost);
     }
     for (const c of z.cams) { const id = 'c' + z.id + c.i; if (c.off > 0 || c.lv < 0.04) AF.alertMark.clear(id); else AF.alertMark.set(id, c.x, c.y + 0.5, c.z, c.lv, c.lv >= 1 ? 2 : 1, true); }
   };
