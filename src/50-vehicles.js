@@ -13,7 +13,7 @@ const kcols = () => {
   K = {
     chrome: c(0xd2d8de, { jitter: 0.25, edge: 0.5, sat: 0.6, metal: 1, rough: 0.18 }), chromeD: c(0x8b9197, { jitter: 0.2, edge: 0.4, metal: 0.8, rough: 0.35 }),
     tyre: c(0x1c1c1e, { jitter: 0.3, edge: 0.3, rough: 0.95 }), white: c(0xf4f1e8, { jitter: 0.05 }), well: c(0x141313, { jitter: 0.1, edge: 0 }),
-    glass: AF.col(0xa9c9d6, { glass: true, jitter: 0.05, edge: 0 }), dark: c(0x26272a, { jitter: 0.2 }), seam: c(0x2c2a28, { jitter: 0.1, edge: 0 }),
+    glass: AF.col(0xa9c9d6, { glass: true, jitter: 0.05, edge: 0 }), liner: c(0xbfb49c, { jitter: 0.08, edge: 0.05, rough: 0.95 }), pane: c(0x5b7480, { jitter: 0.04, edge: 0, rough: 0.12, metal: 0.35 }), dark: c(0x26272a, { jitter: 0.2 }), seam: c(0x2c2a28, { jitter: 0.1, edge: 0 }),
     head: AF.col(0xfff6dc, { emit: 0xfff0c0, emitK: 4, mode: 'night', jitter: 0, edge: 0.2 }),
     tail: AF.col(0xd3261e, { emit: 0xff2010, emitK: 2.2, mode: 'night', jitter: 0, edge: 0.2 }),
     amber: AF.col(0xf0a22a, { emit: 0xffa020, emitK: 1.5, mode: 'night', jitter: 0, edge: 0.2 }),
@@ -117,7 +117,9 @@ function buildCar(S, pal) {
       else if (sz) col = xEdge ? B : k.glass;
       else col = (z === bp || (cab.b2 != null && z === cab.b2)) ? B : k.glass;
       if (S.wagonRear && sz && z < cab.z0 + 2 && !sx && y > belt + 1) col = k.glass;
-      m.set(x, y, z, col);
+      // the first-person cut (50-cockpit adds the slim windscreen frame): no glass, nothing of the front wall
+      if (pal.fp && (col === k.glass || (y < cab.top - 1 && z >= Math.round(cab.z1 + (cab.r1 - cab.z1) * ((y - belt) / Math.max(1, cab.top - 1 - belt))) - 1))) continue;
+      m.set(x, y, z, pal.fp && col === B ? k.liner : col);   // from inside: cloth headlining and pillars
     }
   }
   // --- wheel arches (wheel meshes sit in them)
@@ -147,15 +149,16 @@ function buildCar(S, pal) {
       for (let x = 3; x < Wd - 3; x++) { for (let z = sz; z < sz + 4; z++) for (let y = bot + 2; y < bot + 4; y++) m.set(x, y, z, seat); for (let y = bot + 4; y < belt + 2; y++) m.set(x, y, sz, seat); }
       for (let x = 3; x < Wd - 3; x += 3) m.set(x, bot + 4, sz + 3, k.white);   // piping
     }
-    // dash
-    for (let x = 2; x < Wd - 2; x++) for (let y = belt - 2; y < belt + 1; y++) m.set(x, y, zf - 1, k.dash);
-    for (let x = 3; x < Wd - 3; x += 4) m.set(x, belt, zf - 1, trim);
-    // steering wheel (driver on the +x side = left when facing +z)
-    const wx = Wd - 6, wz = zf - 3;
-    const eyeY = S.open ? belt + 5.6 : Math.min(cab.top - 1.65, belt + 4.1);
-    m.eye = [(wx + 0.5 - Wd / 2) * CVS, eyeY * CVS, (Math.max(zr + 1, wz - 4) - L / 2) * CVS];
-    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, 1], [1, 1], [-1, -1], [1, -1]]) m.set(wx + dx, belt + 1 + dy, wz, k.wheel);
-    m.set(wx, belt, wz + 1, k.dark);
+    // where the driver sits (on the +x side = left when facing +z) and what is around him, in car-local metres (50-cockpit)
+    const Z = (z) => (z - L / 2) * CVS, under = (cab.top - 1) * CVS, sill = belt * CVS, zb = Z(cab.z1) + 0.05, ey = S.open ? sill + 0.47 : Math.min(under - 0.2, sill + 0.43), ez = zb - (S.open ? 0.8 : 0.86);
+    m.fit = { eye: [(Wd / 2 - 5.4) * CVS, ey, ez], x: (Wd / 2 - 5.4) * CVS, hw: (Wd / 2 - 1) * CVS, belt: sill, hdr: under - 0.025, zb, zt: Math.min(zb - 0.04, Z(cab.r1 + 1) - 0.03), dash: Math.min(ey - 0.27, sill + 0.12), face: ez + 0.6, wheel: [(Wd / 2 - 5.4) * CVS, ey - 0.35, ez + 0.47], wr: 0.19, tilt: 0.42, rim: 'cream', open: !!S.open, rail: S.rail || ey - 0.2 };
+    if (!pal.fp) {
+      for (let x = 2; x < Wd - 2; x++) for (let y = belt - 2; y < belt + 1; y++) m.set(x, y, zf - 1, k.dash);
+      for (let x = 3; x < Wd - 3; x += 4) m.set(x, belt, zf - 1, trim);
+      const wx = Wd - 6, wz = zf - 3;
+      for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, 1], [1, 1], [-1, -1], [1, -1]]) m.set(wx + dx, belt + 1 + dy, wz, k.wheel);
+      m.set(wx, belt, wz + 1, k.dark);
+    }
   }
   // --- bumpers
   for (const z of [0, L - 1]) for (let x = 1; x < Wd - 1; x++) for (let y = bot; y < bot + 2; y++) m.set(x, y, z, k.chrome);
@@ -219,9 +222,14 @@ function buildBox(S, pal) {
   for (let x = 2; x < Wd - 2; x++) for (let y = bot + 3; y < wy0 + 2; y++) m.set(x, y, hoodZ - 9, pal.seat ?? k.seatT);
   for (let x = 2; x < Wd - 2; x++) for (let y = bot + 3; y < bot + 6; y++) for (let z = hoodZ - 8; z < hoodZ - 5; z++) m.set(x, y, z, pal.seat ?? k.seatT);
   for (let x = 2; x < Wd - 2; x++) m.set(x, wy0 - 1, hoodZ - 2, k.dash);
-  const wx = Wd - 6, wz = hoodZ - 3;
-  m.eye = [(wx - 0.5 - Wd / 2) * CVS, Math.min(wy1 - 0.55, wy0 + 3.6) * CVS, (hoodZ - 7 - L / 2) * CVS];
-  for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, 1], [1, 1], [-1, -1], [1, -1]]) m.set(wx + dx, wy0 + dy, wz, k.wheel);
+  const sy = S.sill ?? wy0, hy = Math.min(S.top - 2, Math.max(wy1, sy + 7) + (S.top > 30 ? 2 : 1)), zb = (hoodZ - 1 - L / 2) * CVS + 0.05, ey = sy * CVS + 0.45, ez = zb - 0.9, bx = Math.min(0.62, (Wd / 2 - 5.4) * CVS), big = S.top > 22 && L > 60;
+  m.fit = { eye: [bx, ey, ez], x: bx, hw: Wd / 2 * CVS - 0.05, belt: sy * CVS, hdr: hy * CVS - 0.025, zb, zt: zb - 0.06, dash: ey - 0.29, face: ez + 0.6, wheel: [bx, ey - 0.37, ez + 0.46], wr: big ? 0.25 : 0.21, tilt: big ? 0.8 : 0.58, rim: 'dark', open: false, box: true };
+  if (pal.fp) {   // the first-person cut: a clear windscreen and side windows between sill and header, a ceiling over the cab
+    for (let x = 0; x < Wd; x++) for (let y = sy; y < hy; y++) { m.set(x, y, hoodZ - 1, 0); m.set(x, y, hoodZ - 2, 0); }
+    for (const x of [0, 1, Wd - 2, Wd - 1]) for (let y = sy; y < hy - 1; y++) for (let z = hoodZ - 7; z < hoodZ - 2; z++) m.set(x, y, z, 0);
+    for (let x = 1; x < Wd - 1; x++) for (let z = hoodZ - 9; z < hoodZ - 1; z++) m.set(x, hy, z, k.canvas);
+    for (let x = 2; x < Wd - 2; x++) for (let y = bot + 3; y < hy; y++) m.set(x, y, hoodZ - 9, y > sy + 3 ? A : pal.seat ?? k.seatT);
+  } else { const wx = Wd - 6, wz = hoodZ - 3; for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, 1], [1, 1], [-1, -1], [1, -1]]) m.set(wx + dx, wy0 + dy, wz, k.wheel); }
   // wheel arches
   const ay = S.wr;
   for (const za of S.axles) {
@@ -281,9 +289,9 @@ const car30 = (spec, p, extra) => { const m = buildCar(spec, p); thirties(m, spe
 const SED = { L: 48, W: 18, H: 19, belt: 10, axles: [10, 37], wr: 3.6, cab: { z0: 11, z1: 31, r0: 13, r1: 29, top: 18 }, fourDoor: true, noSpear: true };
 const CPE = { L: 46, W: 17, H: 18, belt: 10, axles: [9, 36], wr: 3.6, cab: { z0: 13, z1: 28, r0: 15, r1: 27, top: 17 }, noSpear: true };
 // double-decker bus: lower + upper saloon, green and cream
-function buildDecker(k) {
+function buildDecker(k, fp) {
   const S = { L: 96, W: 24, H: 44, top: 43, hood: 1, hoodTop: 12, axles: [16, 78], wr: 4.5, winY: [13, 20], bandY: [20, 29] };
-  const m = buildBox(S, { a: k.paint.busGreen, b: k.paint.busCream });
+  const m = buildBox(S, { a: k.paint.busGreen, b: k.paint.busCream, fp });
   for (const s of [1, -1]) {
     for (let z = 4; z < 86; z++) { for (let y = 12; y < 20; y++) sideSet(m, y, z, (y === 12 || (z - 4) % 8 === 0) ? k.paint.busGreen : k.glass, s); for (let y = 20; y < 29; y++) sideSet(m, y, z, k.paint.busCream, s); for (let y = 29; y < 37; y++) sideSet(m, y, z, (y === 36 || (z - 4) % 8 === 0) ? k.paint.busGreen : k.glass, s); sideSet(m, 38, z, k.paint.busCream, s); sideSet(m, 39, z, k.paint.busCream, s); }
     // adverts: SOLACE COLA on the between-decks panel (red board), WSOL 880 on the lower panel
@@ -300,6 +308,7 @@ function buildDecker(k) {
   for (let x = 3; x < 21; x++) for (let y = 29; y < 36; y++) if (x !== 12) m.set(x, y, 94, k.glass);
   for (let x = 8; x < 16; x++) for (let y = 4; y < 11; y++) m.set(x, y, 95, (x % 2 === 0 || y === 10) ? k.chrome : k.dark);
   for (let x = 2; x < 22; x++) for (let y = 4; y < 41; y++) for (let z = 3; z < 84; z++) if (y < 24 || y > 26) m.set(x, y, z, 0);
+  if (!fp) for (let x = 2; x < 22; x++) for (let z = 84; z < 94; z++) for (let y = 24; y < 27; y++) m.set(x, y, z, k.white);   // the upper deck's floor over the cab
   for (let x = 2; x < 22; x++) for (let z = 3; z < 84; z++) { m.set(x, 4, z, k.floor); m.set(x, 27, z, k.floor); m.set(x, 41, z, k.white); }
   for (let z = 8; z < 82; z += 8) for (const [x0, x1] of [[2, 10], [14, 22]]) { m.box(x0, 5, z, x1, 9, z + 3, k.seatR); m.box(x0, 9, z, x1, 14, z + 1, k.seatR); m.box(x0, 28, z, x1, 31, z + 3, k.seatR); m.box(x0, 31, z, x1, 35, z + 1, k.seatR); }
   // destination blind on the front, upper deck
@@ -309,8 +318,13 @@ function buildDecker(k) {
   return m;
 }
 const vanText = (label, a, b, fg) => (p) => { const k = kcols(); const S = { L: 44, W: 19, H: 27, top: 26, hood: 9, hoodTop: 12, axles: [9, 34], wr: 3.6, winY: [13, 20], bandY: [9, 11] };
-  const m = buildBox(S, { a: k.paint[a] || k[a], b: k.paint[b] || k[b] }); thirties(m, { axles: S.axles, wr: S.wr, belt: 11, bottom: 2 }, { f: k.paint.jet });
-  for (const s of [1, -1]) { blitText(m, label, k[fg] || k.paint[fg], s, s > 0 ? 32 : 3, 14, s > 0 ? 17 : 1); for (let z = 3; z < 35; z++) sideSet(m, 23, z, k.paint[b] || k[b], s); }
+  const m = buildBox(S, { a: k.paint[a] || k[a], b: k.paint[b] || k[b], fp: p && p.fp }); thirties(m, { axles: S.axles, wr: S.wr, belt: 11, bottom: 2 }, { f: k.paint.jet });
+  const ink = k[fg] || k.paint[fg], tm = label ? AF.textModel(label, ink, { pad: 0, depth: 1 }) : null;
+  for (const s of [1, -1]) {
+    if (tm) { for (let i = 0; i < tm.w; i++) for (let j = 0; j < tm.h; j++) if (tm.get(i, j, 0)) sideSet(m, 14 + j, s > 0 ? Math.round(14.5 + tm.w / 2) - i : Math.round(14.5 - tm.w / 2) + i, ink, s); }
+    else for (let z = 3; z < 33; z++) for (let y = 13; y < 21; y++) sideSet(m, y, z, ((z >> 1) + (y >> 1)) % 2 ? k.checkerB : k.checkerW, s);   // the airfield's follow-me car: a checkerboard
+    for (let z = 3; z < 35; z++) sideSet(m, 23, z, k.paint[b] || k[b], s);
+  }
   return m; };
 // cabs: a long-hood sedan (5.0 x 1.8 m) with a lit roof TAXI dome, a red meter flag (up = for hire) and optional checker belt
 const CAB = { L: 50, W: 18, H: 21, belt: 10, axles: [10, 38], wr: 3.6, cab: { z0: 11, z1: 29, r0: 13, r1: 27, top: 18 }, fourDoor: true, noSpear: true, twoTone: true };
@@ -318,6 +332,7 @@ const cabBuild = (checker) => (p) => car30(CAB, Object.assign({}, p, { f: kcols(
   if (checker) for (const s of [1, -1]) for (let z = 6; z < 44; z++) { sideSet(m, 8, z, (z >> 1) % 2 ? k.checkerB : k.checkerW, s); sideSet(m, 7, z, (z >> 1) % 2 ? k.checkerW : k.checkerB, s); }
   for (let x = 6; x < 12; x++) for (let z = 18; z < 22; z++) { m.set(x, 18, z, k.domeLit); m.set(x, 19, z, (z === 18 || z === 21) ? k.domeLit : (x === 6 || x === 11 ? k.domeLit : k.checkerB)); }
   for (let z = 18; z < 22; z++) m.set(8, 20, z, k.domeLit);
+  if (p.fp) return;   // the driver has the meter on the dash (50-cockpit)
   const fx = m.w - 1; m.set(fx, 11, 30, k.chromeD); m.set(fx, 12, 30, k.chromeD); m.set(fx, 13, 30, k.flag); m.set(fx, 13, 31, k.flag); m.set(fx, 12, 31, k.flag);   // meter flag, up
 });
 const TYPES = [
@@ -339,8 +354,8 @@ const TYPES = [
       for (let x = 3; x < 15; x++) for (let z = 3; z < 21; z++) { const h = 9 + ((x * 7 + z * 3) % 3) - Math.abs(x - 9) / 3; for (let y = 5; y < h; y++) m.set(x, y, z, (x + y + z) % 3 ? k.black : k.chromeD); }
     }) },
   { id: 'convertible', name: 'Phaeton Tourer', kind: 'car', paints: [['deco', 'maroon'], ['bottle', 'deco'], ['navy', 'deco']], seat: 'seatT',
-    build: (p) => car30({ L: 48, W: 18, H: 16, belt: 9, axles: [9, 38], wr: 3.6, cab: { z0: 12, z1: 30, r0: 12, r1: 30, top: 13 }, open: true, benches: [21, 13], noSpear: true }, p, (m, k) => {
-      for (let x = 2; x < 16; x++) for (let y = 9; y < 14; y++) m.set(x, y, 30, (x === 2 || x === 15 || y === 13) ? k.chrome : k.glass);
+    build: (p) => car30({ L: 48, W: 18, H: 16, belt: 9, axles: [9, 38], wr: 3.6, cab: { z0: 12, z1: 30, r0: 12, r1: 30, top: 13 }, open: true, rail: 1.6, benches: [21, 13], noSpear: true }, p, (m, k) => {
+      if (!p.fp) for (let x = 2; x < 16; x++) for (let y = 9; y < 15; y++) m.set(x, y, 30, (x === 2 || x === 15 || y === 14) ? k.chrome : k.glass);
       for (let x = 2; x < 16; x++) for (let z = 8; z < 12; z++) m.set(x, 9, z, k.canvas);
     }) },
   { id: 'taxi', name: 'Harbour Cab Co. taxi', kind: 'car', cab: true, paints: [['cabYel', 'cabYel']], seat: 'seatB', ai: true, build: cabBuild(true) },
@@ -353,19 +368,19 @@ const TYPES = [
       for (const s of [1, -1]) for (const [dz, dy] of star) sideSet(m, 6 + dy, 27 + dz, k.gold, s);
       m.box(8, 18, 20, 10, 20, 22, k.beacon);
     }) },
-  { id: 'milk', name: 'Solace Dairy milk truck', kind: 'van', paints: [['dairy', 'blue']], seat: 'seatT', ai: true, build: vanText('SOLACE DAIRY', 'dairy', 'blue', 'blue') },
-  { id: 'icecream', name: 'Harbour Ice Co. truck', kind: 'van', paints: [['ice', 'navy']], seat: 'seatR', ai: true, build: vanText('HARBOUR ICE', 'ice', 'navy', 'navy') },
-  { id: 'mail', name: 'Sunrise Bread van', kind: 'van', paints: [['bread', 'maroon']], seat: 'seatB', ai: true, build: vanText('SUNRISE BREAD', 'bread', 'maroon', 'maroon') },
-  { id: 'laundry', name: 'Solace Laundry Van', kind: 'van', paints: [['white', 'teal']], seat: 'seatB', ai: true, build: vanText('LAUNDRY', 'white', 'teal', 'teal') },
+  { id: 'milk', name: 'Solace Dairy milk truck', kind: 'van', paints: [['dairy', 'blue']], seat: 'seatT', ai: true, build: vanText('DAIRY', 'dairy', 'blue', 'blue') },
+  { id: 'icecream', name: 'Harbour Ice Co. truck', kind: 'van', paints: [['ice', 'navy']], seat: 'seatR', ai: true, build: vanText('ICE', 'ice', 'navy', 'navy') },
+  { id: 'mail', name: 'Sunrise Bread van', kind: 'van', paints: [['bread', 'maroon']], seat: 'seatB', ai: true, build: vanText('BREAD', 'bread', 'maroon', 'maroon') },
+  { id: 'laundry', name: 'Solace Laundry Van', kind: 'van', paints: [['white', 'teal']], seat: 'seatB', ai: true, build: vanText('LINEN', 'white', 'teal', 'teal') },
   // airport ground support (53-airtraffic drives them to the stands)
   { id: 'fuel', name: 'Westgate fuel truck', kind: 'van', paints: [['white', 'fire']], seat: 'seatB', ai: true, build: vanText('AVGAS', 'white', 'fire', 'fire') },
-  { id: 'catering', name: 'Sky Catering truck', kind: 'van', paints: [['white', 'navy']], seat: 'seatR', ai: true, build: vanText('CATERING', 'white', 'navy', 'navy') },
+  { id: 'catering', name: 'Sky Catering truck', kind: 'van', paints: [['white', 'navy']], seat: 'seatR', ai: true, build: vanText('FOOD', 'white', 'navy', 'navy') },
   { id: 'baggage', name: 'Baggage tractor', kind: 'van', paints: [['sunY', 'jet']], seat: 'seatB', ai: true, build: vanText('RAMP', 'sunY', 'jet', 'jet') },
-  { id: 'followme', name: 'Follow-me car', kind: 'van', paints: [['cabYel', 'jet']], seat: 'seatT', ai: true, build: vanText('FOLLOW ME', 'cabYel', 'jet', 'jet') },
-  { id: 'bus', name: 'Double-Decker Bus', kind: 'bus', paints: [['busGreen', 'busCream']], seat: 'seatG', ai: true, big: true, build: () => buildDecker(kcols()) },
+  { id: 'followme', name: 'Follow-me car', kind: 'van', paints: [['cabYel', 'jet']], seat: 'seatT', ai: true, build: vanText('', 'cabYel', 'jet', 'jet') },
+  { id: 'bus', name: 'Double-Decker Bus', kind: 'bus', paints: [['busGreen', 'busCream']], seat: 'seatG', ai: true, big: true, build: (p) => buildDecker(kcols(), p.fp) },
   { id: 'firetruck', name: 'Engine Co. 7', kind: 'truck', paints: [['fire', 'white']], seat: 'seatB', big: true,
     build: (p) => { const k = kcols(); const S = { L: 88, W: 22, H: 30, top: 23, hood: 18, hoodTop: 15, axles: [16, 66], wr: 4.5, winY: [14, 20], bandY: [11, 12] };
-      const m = buildBox(S, { a: k.paint.fire, b: k.gold });
+      const m = buildBox(S, { a: k.paint.fire, b: k.gold, fp: p.fp });
       const cabBack = 88 - 18 - 10;
       for (let x = 0; x < 22; x++) for (let y = 17; y < 23; y++) for (let z = 1; z < cabBack; z++) m.set(x, y, z, 0);
       for (const s of [1, -1]) for (let z = 3; z < cabBack; z++) for (let y = 4; y < 16; y++) { const door = (z - 3) % 12 === 0 || y === 4 || y === 15; if (door) sideSet(m, y, z, k.chrome, s); }
@@ -380,8 +395,8 @@ const TYPES = [
   // the Moretti armoured car (81-heist; kept last so co-op type indices of the others never move): a riveted strongbox on a truck
   // chassis, slit windows, steel bumpers, a roof hatch; paintable (the heist resprays it at Body Works)
   { id: 'armored', name: 'Armoured car', kind: 'van', paints: [['olive', 'jet'], ['greyP', 'jet'], ['navy', 'jet'], ['maroon', 'jet']], seat: 'seatB',
-    build: (p) => { const k = kcols(); const S = { L: 48, W: 20, H: 26, top: 25, hood: 11, hoodTop: 13, axles: [10, 37], wr: 4, winY: [16, 19], bandY: [9, 10] };
-      const m = buildBox(S, { a: p.a, b: p.b, seat: p.seat }); thirties(m, { axles: S.axles, wr: S.wr, belt: 11, bottom: 2 }, { f: p.f });
+    build: (p) => { const k = kcols(); const S = { L: 48, W: 20, H: 26, top: 25, hood: 11, hoodTop: 13, axles: [10, 37], wr: 4, winY: [16, 19], sill: 14, bandY: [9, 10] };
+      const m = buildBox(S, { a: p.a, b: p.b, seat: p.seat, fp: p.fp }); thirties(m, { axles: S.axles, wr: S.wr, belt: 11, bottom: 2 }, { f: p.f });
       for (const s of [1, -1]) { for (let z = 4; z < 36; z += 4) for (const y of [6, 14, 22]) sideSet(m, y, z, k.chromeD, s); for (let z = 3; z < 36; z++) sideSet(m, 4, z, k.chromeD, s); }
       m.box(7, 25, 14, 13, 26, 20, k.chromeD);
       for (const z of [0, 47]) for (let x = 0; x < 20; x++) for (let y = 2; y < 5; y++) m.set(x, y, z, k.chromeD);
@@ -435,28 +450,53 @@ function buildHorseCart(label, a, b, fg) {
 }
 TYPES.push({ id: 'dairycart', name: 'Solace Dairy milk wagon', kind: 'cart', horse: true, paints: [['dairy', 'blue']], seat: 'seatT', ai: true, build: () => buildHorseCart('DAIRY', 'dairy', 'blue', 'blue') });
 TYPES.push({ id: 'icecart', name: 'Harbour Ice wagon', kind: 'cart', horse: true, paints: [['ice', 'navy']], seat: 'seatT', ai: true, build: () => buildHorseCart('ICE', 'ice', 'navy', 'navy') });
-// v2 r2: a police motorcycle with a sidecar (rider + a sergeant in the chair), wheels baked
-function buildSidecar() {
-  const k = kcols(), L = 24, Wd = 16, m = new AF.Model(Wd, 16, L), P = k.paint.navy, bx = 11;   // bike on local +x side (x 9..13), chair on -x
-  const wheel = (x0, x1, az, R) => { for (let y = 0; y < 8; y++) for (let z = 0; z < L; z++) { const d = Math.hypot(z + 0.5 - az, y + 0.5 - R); if (d > R) continue; for (let x = x0; x < x1; x++) m.set(x, y, z, d > R - 1 ? k.tyre : d < 1.2 ? k.chrome : k.dark); } };
-  wheel(bx - 1, bx + 1, 3.5, 3.4); wheel(bx - 1, bx + 1, 20, 3.4); wheel(2, 4, 8, 3.0);
-  for (let z = 4; z < 19; z++) for (let y = 3; y < 6; y++) for (let x = bx - 1; x < bx + 1; x++) m.set(x, y, z, k.dark);          // frame
-  for (let z = 7; z < 14; z++) for (let y = 5; y < 8; y++) for (let x = bx - 2; x < bx + 2; x++) m.set(x, y, z, y === 7 ? P : k.chromeD);   // engine + tank
-  for (let z = 10; z < 16; z++) for (let x = bx - 2; x < bx + 2; x++) { m.set(x, 8, z, P); m.set(x, 9, z, z === 15 ? k.chrome : P); }     // fuel tank
-  for (let z = 5; z < 9; z++) for (let x = bx - 2; x < bx + 2; x++) m.set(x, 8, z, k.black);                                       // saddle
-  for (let y = 4; y < 11; y++) m.set(bx, y, 18, k.chrome); for (let x = bx - 3; x <= bx + 3; x++) m.set(x, 11, 17, k.chrome);    // forks + bars
-  m.set(bx, 9, 19, k.head); m.set(bx, 10, 19, k.chrome); m.set(bx, 6, 0, k.tail);                                                 // lamps
-  for (let z = 1; z < 7; z++) for (let x = bx - 2; x < bx + 2; x++) m.set(x, 7, z, P);                                              // rear mudguard
-  // the sidecar chair: a boat-tail tub
-  for (let z = 3; z < 17; z++) for (let y = 3; y < 9; y++) for (let x = 1; x < 7; x++) { const e = (z < 5 || z > 14) ? 1 : 0; if (x < 1 + e || x > 5 - e) continue; const shell = x === 1 + e || x === 5 - e || y === 3 || z === 3 || z === 16 || (y === 8 && z > 11); if (shell) m.set(x, y, z, y === 8 ? k.chrome : P); }
-  for (let z = 5; z < 11; z++) for (let x = 2; x < 5; x++) m.set(x, 4, z, k.seatB);
-  for (let x = 4; x < bx - 1; x++) { m.set(x, 4, 6, k.chromeD); m.set(x, 4, 14, k.chromeD); }                                     // struts
-  // rider (bike) + sergeant (chair), baked: navy tunics, peaked caps
-  const man = (x0, y0, z0, sit) => { for (let x = x0; x < x0 + 3; x++) { for (let y = y0; y < y0 + 5; y++) for (let z = z0; z < z0 + 2; z++) m.set(x, y, z, P); for (let y = y0 + 5; y < y0 + 7; y++) for (let z = z0; z < z0 + 2; z++) m.set(x, y, z, k.skin); m.set(x, y0 + 7, z0, P); m.set(x, y0 + 7, z0 + 1, P); m.set(x, y0 + 7, z0 + 2, k.black); } if (!sit) for (let z = z0 + 2; z < z0 + 7; z++) { m.set(x0, y0 + 3, z, P); m.set(x0 + 2, y0 + 3, z, P); } };
-  man(bx - 1, 9, 6, false); man(2, 5, 7, true);
+// motorcycles are drawn at 5 cm (T.vs): a V-twin with a teardrop tank, sprung saddle, spoked wheels in mudguards. cx = the bike's centre line;
+// fp leaves the handlebars and headlamp to the first-person cockpit (50-cockpit), which turns them with the steering
+function drawMoto(m, cx, P, stripe, fp) {
+  const k = kcols(), L = 44, x0 = cx - 1, x1 = cx + 1, zr = 7.5, zf = 37, R = 6.6, both = (x, y, z, c) => { m.set(cx + x, y, z, c); m.set(cx - 1 - x, y, z, c); };
+  for (const az of [zr, zf]) for (let y = 0; y < 16; y++) for (let z = 0; z < L; z++) {
+    const dy = y + 0.5 - R, dz = z + 0.5 - az, d = Math.hypot(dz, dy), a = Math.atan2(dy, dz);
+    if (d <= R) for (let x = x0; x < x1; x++) { const c = d > R - 1.7 ? k.tyre : d > R - 2.5 ? k.chrome : d < 1.6 ? k.chromeD : Math.abs(Math.sin(a * 4)) < 0.2 ? k.chromeD : 0; if (c) m.set(x, y, z, c); }
+    if (d > R + 0.5 && d <= R + 1.6 && dy > -0.5 && (az === zr ? dz < 4 : dz > -6)) for (let x = x0 - 1; x < x1 + 1; x++) m.set(x, y, z, P);   // mudguards
+  }
+  m.box(x0, 5, 12, x1, 6, 32, k.dark); m.line(cx - 0.5, 6, 11, cx - 0.5, 13, 16, k.dark); m.line(cx - 0.5, 6, 31, cx - 0.5, 18, 33, k.dark); m.box(x0, 12, 12, x1, 13, 33, k.dark);   // frame
+  m.box(cx - 3, 4, 15, cx + 3, 8, 26, k.chromeD); m.box(cx - 3, 5, 17, cx + 3, 7, 21, k.chrome);                                                                                // crankcase
+  for (const [z, w] of [[17, -0.25], [22, 0.25]]) for (let y = 8; y < 13; y++) { const o = Math.round((y - 8) * w); m.box(cx - 2, y, z + o, cx + 2, y + 1, z + 4 + o, y % 2 ? k.chromeD : k.dark); }                   // finned cylinders
+  for (let z = 19; z < 33; z++) { const t = (z - 19) / 13, hw = t < 0.35 ? 1.6 + t * 4 : 3 - (t - 0.35) * 1.2, top = 17 + (t > 0.25 ? 1 : 0); for (let y = 13; y <= top; y++) for (let x = 0; x < hw - (y === top ? 1 : 0); x++) both(x, y, z, y === 15 && x >= hw - 1.01 ? stripe : P); }   // tank
+  for (let z = 9; z < 20; z++) for (let x = 0; x < (z < 15 ? 3 : 2); x++) { both(x, 14, z, k.black); if (z < 12) both(x, 15, z, k.black); } m.box(cx - 1, 12, 13, cx + 1, 14, 14, k.chromeD);                       // saddle
+  for (let z = 3; z < 24; z++) { m.set(cx + 3, 4, z, k.chrome); if (z < 12) m.set(cx + 3, 5, z, k.chrome); }                                                                  // exhaust
+  m.box(cx - 4, 4, 22, cx + 4, 5, 26, k.dark);                                                                                                                       // footboards
+  for (const x of [cx - 2, cx + 1]) m.line(x + 0.5, 7, 37, x + 0.5, 19, 33.5, k.chrome);                                                                                 // fork
+  m.box(cx - 1, 14, 1, cx + 1, 16, 2, k.tail); m.box(cx - 1, 11, 0, cx + 1, 13, 1, k.plate);
+  if (!fp) {
+    m.box(cx - 2, 15, 35, cx + 2, 19, 38, k.chrome); m.box(cx - 2, 15, 38, cx + 2, 19, 39, k.head); m.set(cx - 2, 15, 38, k.chrome); m.set(cx + 1, 15, 38, k.chrome); m.set(cx - 2, 18, 38, k.chrome); m.set(cx + 1, 18, 38, k.chrome);
+    m.box(cx - 5, 21, 32, cx + 5, 22, 33, k.chrome); m.box(cx - 2, 19, 32, cx + 2, 21, 34, k.chromeD); both(5, 21, 31, k.chrome); both(6, 21, 30, k.chrome); for (let z = 27; z < 30; z++) both(6, 21, z, k.black);
+  }
+}
+function buildSidecar(fp) {
+  const k = kcols(), P = k.paint.navy, m = new AF.Model(32, 26, 48); drawMoto(m, 22, P, k.gold, fp);
+  // the chair: a boat-shaped tub on its own wheel, a cowl with a small windscreen, seat inside
+  for (let y = 0; y < 13; y++) for (let z = 10; z < 24; z++) { const d = Math.hypot(z + 0.5 - 17, y + 0.5 - 6); if (d < 6) for (let x = 0; x < 2; x++) m.set(x, y, z, d > 4.4 ? k.tyre : d > 3.7 ? k.chrome : d < 1.5 ? k.chromeD : Math.abs(Math.sin(Math.atan2(y + 0.5 - 6, z + 0.5 - 17) * 3)) < 0.25 ? k.chromeD : 0); if (d >= 6.4 && d < 7.6 && y > 6) for (let x = 0; x < 3; x++) m.set(x, y, z, P); }
+  for (let z = 4; z < 42; z++) {
+    const t = (z - 4) / 38, hw = 5.4 * Math.sqrt(Math.max(0, 1 - Math.pow(Math.abs(t - 0.45) / 0.56, 3))), y0 = 5 + (t > 0.75 ? Math.round((t - 0.75) * 14) : 0), top = t > 0.55 ? 15 : 14;
+    for (let y = y0; y <= top; y++) for (let x = 2; x < 14; x++) { const e = Math.abs(x + 0.5 - 8); if (e > hw) continue; const wall = e > hw - 1.2 || y === y0 || z === 4 || z === 41 || (y === top && (t > 0.55 || t < 0.2)); if (wall) m.set(x, y, z, y === top && t >= 0.2 && t <= 0.55 ? k.chrome : P); }
+  }
+  m.box(4, 6, 12, 12, 9, 22, k.seatB); m.box(4, 9, 11, 12, 14, 13, k.seatB); m.box(4, 16, 26, 12, 19, 27, k.glass); m.box(3, 16, 26, 4, 19, 27, k.chrome); m.box(12, 16, 26, 13, 19, 27, k.chrome);
+  for (const z of [13, 27]) m.box(13, 6, z, 21, 7, z + 1, k.chromeD);
   return m;
 }
-TYPES.push({ id: 'sidecar', name: 'Police Sidecar Motorcycle', kind: 'bike', paints: [['navy', 'navy']], seat: 'seatB', ai: true, build: () => buildSidecar() });
+// who rides it while traffic drives it: a patrolman and a sergeant in the chair (they get off when somebody takes it)
+function sidecarCrew() {
+  const k = kcols(), P = k.paint.navy, m = new AF.Model(32, 40, 48);
+  const man = (cx, y0, z0, reach) => {
+    m.box(cx - 3, y0, z0, cx + 3, y0 + 9, z0 + 4, P); m.box(cx - 3, y0 + 2, z0 + 3, cx + 3, y0 + 3, z0 + 4, k.black); m.box(cx - 1, y0 + 4, z0 + 4, cx + 1, y0 + 5, z0 + 5, k.gold); m.box(cx - 1, y0 + 9, z0 + 1, cx + 1, y0 + 10, z0 + 3, k.skin);
+    m.box(cx - 2, y0 + 10, z0, cx + 2, y0 + 14, z0 + 4, k.skin); m.set(cx - 2, y0 + 12, z0 + 3, k.black); m.set(cx + 1, y0 + 12, z0 + 3, k.black); m.box(cx - 2, y0 + 13, z0, cx + 2, y0 + 16, z0 + 4, P); m.box(cx - 3, y0 + 15, z0 - 1, cx + 3, y0 + 16, z0 + 5, P); m.box(cx - 2, y0 + 13, z0 + 4, cx + 2, y0 + 14, z0 + 6, k.black);
+    if (reach) { for (const s of [-1, 1]) { m.line(cx + s * 3.5, y0 + 6, z0 + 3, cx + s * 5.5, y0 + 5, z0 + 12, P, 1.2); m.box(cx + s * 6 - 1, y0 + 4, z0 + 12, cx + s * 6 + 1, y0 + 6, z0 + 14, k.skin); m.line(cx + s * 2.5, y0 + 1, z0 + 3, cx + s * 3.5, y0 - 1, z0 + 10, P, 1.3); m.line(cx + s * 3.5, y0 - 1, z0 + 10, cx + s * 3.5, 6, z0 + 9, k.black, 1.2); } }
+    else m.box(cx - 3, y0 + 2, z0 + 4, cx + 3, y0 + 5, z0 + 7, P);
+  };
+  man(22, 15, 14, true); man(8, 9, 14, false); return m;
+}
+TYPES.push({ id: 'sidecar', name: 'Police Sidecar Motorcycle', kind: 'bike', paints: [['navy', 'navy']], seat: 'seatB', ai: true, vs: 0.05, crew: sidecarCrew, build: (p) => buildSidecar(p.fp) });
 // ---------------------------------------------------------------- the friends' garages: four high-end cars + a solo motorcycle
 // tail taper: carve the body behind z0 into a boat tail / teardrop
 const taper = (m, z0, k = 1) => { const cx = (m.w - 1) / 2; for (let z = 0; z < z0; z++) { const hw = (m.w / 2) * Math.pow(z / z0, 0.6 * k) + 0.6; for (let x = 0; x < m.w; x++) if (Math.abs(x - cx) > hw) for (let y = 0; y < m.h; y++) m.set(x, y, z, 0); } };
@@ -465,7 +505,7 @@ TYPES.push(
   { id: 'speedster', name: 'Boattail Speedster', kind: 'car', lux: true, vmax: 36, acc: 10, paints: [['goldP', 'jet'], ['pinkP', 'deco'], ['racer', 'deco'], ['midnight', 'goldP']], seat: 'seatT',
     build: (p) => car30({ L: 52, W: 18, H: 15, belt: 9, axles: [11, 41], wr: 3.8, cab: { z0: 14, z1: 26, r0: 14, r1: 26, top: 12 }, open: true, benches: [16], noSpear: false }, p, (m, k) => {
       taper(m, 13, 1.2);
-      for (let x = 3; x < 15; x++) for (let y = 9; y < 13; y++) m.set(x, y, 26, (x === 3 || x === 14 || y === 12) ? k.chrome : k.glass);
+      if (!p.fp) for (let x = 3; x < 15; x++) for (let y = 9; y < 13; y++) m.set(x, y, 26, (x === 3 || x === 14 || y === 12) ? k.chrome : k.glass);
       pipes(m, k, 31, 43, 6);
       for (let z = 2; z < 13; z++) m.set(8, 9, z, k.chrome), m.set(9, 9, z, k.chrome);                         // chrome spine down the tail
     }) },
@@ -478,7 +518,7 @@ TYPES.push(
     build: (p) => { const k = kcols(); const m = buildCar({ L: 50, W: 16, H: 12, belt: 8, bottom: 1, axles: [9, 39], wr: 3.8, cab: { z0: 17, z1: 24, r0: 17, r1: 24, top: 10 }, open: true, benches: [18], skirts: true, noseDrop: true, noSpear: true }, p);
       taper(m, 12, 0.8);
       for (let z = 8; z < 17; z++) { const h = Math.round(3 * (z - 8) / 9); for (let x = 7; x < 9; x++) for (let y = 8; y < 8 + h; y++) m.set(x, y, z, p.a); }   // headrest fairing
-      for (let x = 4; x < 12; x++) for (let y = 8; y < 10; y++) m.set(x, y, 24, (y === 9) ? k.chrome : k.glass);
+      if (!p.fp) for (let x = 4; x < 12; x++) for (let y = 8; y < 10; y++) m.set(x, y, 24, (y === 9) ? k.chrome : k.glass);
       for (const s of [1, -1]) { for (let z = 26; z < 31; z++) for (let y = 3; y < 8; y++) if (Math.hypot(z - 28, y - 5.5) < 2.7) sideSet(m, y, z, k.white, s); blitText(m, '7', k.black, s, s > 0 ? 30 : 26, 2, s > 0 ? 15 : 0); }
       return m; } },
   { id: 'cord', name: 'Cord 810 Coupe', kind: 'car', lux: true, vmax: 33, acc: 9, paints: [['midnight', 'midnight'], ['lilacP', 'deco'], ['cash', 'cash'], ['deco', 'maroon']], seat: 'seatB',
@@ -487,25 +527,11 @@ TYPES.push(
       for (const s of [1, -1]) for (let z = 42; z < 50; z++) for (let y = 3; y < 9; y += 2) sideSet(m, y, z, k.chrome, s);
     }) },
 );
-function buildMoto(p) {
-  const k = kcols(), L = 22, Wd = 6, m = new AF.Model(Wd, 12, L), P = p.a, bx = 3;
-  const wheel = (az, R) => { for (let y = 0; y < 8; y++) for (let z = 0; z < L; z++) { const d = Math.hypot(z + 0.5 - az, y + 0.5 - R); if (d > R) continue; for (let x = bx - 1; x < bx + 1; x++) m.set(x, y, z, d > R - 1 ? k.tyre : d < 1.2 ? k.chrome : k.dark); } };
-  wheel(3.5, 3.4); wheel(18.5, 3.4);
-  for (let z = 4; z < 18; z++) for (let y = 3; y < 5; y++) m.set(bx - 1, y, z, k.dark), m.set(bx, y, z, k.dark);   // frame
-  for (let z = 7; z < 13; z++) for (let y = 4; y < 7; y++) for (let x = bx - 2; x < bx + 2; x++) m.set(x, y, z, y === 6 ? k.chromeD : k.chrome);   // engine
-  for (let z = 10; z < 16; z++) for (let x = bx - 2; x < bx + 2; x++) { m.set(x, 7, z, P); m.set(x, 8, z, P); m.set(x, 9, z, z > 13 ? P : 0); }   // tank
-  for (let z = 4; z < 10; z++) for (let x = bx - 2; x < bx + 2; x++) m.set(x, 7, z, k.black);                        // saddle
-  for (let z = 1; z < 6; z++) for (let x = bx - 1; x < bx + 1; x++) m.set(x, 6, z, P);                              // tail
-  for (let y = 4; y < 11; y++) m.set(bx, y, 17 + (y > 8 ? 1 : 0), k.chrome);                                         // forks
-  for (let x = 0; x < Wd; x++) m.set(x, 11, 16, k.chrome);                                                            // bars
-  m.set(bx, 9, 20, k.head); m.set(bx - 1, 9, 20, k.head); m.set(bx, 10, 19, P); m.set(bx, 6, 0, k.tail);
-  for (let z = 3; z < 10; z++) m.set(bx + 2, 3, z, k.chrome);                                                         // exhaust
-  return m;
-}
-TYPES.push({ id: 'moto', name: 'Moto Racer', kind: 'bike', solo: true, vmax: 38, acc: 13, paints: [['jet', 'jet'], ['pinkP', 'pinkP'], ['goldP', 'jet'], ['lilacP', 'lilacP'], ['cash', 'jet'], ['racer', 'jet']], seat: 'seatB', build: (p) => buildMoto(p) });
+function buildMoto(p) { const m = new AF.Model(16, 24, 44); drawMoto(m, 8, p.a, p.b === p.a ? kcols().gold : p.b, p.fp); return m; }
+TYPES.push({ id: 'moto', name: 'Moto Racer', kind: 'bike', solo: true, vmax: 38, acc: 13, paints: [['jet', 'jet'], ['pinkP', 'pinkP'], ['goldP', 'jet'], ['lilacP', 'lilacP'], ['cash', 'jet'], ['racer', 'jet']], seat: 'seatB', vs: 0.05, build: (p) => buildMoto(p) });
 let LEG_IM = null;
 const legGeo = () => { const k = kcols(); const m = new AF.Model(3, 17, 3); m.box(0, 3, 0, 3, 17, 3, AF.col(HORSE.bay, { jitter: 0.1 })); m.box(0, 0, 0, 3, 3, 3, AF.col(HORSE.dark, { jitter: 0.1 })); m.box(0, 3, 0, 3, 4, 3, k.white); return AF.meshModel(m, { vs: 1 / 16, anchor: [0.5, 1, 0.5] }); };
-VV.TYPES = TYPES;
+VV.TYPES = TYPES; VV.kcols = kcols;
 
 // ---------------------------------------------------------------- shared geometry: wheels + drivers
 let WHEEL_GEO = null, DRIVER_GEOS = null;
@@ -557,10 +583,14 @@ const getGeo = (T, pi) => {
   const k = kcols(); const pr = T.paints[pi];
   const pal = { a: k.paint[pr[0]] || k[pr[0]], b: k.paint[pr[1]] || k[pr[1]], seat: k[T.seat], f: ['deco', 'taxi', 'jet'].includes(pr[0]) ? k.paint.jet : (k.paint[pr[1]] || k.paint.jet) };
   const m = T.build(pal);
-  const g = AF.meshModel(m, { vs: CVS, anchor: [0.5, 0, 0.5] });
-  const spec = { L: m.d * CVS, W: m.w * CVS, H: m.h * CVS, eye: m.eye };
+  const vs = T.vs || CVS, g = AF.meshModel(m, { vs, anchor: [0.5, 0, 0.5] });
+  const spec = { L: m.d * vs, W: m.w * vs, H: T.kind === 'bike' ? 1.5 : m.h * vs };
+  if (!T.fit && m.fit) T.fit = m.fit;
   return (VV.models[key] = { geo: g, spec, m, key, pal });
 };
+// eye, dash, wheel ... of a type in car-local metres (50-cockpit); two-wheelers: the eye over the tank, the handlebars' pivot
+const BIKE_FIT = { moto: { eye: [0, 1.5, -0.24], wheel: [0, 1.14, 0.46] }, sidecar: { eye: [0.3, 1.52, -0.26], wheel: [0.3, 1.16, 0.46] } };
+const fitOf = VV.fitOf = (T) => T.fit || (T.fit = BIKE_FIT[T.id] || (getGeo(T, 0), T.fit) || { eye: [0, 1.6, 0], wheel: [0, 1.2, 0.5], x: 0 });
 // wheel layout per type (from the spec used in build)
 const WHEELS = {
   coupe: { axles: [9, 36], wr: 3.6, L: 46, W: 17 }, sedan: { axles: [10, 37], wr: 3.6, L: 48, W: 18 }, wagon: { axles: [10, 43], wr: 3.6, L: 54, W: 18 },
@@ -609,10 +639,11 @@ class Car extends AF.Vehicle {
     this.y = AF.surfaceBelow(x, z, (o.y ?? 0) + 2.5, 6);
   }
   seatLocal() {
-    const T = this.type, k = T.kind;
-    SEAT_L[0] = k === 'bike' ? 0 : this.halfW - 0.62;
-    SEAT_L[1] = k === 'cart' ? 1.3 : k === 'car' ? 0.4 : k === 'bike' ? 0.02 : T.big ? 0.45 : 0.42;
-    SEAT_L[2] = k === 'bike' ? -0.3 : k === 'cart' ? -0.45 : k === 'car' ? (T.id === 'convertible' ? 0.2 : 0.35) : this.halfL - (T.big ? T.id === 'bus' ? 2.1 : 2.6 : 1.3);
+    const T = this.type, k = T.kind, F = T.fit;
+    SEAT_L[0] = k === 'bike' ? (T.solo ? 0 : 0.3) : this.halfW - 0.62;
+    // low roofs seat everybody lower, so no hat ever comes through
+    SEAT_L[1] = k === 'cart' ? 1.3 : k === 'car' ? (F && !F.open && F.hdr ? AF.clamp(F.hdr - 1.34, 0.18, 0.4) : 0.4) : k === 'bike' ? (T.solo ? 0.02 : 0.59) : T.big ? 0.45 : 0.42;
+    SEAT_L[2] = k === 'bike' ? -0.3 : k === 'cart' ? -0.45 : F && F.eye ? F.eye[2] - 0.02 : 0.35;
     return SEAT_L;
   }
 }
@@ -638,127 +669,9 @@ function placeMesh(car) {
 }
 
 // ---------------------------------------------------------------- drive mode
-const DR = { car: null, chase: new AF.Vehicle.Chase(), seat: { seatH: 0.7, lean: 0.35 } }, CAR_SEAT = { seatH: 0.45, lean: 0.1 };
+const { worldHits, overlap, carBlocked, stepPush, physics } = VV;   // 50-physics
+const DR = { car: null, chase: new AF.Vehicle.Chase(), seat: { seatH: 0.7, lean: 0.35 }, out: false, wet: 0 }, CAR_SEAT = { seatH: 0.45, lean: 0.1 };
 const DRIVE_INPUT = { up: false, down: false, left: 0, right: 0, brake: false };
-const POINTS = new Float64Array(24), LOCAL_POINTS = new Float64Array([1, 1, -1, 1, 0, 1, 1, -1, -1, -1, 0, -1, 1, 0, -1, 0, 1, 0.5, -1, 0.5, 1, -0.5, -1, -0.5]);
-const CONTACT = new Float64Array(3), AXES = new Float64Array(8);
-const carPts = (car, x, z, yaw, inset = 0) => {
-  const s = Math.sin(yaw), c = Math.cos(yaw), hl = car.halfL - 0.1 - inset, hw = car.halfW - 0.08 - inset;
-  for (let index = 0; index < 24; index += 2) {
-    const lx = LOCAL_POINTS[index] * hw, lz = LOCAL_POINTS[index + 1] * hl;
-    POINTS[index] = x + lx * c + lz * s; POINTS[index + 1] = z - lx * s + lz * c;
-  }
-  return POINTS;
-};
-const worldHits = (car, x, z, yaw) => {
-  const feet = car.y + 0.5, h = Math.min(1.2, car.height - 0.6);
-  const pts = carPts(car, x, z, yaw); let hits = 0;
-  for (let index = 0; index < 24; index += 2) if (AF.boxBlocked(pts[index], feet, pts[index + 1], 0.12, h)) hits++;
-  return hits;
-};
-const overlap = (car, x, z, yaw, other) => {
-  const sine = Math.sin(yaw), cosine = Math.cos(yaw), os = Math.sin(other.yaw), oc = Math.cos(other.yaw);
-  AXES[0] = cosine; AXES[1] = -sine; AXES[2] = sine; AXES[3] = cosine;
-  AXES[4] = oc; AXES[5] = -os; AXES[6] = os; AXES[7] = oc;
-  const dx = x - other.x, dz = z - other.z;
-  let depth = Infinity, normalX = 0, normalZ = 0;
-  for (let index = 0; index < 8; index += 2) {
-    const ax = AXES[index], az = AXES[index + 1], distance = dx * ax + dz * az;
-    const radius = car.halfW * Math.abs(cosine * ax - sine * az) + car.halfL * Math.abs(sine * ax + cosine * az)
-      + other.halfW * Math.abs(oc * ax - os * az) + other.halfL * Math.abs(os * ax + oc * az);
-    const penetration = radius - Math.abs(distance);
-    if (penetration <= 0) { CONTACT[2] = 0; return 0; }
-    if (penetration < depth) { depth = penetration; const sign = distance < 0 ? -1 : 1; normalX = ax * sign; normalZ = az * sign; }
-  }
-  CONTACT[0] = normalX; CONTACT[1] = normalZ; CONTACT[2] = depth;
-  return depth;
-};
-// VV.hideTraffic (81-heist's car chase): the shared fleet keeps its schedule (co-op clients must agree) but is neither drawn nor solid
-VV.hideTraffic = false;
-VV.ghost = (c) => VV.hideTraffic && !!c.ai;
-const nearby = (car, x, z, other) => other !== car && other.active !== false && !(VV.hideTraffic && other.ai) && Math.abs(other.x - x) < car.halfL + other.halfL + 1 && Math.abs(other.z - z) < car.halfL + other.halfL + 1 && Math.abs((other.y || 0) - car.y) < 2;
-const carBlocked = (car, x, z, yaw) => {
-  if (worldHits(car, x, z, yaw)) return 'world';
-  for (const o of VV.cars) {
-    if (nearby(car, x, z, o) && overlap(car, x, z, yaw, o)) return o;
-  }
-  return null;
-};
-const moveAllowed = (car, x, z, yaw) => {
-  const hits = worldHits(car, x, z, yaw);
-  if (hits && hits >= worldHits(car, car.x, car.z, car.yaw)) return false;
-  for (let group = 0; group < 2; group++) {
-    const cars = group ? VV.parkedStatic : VV.cars;
-    for (const other of cars) {
-      if (!nearby(car, x, z, other)) continue;
-      const next = overlap(car, x, z, yaw, other);
-      if (next > 0 && next >= overlap(car, car.x, car.z, car.yaw, other)) return false;
-    }
-  }
-  return true;
-};
-const PUSH_POS = { x: 0, z: 0, dx: 0, dz: 1 };
-function stepPush(car, dt) {
-  if (car.player || !(car.pushLife > 0)) return;
-  car.pushLife = Math.max(0, car.pushLife - dt);
-  const steps = Math.max(1, Math.ceil(Math.hypot(car.pushX || 0, car.pushZ || 0) * dt / 0.2)), slice = dt / steps;
-  for (let index = 0; index < steps; index++) {
-    const nx = car.x + (car.pushX || 0) * slice, nz = car.z + (car.pushZ || 0) * slice, yaw = car.yaw + (car.pushSpin || 0) * slice;
-    if (!worldHits(car, nx, nz, yaw)) { car.x = nx; car.z = nz; car.yaw = yaw; }
-    else { car.pushX = car.pushZ = car.pushSpin = 0; break; }
-  }
-  const decay = Math.exp(-dt * 3);
-  car.pushX *= decay; car.pushZ *= decay; car.pushSpin *= decay;
-  if (car.ai) {
-    VV.pieceAt(car.ai.piece, car.ai.s, PUSH_POS);
-    car.ai.offsetX = car.x - PUSH_POS.x; car.ai.offsetZ = car.z - PUSH_POS.z;
-    car.ai.pushYaw = AF.angDiff(Math.atan2(PUSH_POS.dx, PUSH_POS.dz), car.yaw);
-  } else car.v = (car.pushX || 0) * Math.sin(car.yaw) + (car.pushZ || 0) * Math.cos(car.yaw);
-  if (car.interact) car.sync();
-  placeMesh(car);
-}
-function carContacts(car, dt) {
-  for (let group = 0; group < 2; group++) {
-    const cars = group ? VV.parkedStatic : VV.cars;
-    for (const other of cars) {
-      if (!nearby(car, car.x, car.z, other)) continue;
-      const depth = overlap(car, car.x, car.z, car.yaw, other);
-      if (!depth) continue;
-      const normalX = CONTACT[0], normalZ = CONTACT[1];
-      const approach = Math.max(0, -(car.vx * normalX + car.vz * normalZ));
-      if (car.player && !other.static && other.net == null && approach > 0.05) {
-        const share = other.type.big ? 0.035 : other.type.kind === 'bike' ? 0.8 : other.type.kind === 'van' ? 0.3 : 0.5;
-        const nudge = Math.min(depth + 0.03, 0.2 + approach * dt) * share;
-        const ox = other.x - normalX * nudge, oz = other.z - normalZ * nudge;
-        if (!worldHits(other, ox, oz, other.yaw)) {
-          other.x = ox; other.z = oz;
-          const impulse = Math.min(12, approach) * share;
-          if (VV.onImpact) VV.onImpact(other, approach * share, car);
-          other.pushX = AF.clamp((other.pushX || 0) - normalX * impulse, -12, 12);
-          other.pushZ = AF.clamp((other.pushZ || 0) - normalZ * impulse, -12, 12);
-          other.pushSpin = AF.clamp((other.pushSpin || 0) + ((car.x - other.x) * normalZ - (car.z - other.z) * normalX) * impulse * 0.12, -1, 1);
-          other.pushLife = 2;
-          if (other.ai) { other.ai.pushT = 0.35; other.ai.stuck = other.ai.stuckLong = other.ai.ghost = 0; other.ai.ghostAll = false; }
-          stepPush(other, 0);
-        }
-      }
-      const remaining = overlap(car, car.x, car.z, car.yaw, other);
-      const separateX = car.x + normalX * (remaining + 0.025), separateZ = car.z + normalZ * (remaining + 0.025);
-      if (remaining && moveAllowed(car, separateX, separateZ, car.yaw)) { car.x = separateX; car.z = separateZ; }
-      else if (remaining) {
-        const distance = Math.min(remaining + 0.025, 0.25);
-        if (moveAllowed(car, car.x + normalX * distance, car.z + normalZ * distance, car.yaw)) { car.x += normalX * distance; car.z += normalZ * distance; }
-      }
-      if (approach > 0) {
-        const rebound = other.static || other.type.big ? 1.2 : 0.75;
-        car.vx += normalX * approach * rebound; car.vz += normalZ * approach * rebound;
-        car.lastHit = other; car.hitT = (car.hitT || 0) + 1;
-        if (approach > 6 && !(car.crunchCd > 0)) { car.crunchCd = 1.2; AF.emit('toast', 'Crunch! Easy there.'); }
-      }
-    }
-  }
-}
-VV.carBlocked = carBlocked;
 VV.makeCar = (...a) => makeCar(...a);
 VV.placeMesh = (c) => placeMesh(c);
 VV.getGeo = getGeo;
@@ -776,128 +689,40 @@ VV.forget = (car) => {
   if (!VV.removeCar(car)) return;
   if (h && !car.dead && !VV.cars.some((c) => Math.abs(c.x - h.x) < 4 && Math.abs(c.z - h.z) < 4)) { try { VV.placeParked(h.type, h.x, h.z, h.yaw, { paint: h.pi, y: h.y }); } catch (e) { /* spot unusable */ } }
 };
-const GROUND = { front: 0, rear: 0, left: 0, right: 0 }, GROUND_HEIGHTS = new Float64Array(4);
-const groundUnder = (car) => {
-  const s = Math.sin(car.yaw), c = Math.cos(car.yaw), hb = car.wheelbase / 2, hw = car.halfW - 0.2, top = car.y + 0.6;
-  for (let index = 0; index < 4; index++) {
-    const lx = index % 2 ? -hw : hw, lz = index < 2 ? hb : -hb;
-    GROUND_HEIGHTS[index] = AF.surfaceBelow(car.x + lx * c + lz * s, car.z - lx * s + lz * c, top, 3);
-  }
-  GROUND.front = (GROUND_HEIGHTS[0] + GROUND_HEIGHTS[1]) / 2; GROUND.rear = (GROUND_HEIGHTS[2] + GROUND_HEIGHTS[3]) / 2;
-  GROUND.left = (GROUND_HEIGHTS[0] + GROUND_HEIGHTS[2]) / 2; GROUND.right = (GROUND_HEIGHTS[1] + GROUND_HEIGHTS[3]) / 2;
-  return GROUND;
-};
-VV.SPEED_K = 0.82;
-function physics(car, dt, inp) {
-  car.crunchCd = Math.max(0, (car.crunchCd || 0) - dt);
-  const sp0 = Math.hypot(car.vx, car.vz);
-  carContacts(car, dt);
-  const hx = Math.sin(car.yaw), hz = Math.cos(car.yaw), rx = -hz, rz = hx;   // right-hand (screen) vector = -local x
-  let f = car.vx * hx + car.vz * hz, lat = car.vx * rx + car.vz * rz;
-  const big = car.type.big ? 0.7 : 1;
-  // VV.SPEED_K: every vehicle runs a little slower than its rated top speed (more time for the streamers ahead of it)
-  const maxF = (car.type.vmax || 27) * (big < 1 ? 0.72 : 1) * VV.SPEED_K, maxR = 7, pull = (car.type.acc || 7.5) * (0.5 + VV.SPEED_K * 0.5);
-  const prevF = f;
-  if (inp.brake || (!inp.up && !inp.down)) {
-    const resistance = (inp.brake ? 10.1 : 1.1) + Math.abs(f) * 0.08;
-    f = Math.sign(f) * Math.max(0, Math.abs(f) - resistance * dt);
-  } else if (inp.up) f = f < 0 ? Math.min(0, f + 14 * dt) : f + (pull * big * (1 - f / maxF) * (inp.thr ?? 1) - f * 0.08) * dt;
-  else f = f > 0 ? Math.max(0, f - 15 * dt) : f - (4.5 * (1 + f / maxR) + f * 0.08) * dt;
-  const acc = dt > 0 ? (f - prevF) / dt : 0;
-  const grip = inp.brake && Math.abs(f) > 4 ? 2.5 : 9;
-  lat *= Math.exp(-grip * dt);
-  // steering (speed-sensitive)
-  const sp = Math.abs(f);
-  const maxSteer = 0.62 / (1 + sp * 0.07);
-  car.steer += ((inp.left - inp.right) * maxSteer - car.steer) * (1 - Math.exp(-dt * (inp.left || inp.right ? 8 : 11)));
-  const limit = (inp.brake ? 16 : 13) / Math.max(6, sp);
-  const yawRate = AF.clamp(f / car.wheelbase * Math.tan(car.steer) * (inp.brake ? 1.35 : 1), -limit, limit);
-  const nextYaw = car.yaw + yawRate * dt;
-  if (moveAllowed(car, car.x, car.z, nextYaw)) car.yaw = nextYaw;
-  const nhx = Math.sin(car.yaw), nhz = Math.cos(car.yaw), nrx = -nhz, nrz = nhx;
-  car.vx = nhx * f + nrx * lat; car.vz = nhz * f + nrz * lat;
-  car.v = f;
-  // move with collision + slide
-  const steps = Math.max(1, Math.ceil(Math.hypot(car.vx, car.vz) * dt / 0.2)), slice = dt / steps;
-  for (let index = 0; index < steps; index++) {
-    const nx = car.x + car.vx * slice, nz = car.z + car.vz * slice;
-    if (moveAllowed(car, nx, nz, car.yaw)) { car.x = nx; car.z = nz; }
-    else {
-      const savedX = car.x, savedZ = car.z;
-      car.x = nx; car.z = nz;
-      carContacts(car, slice);
-      const correctedX = car.x, correctedZ = car.z;
-      car.x = savedX; car.z = savedZ;
-      if (moveAllowed(car, correctedX, correctedZ, car.yaw)) { car.x = correctedX; car.z = correctedZ; }
-      else {
-        const slideX = car.x + car.vx * slice, slideZ = car.z + car.vz * slice;
-        const clearX = moveAllowed(car, slideX, car.z, car.yaw), clearZ = moveAllowed(car, car.x, slideZ, car.yaw);
-        if (clearX) car.x = slideX;
-        if (clearZ && moveAllowed(car, car.x, slideZ, car.yaw)) car.z = slideZ;
-        if (!clearX) car.vx *= -0.12;
-        if (!clearZ) car.vz *= -0.12;
-      }
-    }
-  }
-  car.v = car.vx * nhx + car.vz * nhz;
-  // a sudden loss of speed (wall, car) is an impact: 77-combat turns it into damage
-  const lost = sp0 - Math.hypot(car.vx, car.vz) - Math.abs(acc) * dt;
-  if (lost > 2.5 && VV.onImpact) VV.onImpact(car, lost, car.lastHit);
-  // ground follow: pitch / roll / height
-  const g = groundUnder(car);
-  const gy = (g.front + g.rear) / 2;
-  if (gy >= car.y - 0.02) { car.y += (gy - car.y) * Math.min(1, dt * 18); car.vy = 0; }
-  else { car.vy = (car.vy || 0) - 22 * dt; car.y = Math.max(gy, car.y + car.vy * dt); if (car.y <= gy) car.vy = 0; }
-  const pT = Math.atan2(g.rear - g.front, car.wheelbase), rT = Math.atan2(g.left - g.right, car.halfW * 2 - 0.4);
-  // suspension: squat on accel, dive on brake, lean in corners
-  const lean = AF.clamp(-yawRate * f * 0.004, -0.06, 0.06);
-  const dive = AF.clamp(-acc * 0.0035, -0.04, 0.05);
-  const suspension = 1 - Math.exp(-dt * 9);
-  car.pitch += (pT + dive - car.pitch) * suspension;
-  if (!car.type.solo) car.roll += (rT + lean - car.roll) * suspension;
-  // a faint, position-keyed road texture (was per-frame random noise, which made flat asphalt feel bumpy)
-  car.bobV += (-car.bob * 90 - car.bobV * 9) * dt + (AF.noise2(car.x * 0.8, car.z * 0.8) - 0.5) * Math.min(sp, 20) * 0.006 * dt;
-  car.bob += car.bobV * dt; car.bob = AF.clamp(car.bob, -0.025, 0.025);
-}
-VV.physics = physics;
-function exitSpot(car) {
-  const s = Math.sin(car.yaw), c = Math.cos(car.yaw);
-  for (const [lx, lz] of [[car.halfW + 0.7, 0.4], [-(car.halfW + 0.7), 0.4], [0, -(car.halfL + 0.9)], [0, car.halfL + 0.9], [car.halfW + 1.5, -1.5]]) {
-    const x = car.x + lx * c + lz * s, z = car.z - lx * s + lz * c;
-    const y = AF.surfaceBelow(x, z, car.y + 1.5, 4);
-    if (!AF.boxBlocked(x, y + 0.05, z, 0.3, 1.7)) return { x, y, z };
-  }
-  return { x: car.x + (car.halfW + 0.7) * c, y: car.y + 0.1, z: car.z - (car.halfW + 0.7) * s };
-}
 VV.exitCar = () => {
   const car = DR.car; if (!car) return;
-  const p = exitSpot(car);
+  const p = VV.exitSpot(car);
   AF.setMode('walk', { x: p.x, y: p.y, z: p.z, yaw: car.yaw + Math.PI });
 };
 // the seated driver inside a car body sits in the car's own shadow: skip its shadow draws (bikes keep them)
 const avatarShadow = (on) => { const m = AF.player && AF.player.mesh; if (m) m.traverse((o) => { if (o.isMesh && o.name !== 'held') o.castShadow = on; }); };
+const flood = (car) => {   // the engine drowns: the driver swims out, the car stays on the bottom until it is cleared away
+  const y = AF.PL.waterAt(car.x, car.z);
+  AF.emit('toast', 'The engine floods \u2014 swim for it!'); if (AF.audio) AF.audio.play('splash', { x: car.x, y, z: car.z });
+  AF.setMode('walk', { x: car.x + Math.cos(car.yaw) * (car.halfW + 0.6), y: y - 1.1, z: car.z - Math.sin(car.yaw) * (car.halfW + 0.6), yaw: car.yaw });
+  car.dead = true; car.deadT = AF.clock.t; car.temp = true;
+};
+VV.driveCam = DR.chase;
 AF.modes.drive = {
   enter(opts = {}, from) {
     const car = opts.car || VV.cars.find((c) => c.parked) || VV.cars[0];
     if (!car) { AF.setMode(from || 'aerial'); return; }
-    DR.car = car; VV.player = car;
+    DR.car = car; VV.player = car; DR.out = false; DR.wet = 0;
     if (car.ai) { VV.detachTraffic(car); VV.ai.splice(VV.ai.indexOf(car), 1); car.ai = null; }
     car.player = true; car.active = true; car.parked = false; car.driver = -1; car.moved = true;
-    car.pushLife = car.pushX = car.pushZ = car.pushSpin = 0;
+    car.pushLife = car.pushX = car.pushZ = car.pushSpin = 0; VV.settle(car);
     car.vx = Math.sin(car.yaw) * car.v; car.vz = Math.cos(car.yaw) * car.v;
-    DR.bike = car.type.kind === 'bike' && !!car.type.solo;
+    DR.bike = car.type.kind === 'bike'; DR.solo = DR.bike && !!car.type.solo;
     if (AF.player && AF.player.setVisible) AF.player.setVisible(true);
     avatarShadow(DR.bike);
-    const L = seatLocal(car);
     // tall bodies (vans, the armoured car) lift and lengthen the boom so the roof never fills the view
-    const tall = car.type.big || DR.bike ? 0 : Math.max(0, (car.height || 2) - 2.2);
-    const eye = VV.models[car.key].spec.eye || (car.type.kind === 'bike' ? [L[0], 1.52, L[2] + 0.24] : [L[0], L[1] + 1, L[2] + 0.1]);
-    DR.chase.set({ dist: car.type.big ? 13 : DR.bike ? 5.5 : 8.5 + tall * 3, height: (DR.bike ? 1.5 : 1.3) + (car.type.big ? 1.2 : 0) + tall * 1.3, eye });
-    if (!AF.touch) AF.ui.help('[W/S] Throttle · [A/D] Steer · [Space] Brake · [E] Exit', 4500);
+    const tall = car.type.big || DR.bike ? 0 : Math.max(0, (car.height || 2) - 2.2), F = VV.fitOf(car.type);
+    DR.chase.set({ dist: car.type.big ? 13 : DR.solo ? 5.5 : DR.bike ? 6.2 : 8.5 + tall * 3, height: (DR.bike ? 1.5 : 1.3) + (car.type.big ? 1.2 : 0) + tall * 1.3, eye: VV.eyeOf(car, 0).slice(), tilt: DR.bike ? -0.2 : car.type.big ? -0.12 : -0.085, lean: DR.solo ? 0.5 : 0.7, inside: F.hw ? F.hw - 0.1 : 0 });
+    if (!AF.touch) AF.ui.help('[W/S] Throttle \u00b7 [A/D] Steer \u00b7 [Space] Handbrake \u00b7 [E] Exit', 4500);
   },
   exit(to) {
     const car = DR.car;
-    if (car) { car.player = false; car.parked = true; car.v = 0; car.vx = car.vz = 0; car.steer *= 0.5; car.roll = 0; placeMesh(car); if (car.interact) car.sync(); }
+    if (car) { car.player = false; car.parked = true; car.v = 0; car.vx = car.vz = 0; car.steer *= 0.5; const gp = car.gp || 0, gr = car.gr || 0; if (car.air > 0) car.y = AF.surfaceBelow(car.x, car.z, car.y + 0.6, 40); VV.settle(car); car.pitch = gp; car.roll = DR.solo ? 0.14 : gr; placeMesh(car); if (car.interact) car.sync(); }
     DR.car = null; VV.player = null; if (AF.PL) AF.PL.seat = null;
     if (AF.player && AF.player.setVisible) AF.player.setVisible(true);
     avatarShadow(true);
@@ -909,22 +734,31 @@ AF.modes.drive = {
     const V = AF.Vehicle.input(), inp = DRIVE_INPUT;
     inp.up = V.thr > 0; inp.down = V.thr < 0; inp.thr = V.thr > 0 ? V.thr : 1;
     inp.left = Math.max(0, -V.steer); inp.right = Math.max(0, V.steer); inp.brake = V.brake;
+    // getting out at speed: the driver brakes to a stop first
+    if (V.exit) DR.out = true; if (DR.out && (inp.up || inp.brake)) DR.out = V.exit;
+    if (DR.out) { inp.up = false; inp.down = car.v > 0.3; inp.brake = !inp.down; }
     if (VV.autoInput) Object.assign(inp, VV.autoInput);
-    // fixed <= 1/60 s substeps: a phone's uneven frame times no longer shake the suspension and contacts
-    const nSub = Math.min(4, Math.ceil(dt * 60 - 0.01)) || 1;
-    for (let i = 0; i < nSub; i++) physics(car, dt / nSub, inp);
-    if (DR.bike) {
-      const lean = -car.steer * AF.clamp(Math.abs(car.v) / 9, 0, 1) * 1.1;
-      car.roll += (lean - car.roll) * (1 - Math.exp(-dt * 6));
+    physics(car, dt, inp);
+    // rider's lean, tyre smoke, landings, the view opening up with speed
+    const av = Math.abs(car.v), CF = AF.camfx;
+    if (CF) { CF.fov(AF.smooth(13, 32, av) * 7); if (av > 14) CF.rumble('road', AF.smooth(14, 34, av) * 0.0013, 8); if (car.landed > 2.5) CF.shake(Math.min(0.04, car.landed * 0.004), 0.3, 9); }
+    if (car.landed > 3 && AF.audio) AF.audio.play('step_concrete', { x: car.x, y: car.y, z: car.z, vol: Math.min(1, car.landed * 0.12), rate: 0.5 });
+    if (car.slide > 0.35 && !(car.air > 0) && AF.fx && AF.fx.burst && (DR.puff = (DR.puff || 0) - dt) <= 0) {
+      DR.puff = 0.06; const s = Math.sin(car.yaw), c = Math.cos(car.yaw), side = (AF.clock.frame & 1) ? 1 : -1, lx = side * (car.halfW - 0.2), lz = -car.wheelbase / 2;
+      AF.fx.burst('dust', car.x + lx * c + lz * s, car.y + 0.12, car.z - lx * s + lz * c, 1, { size: 0.5 + car.slide * 0.5 });
     }
+    // water: it drags at the wheels, then drowns the engine
+    const depth = AF.PL.waterAt ? AF.PL.waterAt(car.x, car.z) - car.y : -1;
+    if (depth > 0.25) { const k = Math.exp(-dt * Math.min(3, depth * 2.2)); car.vx *= k; car.vz *= k; if (depth > 1.05 && (DR.wet += dt) > 0.6) { flood(car); return; } } else DR.wet = 0;
     // the player rides in every vehicle (open cars and bikes show them): the avatar root sits seatH + 0.12 below a car's seat surface
-    const L = seatLocal(car); if (!DR.bike) L[1] -= 0.57;
+    const L = seatLocal(car); if (!DR.solo) L[1] -= 0.57;
     AF.Vehicle.seat(car, L, DR.bike ? DR.seat : CAR_SEAT);
     placeMesh(car);
     if (car.interact) car.sync();
+    DR.chase.slip = av > 5 && !(car.air > 0) ? AF.angDiff(car.yaw, Math.atan2(car.vx, car.vz)) : 0; if (car.v < 0) DR.chase.slip = 0;
     DR.chase.update(dt, car.x, car.y + car.bob, car.z, car.yaw, car.pitch, car.roll);
     AF.Vehicle.hud(car.v, car.name);
-    if (V.exit) VV.exitCar();
+    if (DR.out && av < 2.6) { DR.out = false; VV.exitCar(); }
   },
 };
 
@@ -933,17 +767,54 @@ let WHEEL_IM = null, DRV_IM = null;
 const tmpObj = new THREE.Object3D();
 const FRUSTUM = new THREE.Frustum(), FR_M = new THREE.Matrix4(), FR_S = new THREE.Sphere();
 const IMS = VV.ims = new Map();          // model key -> { full, glass, lod, cap, n, nl }
-const LOD_D = 90, FAR_D = 300, LAMP_D = 720, DETAIL_D = 110;
+const MID_D = AF.MOBILE ? 26 : 42, LOD_D = AF.MOBILE ? 75 : 105, FAR_D = 300, LAMP_D = 720;   // metres: full -> mid -> far -> not drawn, night lamps on their own
 const REAR_Q = new THREE.Quaternion(), FRONT_Q = new THREE.Quaternion();
 const BATCHES = new Map(), DRIVER_COUNTS = new Uint16Array(3);
 let PAINT_MAT = null;
+// a type's body at three distances, painted per instance: full (interior, glass, baked AO), mid (the same silhouette without what a glance
+// can't resolve: opaque glass, no interior, flat AO, wheels baked in: no separate wheels, glass or driver), far (blocks of 0.3 m)
+const HIDDEN = 65535, slotCols = () => [AF.col(0x010203), AF.col(0x020304), AF.col(0x030405)];
+const toSlots = (geo) => {
+  const slots = slotCols(), source = geo.getAttribute('aPal'), values = new Float32Array(source.count);
+  for (let index = 0; index < source.count; index++) { const value = source.getX(index), slot = slots.indexOf(value); values[index] = slot < 0 ? value : -slot - 1; }
+  geo.setAttribute('aPal', new THREE.BufferAttribute(values, 1)); return geo;
+};
+// air a camera outside can't reach becomes 'hidden' (never meshed, hides the faces round it)
+function sealInside(m, fill) {
+  const { w, h, d, v } = m, open = new Uint8Array(v.length), stack = [], push = (x, y, z) => { if (x < 0 || y < 0 || z < 0 || x >= w || y >= h || z >= d) return; const i = (x * h + y) * d + z; if (open[i] || v[i]) return; open[i] = 1; stack.push(x, y, z); };
+  for (let x = 0; x < w; x++) for (let y = 0; y < h; y++) for (let z = 0; z < d; z++) if (!x || !y || !z || x === w - 1 || y === h - 1 || z === d - 1) push(x, y, z);
+  while (stack.length) { const z = stack.pop(), y = stack.pop(), x = stack.pop(); push(x + 1, y, z); push(x - 1, y, z); push(x, y + 1, z); push(x, y - 1, z); push(x, y, z + 1); push(x, y, z - 1); }
+  for (let i = 0; i < v.length; i++) if (!v[i] && !open[i]) v[i] = fill;
+}
+function bakeWheels(m, Wl) {
+  const k = kcols(), R = Wl.wr + 0.1;
+  for (const az of Wl.axles) for (let y = 0; y < m.h; y++) for (let z = 0; z < m.d; z++) {
+    const d = Math.hypot(z + 0.5 - (az + 0.5), y + 0.5 - Wl.wr); if (d > R) continue;
+    for (const [x, face] of [[0, 1], [1, 0], [2, 0], [m.w - 1, 1], [m.w - 2, 0], [m.w - 3, 0]]) m.set(x, y, z, face ? (d < R - 1.9 ? k.hub : d < R - 1.1 ? k.whiteRim : k.tyre) : d < R - 1.1 ? k.dark : k.tyre);
+  }
+}
+const buildType = (T, fp) => { const c = slotCols(); return T.build({ a: c[0], b: c[1], f: c[2], seat: kcols()[T.seat], fp }); };
 function batchGeo(tid) {
   if (BATCHES.has(tid)) return BATCHES.get(tid);
-  const T = TYPES.find(type => type.id === tid), slots = [AF.col(0x010203), AF.col(0x020304), AF.col(0x030405)];
-  const m = T.build({ a: slots[0], b: slots[1], f: slots[2], seat: kcols()[T.seat] }), geo = AF.meshModel(m, { vs: CVS, anchor: [0.5, 0, 0.5] }), lod = AF.lodOf(geo);
-  for (const geometry of [geo, lod]) if (geometry) { const source = geometry.getAttribute('aPal'), values = new Float32Array(source.count); for (let index = 0; index < source.count; index++) { const value = source.getX(index), slot = slots.indexOf(value); values[index] = slot < 0 ? value : -slot - 1; } geometry.setAttribute('aPal', new THREE.BufferAttribute(values, 1)); }
-  const result = { geo, lod }; BATCHES.set(tid, result); return result;
+  const T = TYPES.find(type => type.id === tid), m = buildType(T), vs = T.vs || CVS, anchor = [0.5, 0, 0.5], geo = toSlots(AF.meshModel(m, { vs, anchor })), k = kcols();
+  const far = new AF.Model(m.w, m.h, m.d), GL = AF.PAL.glass; far.v.set(m.v); for (let i = 0; i < far.v.length; i++) if (GL[far.v[i]]) far.v[i] = k.pane;
+  bakeWheels(far, WHEELS[tid]); const mid = new AF.Model(m.w, m.h, m.d); mid.v.set(far.v); sealInside(mid, HIDDEN); sealInside(far, slotCols()[0]);
+  const midGeo = toSlots(AF.meshModel(mid, { vs, anchor, flat: true })), farSrc = AF.meshModel(far, { vs, anchor, flat: true }), lod = AF.lodOf(farSrc); if (lod) toSlots(lod);
+  delete geo.userData.src; delete midGeo.userData.src; farSrc.dispose();
+  const crew = T.crew ? toSlots(AF.meshModel(T.crew(), { vs, anchor })) : null;
+  const result = { geo, mid: midGeo, lod, crew }; BATCHES.set(tid, result); return result;
 }
+// the body from the driver's seat + the cockpit round it (50-cockpit), one instance of the same painted material
+const FPB = new Map();
+function fpBatch(tid) {
+  let r = FPB.get(tid); if (r) return r;
+  const T = TYPES.find(type => type.id === tid), c = slotCols(), m = buildType(T, true), parts = [AF.meshModel(m, { vs: T.vs || CVS, anchor: [0.5, 0, 0.5] })];
+  if (T.kind !== 'bike') parts.push(...AF.cockpit.carParts(T, fitOf(T), { a: c[0], b: c[1] }));
+  const geo = toSlots(AF.cockpit.merge(parts)), im = new THREE.InstancedMesh(geo, paintMaterial(), 1); im.customDepthMaterial = AF.mat.depthInst; im.castShadow = im.receiveShadow = true; im.frustumCulled = false; im.name = 'cockpit:' + tid; im.visible = false; im.count = 0;
+  geo.setAttribute('carPaint', new THREE.InstancedBufferAttribute(new Float32Array(3), 3)); geo.setAttribute('carDmg', new THREE.InstancedBufferAttribute(new Float32Array(1), 1)); AF.scene.add(im);
+  FPB.set(tid, r = im); return r;
+}
+VV.fpBatch = fpBatch;
 function paintMaterial() {
   if (PAINT_MAT) return PAINT_MAT;
   PAINT_MAT = AF.mat.patchVoxel(AF.mat.voxelInst.clone(), 'car-paint'); const compile = PAINT_MAT.onBeforeCompile;
@@ -951,7 +822,7 @@ function paintMaterial() {
     compile(shader, renderer);
     shader.vertexShader = shader.vertexShader.replace('attribute float aPal;', 'attribute float aPal; attribute vec3 carPaint; attribute float carDmg; varying float vCarDmg;').replace('vec2 pUV =', 'vCarDmg = carDmg; float carPal = aPal < -2.5 ? carPaint.z : aPal < -1.5 ? carPaint.y : aPal < -0.5 ? carPaint.x : aPal;\nvec2 pUV =').replace('mod(aPal,', 'mod(carPal,').replace('floor(aPal /', 'floor(carPal /');
     // damage (0..1): soot and dents in blotches keyed to the model position, so a wreck reads charred, not just dark
-    shader.fragmentShader = shader.fragmentShader.replace('varying vec3 vAlb;', 'varying float vCarDmg; varying vec3 vAlb;').replace('diffuseColor.rgb *= vAlb * ao * shade * patMul;', 'diffuseColor.rgb *= vAlb * ao * shade * patMul;\n      if (vCarDmg > 0.0) diffuseColor.rgb *= 1.0 - vCarDmg * (0.3 + 0.62 * step(1.0 - vCarDmg, afHash(floor(vAfOP * 6.0))));');
+    shader.fragmentShader = shader.fragmentShader.replace('varying vec3 vAlb;', 'varying float vCarDmg; varying vec3 vAlb;').replace(/diffuseColor\.rgb \*= vAlb[^;]*;/, (line) => line + '\n      if (vCarDmg > 0.0) diffuseColor.rgb *= 1.0 - vCarDmg * (0.3 + 0.62 * step(1.0 - vCarDmg, afHash(floor(vAfOP * 6.0))));');
   }; return PAINT_MAT;
 }
 function ensureIM(key, cap) {
@@ -961,14 +832,12 @@ function ensureIM(key, cap) {
   // runtime cars (squads, kerb cars taken) grow the batch by half again, not one slot per car
   if (r) cap = Math.max(cap, Math.ceil(r.cap * 1.5), r.cap + 8);
   const G = batchGeo(key);
-  if (r) for (const o of [r.full, r.glass, r.lod]) if (o) { AF.scene.remove(o); o.dispose && o.dispose(); }
-  const mk = (geo, mat, shadow) => { const im = new THREE.InstancedMesh(geo, mat, cap); im.castShadow = shadow; im.customDepthMaterial = AF.mat.depthInst; im.receiveShadow = true; im.frustumCulled = false; im.count = 0; im.name = 'cars:' + key; AF.scene.add(im); return im; };
-  const full = mk(G.geo, paintMaterial(), true);
-  const glass = G.geo.userData.glass ? mk(G.geo.userData.glass, AF.mat.glass, false) : null; if (glass) glass.renderOrder = 2;
-  const lod = G.lod ? mk(G.lod, paintMaterial(), false) : null;
-  const paint = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3), farPaint = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3), dmg = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1);
-  full.geometry.setAttribute('carPaint', paint); full.geometry.setAttribute('carDmg', dmg); if (lod) lod.geometry.setAttribute('carPaint', farPaint);
-  r = { full, glass, lod, paint, farPaint, dmg, dmgRange: { start: 0, count: 0 }, paintRange: { start: 0, count: 0 }, farRange: { start: 0, count: 0 }, cap, n: 0, nl: 0 }; IMS.set(key, r);
+  if (r) for (const o of [r.full, r.glass, r.mid, r.lod, r.crew]) if (o) { AF.scene.remove(o); o.dispose && o.dispose(); }
+  const mk = (geo, mat, shadow) => { const im = new THREE.InstancedMesh(geo, mat, cap); im.castShadow = shadow; im.customDepthMaterial = AF.mat.depthInst; im.receiveShadow = true; im.frustumCulled = false; im.count = 0; im.visible = false; im.name = 'cars:' + key; AF.scene.add(im); return im; };
+  const paintOf = (im) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3), d = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1); im.geometry.setAttribute('carPaint', a); im.geometry.setAttribute('carDmg', d); return { im, n: 0, paint: a, dmg: d, pr: { start: 0, count: 0 }, dr: { start: 0, count: 0 } }; };
+  const full = mk(G.geo, paintMaterial(), true), glass = G.geo.userData.glass ? mk(G.geo.userData.glass, AF.mat.glass, false) : null; if (glass) glass.renderOrder = 2;
+  const mid = mk(G.mid, paintMaterial(), true), lod = G.lod ? mk(G.lod, paintMaterial(), false) : null, crew = G.crew ? mk(G.crew, paintMaterial(), true) : null;
+  r = { full, glass, mid, lod, crew, L: [paintOf(full), paintOf(mid), lod ? paintOf(lod) : null], C: crew ? paintOf(crew) : null, cap }; IMS.set(key, r);
   return r;
 }
 // night lamps: one additive Points cloud (2 head + 2 tail per car) + instanced headlight pools on the road
@@ -990,16 +859,27 @@ function buildLamps(maxCars) {
   LAMP.pool = new THREE.InstancedMesh(pg, pm, maxCars); LAMP.pool.frustumCulled = false; LAMP.pool.renderOrder = 3; LAMP.pool.count = 0; LAMP.pool.name = 'car-pools'; LAMP.pool.castShadow = false; LAMP.pool.receiveShadow = false; AF.scene.add(LAMP.pool);
 }
 const LV3 = new THREE.Vector3();
+let lampN = 0;
+const lamp = (lx, ly, lz, r, g, b) => {   // one glow point at a car-local spot of tmpM
+  if (lampN >= LAMP.max * 4) return; LV3.set(lx, ly, lz).applyMatrix4(tmpM); const i = lampN++ * 3;
+  LAMP.pos[i] = LV3.x; LAMP.pos[i + 1] = LV3.y; LAMP.pos[i + 2] = LV3.z; LAMP.col[i] = r; LAMP.col[i + 1] = g; LAMP.col[i + 2] = b;
+};
+const putPart = (E, pal, dmg, cap) => { if (!E || E.n >= cap) return false; E.im.setMatrixAt(E.n, tmpM); E.paint.setXYZ(E.n, pal.a, pal.b, pal.f); E.dmg.array[E.n] = dmg; E.n++; return true; };
+const flushPart = (E) => {
+  if (!E) return; const im = E.im, n = E.n; im.count = n; im.visible = n > 0; if (!n) return;
+  im.instanceMatrix.needsUpdate = true; E.paint.clearUpdateRanges(); E.pr.count = n * 3; E.paint.updateRanges.push(E.pr); E.paint.needsUpdate = true; E.dmg.clearUpdateRanges(); E.dr.count = n; E.dmg.updateRanges.push(E.dr); E.dmg.needsUpdate = true;
+};
 function syncInstances(dt) {
   if (!WHEEL_IM) return;
-  let wi = 0, li = 0, pi = 0; const dc = DRIVER_COUNTS; dc.fill(0);
+  let wi = 0, pi = 0; const dc = DRIVER_COUNTS; dc.fill(0); lampN = 0;
   const camO = AF.camera, cam = camO.position;
   camO.updateMatrixWorld();
   FR_M.multiplyMatrices(camO.projectionMatrix, camO.matrixWorldInverse); FRUSTUM.setFromProjectionMatrix(FR_M);
-  for (const r of IMS.values()) { r.n = 0; r.nl = 0; }
+  for (const r of IMS.values()) { r.L[0].n = r.L[1].n = 0; if (r.L[2]) r.L[2].n = 0; if (r.C) r.C.n = 0; }
+  for (const im of FPB.values()) if (im.visible) { im.visible = false; im.count = 0; }
   if (LEG_IM) LEG_IM.count0 = 0;
-  const tm = AF.time, night = tm?.night ?? ((tm?.hours < 6.3 || tm?.hours > 18.9) ? 1 : 0);
-  const lampsOn = night > 0.15 && LAMP.pts, lampK = Math.min(1, (night - 0.15) / 0.35);
+  const tm = AF.time, night = tm?.night ?? ((tm?.hours < 6.3 || tm?.hours > 18.9) ? 1 : 0), inside = AF.cockpit && AF.cockpit.current ? AF.cockpit.current() : null;
+  const lampsOn = night > 0.15 && LAMP.pts, lampK = Math.min(1, (night - 0.15) / 0.35), blink = LAMP.pts && (AF.clock.w * 1.6) % 1 < 0.55;
   for (const car of VV.cars) {
     if (car.active === false || (VV.hideTraffic && car.ai)) { car.inView = false; continue; }
     const d = Math.hypot(car.x - cam.x, car.y - cam.y, car.z - cam.z);
@@ -1009,79 +889,77 @@ function syncInstances(dt) {
     if (!car.player && car.interact && car.ai && d < 60) car.sync();
     if (far && (!lampsOn || !inView || d > LAMP_D)) { car.vPrev = car.v; continue; }
     // wheel spin + brake lamps only for cars that are drawn (most of the fleet is far or behind the camera every frame)
-    car.spin += (car.v * dt) / car.wr;
+    car.spin = (car.spin + (car.v * dt) / car.wr) % (Math.PI * 2);
     if (dt > 0) { const dv = (car.v - car.vPrev) / dt, want = (dv < -1.2 || (car.v < 0.3 && car.ai)) ? 1 : 0; car.brake = want > car.brake ? Math.min(1, car.brake + dt * 8) : Math.max(0, car.brake - dt * 3); car.vPrev = car.v; }
     const alpha = VV.renderAlpha ?? 1, interpolate = car.ai && car.renderNear && car.prevX != null;
     const drawX = interpolate ? car.prevX + (car.x - car.prevX) * alpha : car.x, drawZ = interpolate ? car.prevZ + (car.z - car.prevZ) * alpha : car.z, drawYaw = interpolate ? car.prevYaw + AF.angDiff(car.prevYaw, car.yaw) * alpha : car.yaw;
-    if (!car.player) { const m = car.mesh; m.position.set(drawX, car.y + car.bob, drawZ); m.rotation.set(car.pitch, drawYaw, car.roll, 'YXZ'); }
+    const drawY = (interpolate && Math.abs(car.y - car.prevY) < 2 ? car.prevY + (car.y - car.prevY) * alpha : car.y) + car.bob;
+    if (!car.player) { const m = car.mesh; m.position.set(drawX, drawY, drawZ); m.rotation.set(car.pitch, drawYaw, car.roll, 'YXZ'); }
     if (!car.pitch && !car.roll) tmpQ.set(0, Math.sin(drawYaw / 2), 0, Math.cos(drawYaw / 2)); else { tmpE.set(car.pitch, drawYaw, car.roll, 'YXZ'); tmpQ.setFromEuler(tmpE); }
-    tmpM.compose(tmpV.set(drawX, car.y + car.bob, drawZ), tmpQ, tmpS.set(1, 1, 1));
-    const r = IMS.get(car.type.id) || ensureIM(car.type.id, 4), pal = VV.models[car.key].pal;
-    if (!r) continue;
-    const wantLod = car.isLod ? (d > LOD_D - 12) : (d > LOD_D + 12);
-    car.isLod = wantLod;
-    if (far) { /* lamps only */ }
-    else if (!wantLod || !r.lod) {
-      if (r.n < r.cap) { r.full.setMatrixAt(r.n, tmpM); r.paint.setXYZ(r.n, pal.a, pal.b, pal.f); r.dmg.array[r.n] = car.dmg || 0; if (r.glass) r.glass.setMatrixAt(r.n, tmpM); r.n++; }
-    } else if (r.nl < r.cap) { r.lod.setMatrixAt(r.nl, tmpM); r.farPaint.setXYZ(r.nl++, pal.a, pal.b, pal.f); }
-    const wantDetail = car.isDetail ? (d < DETAIL_D + 10) : (d < DETAIL_D - 10);
-    car.isDetail = wantDetail;
-    if (!far && wantDetail) {
+    tmpM.compose(tmpV.set(drawX, drawY, drawZ), tmpQ, tmpS.set(1, 1, 1));
+    const r = IMS.get(car.type.id) || ensureIM(car.type.id, 4), pal = VV.models[car.key].pal, L = r.L, dmg = car.dmg || 0;
+    if (car === inside) {   // seen from its own seat: the cut-open body with the cockpit in it
+      const im = fpBatch(car.type.id), a = im.geometry.attributes; im.setMatrixAt(0, tmpM); im.instanceMatrix.needsUpdate = true; a.carPaint.setXYZ(0, pal.a, pal.b, pal.f); a.carPaint.needsUpdate = true; a.carDmg.array[0] = dmg; a.carDmg.needsUpdate = true; im.count = 1; im.visible = true; car.lod = 0;
+    } else if (!far) {
+      // full -> mid -> far with a band of slack either way, so nothing flickers at the edge
+      let q = car.lod | 0; q = d > LOD_D + 8 ? 2 : d < MID_D - 4 ? 0 : q === 0 ? (d > MID_D + 4 ? 1 : 0) : q === 2 ? (d < LOD_D - 8 ? 1 : 2) : 1; car.lod = q;
+      if (q === 2 && L[2]) putPart(L[2], pal, dmg, r.cap);
+      else if (q === 1 || (q === 2 && !L[2])) putPart(L[1], pal, dmg, r.cap);
+      else if (putPart(L[0], pal, dmg, r.cap) && r.glass) r.glass.setMatrixAt(L[0].n - 1, tmpM);
+      if (q < 2 && r.C && car.ai) putPart(r.C, pal, 0, r.cap);
+    }
+    if (!far && car.lod === 0) {
       tmpE.set(car.spin, 0, 0, 'YXZ'); REAR_Q.setFromEuler(tmpE); tmpE.set(car.spin, car.steer, 0, 'YXZ'); FRONT_Q.setFromEuler(tmpE);
-      for (const w of car.wheels) {
-        if (wi >= WHEEL_IM.userData.max) break;
-        tmpM2.compose(tmpV.set(w.lx, w.ly - car.bob, w.lz), w.front ? FRONT_Q : REAR_Q, tmpS.setScalar(car.ws)).premultiply(tmpM);
+      const G = car.player && car.gh ? car.gh : null, W = car.wheels;
+      for (let index = 0; index < W.length; index++) {
+        if (wi >= WHEEL_IM.userData.max) break; const w = W[index];
+        // the player's wheels stay on the ground while the body squats, dives and rolls over them
+        let ly = w.ly - car.bob; if (G) ly = w.ly + AF.clamp(G[(w.front ? 0 : 2) + (w.side > 0 ? 0 : 1)] - (drawY - w.lz * Math.sin(car.pitch) + w.lx * Math.sin(car.roll)), -0.12, 0.12);
+        tmpM2.compose(tmpV.set(w.lx, ly, w.lz), w.front ? FRONT_Q : REAR_Q, tmpS.setScalar(car.ws)).premultiply(tmpM);
         WHEEL_IM.setMatrixAt(wi++, tmpM2);
       }
-      if (car.type.horse && LEG_IM) {
-        car.gait += car.v * dt * 1.55;
-        const sw = Math.sin(car.gait), amp = Math.min(1, car.v * 0.6) * 0.42;
-        for (let li2 = 0; li2 < 4; li2++) {
-          if (LEG_IM.count0 >= LEG_IM.userData.max) break;
-          const fr2 = li2 < 2, sd = li2 % 2 ? 1 : -1, ph2 = (fr2 ? 1 : -1) * sd * sw;   // diagonal pairs move together
-          tmpObj.position.set(sd * 0.17, 1.12, fr2 ? 2.05 : 0.85); tmpObj.rotation.set(ph2 * amp, 0, 0); tmpObj.scale.setScalar(1); tmpObj.updateMatrix();
-          tmpM2.multiplyMatrices(tmpM, tmpObj.matrix); LEG_IM.setMatrixAt(LEG_IM.count0++, tmpM2);
-        }
-      }
-      if (car.driver >= 0 && DRV_IM) {
+      if (car.driver >= 0 && DRV_IM && !car.player) {
         const im = DRV_IM[car.driver], i = dc[car.driver];
-        if (i < im.userData.max) {
-          const L = seatLocal(car);
-          tmpM2.makeTranslation(L[0], L[1], L[2]).premultiply(tmpM); im.setMatrixAt(i, tmpM2); dc[car.driver]++;
-        }
+        if (i < im.userData.max) { const S = seatLocal(car); tmpM2.makeTranslation(S[0], S[1], S[2]).premultiply(tmpM); im.setMatrixAt(i, tmpM2); dc[car.driver]++; }
       }
     }
-    // night: head + tail lamps for every moving (or driven) car, pools under the near ones
-    if (lampsOn && (car.ai || car.player || car.net != null) && !car.type.horse && li + 4 <= LAMP.max * 4) {
-      const hy = car.type.big ? 0.95 : 0.78, hw = car.halfW - 0.22;
-      const far2 = d > 220 ? 1.6 : 1;   // far lamps a touch brighter so the avenues read as rivers of light
-      for (let lamp = 0; lamp < 4; lamp++) {
-        const tail = lamp > 1, lx = lamp % 2 ? -hw : hw, ly = tail ? 0.7 : hy, lz = (tail ? -1 : 1) * (car.halfL + 0.05), cr = tail ? 0.9 : 1, cg = tail ? 0.08 : 0.86, cb = tail ? 0.04 : 0.6;
-        LV3.set(lx, ly, lz).applyMatrix4(tmpM); const i3 = li * 3;
-        LAMP.pos[i3] = LV3.x; LAMP.pos[i3 + 1] = LV3.y; LAMP.pos[i3 + 2] = LV3.z;
-        const kk = lampK * far2 * (lz < 0 ? 0.55 + car.brake * 0.9 : 1);
-        LAMP.col[i3] = cr * kk; LAMP.col[i3 + 1] = cg * kk; LAMP.col[i3 + 2] = cb * kk; li++;
+    if (!far && car.lod < 2 && car.type.horse && LEG_IM) {
+      car.gait += car.v * dt * 1.55;
+      const sw = Math.sin(car.gait), amp = Math.min(1, car.v * 0.6) * 0.42;
+      for (let leg = 0; leg < 4; leg++) {
+        if (LEG_IM.count0 >= LEG_IM.userData.max) break;
+        const front = leg < 2, side = leg % 2 ? 1 : -1, swing = (front ? 1 : -1) * side * sw;   // diagonal pairs move together
+        tmpObj.position.set(side * 0.17, 1.12, front ? 2.05 : 0.85); tmpObj.rotation.set(swing * amp, 0, 0); tmpObj.scale.setScalar(1); tmpObj.updateMatrix();
+        tmpM2.multiplyMatrices(tmpM, tmpObj.matrix); LEG_IM.setMatrixAt(LEG_IM.count0++, tmpM2);
       }
-      if (d < 260 && pi < LAMP.max) { tmpObj.position.set(car.x, car.y + 0.04, car.z); tmpObj.rotation.set(0, car.yaw, 0); tmpObj.scale.setScalar(car.type.big ? 1.2 : 1); tmpObj.updateMatrix(); LAMP.pool.setMatrixAt(pi++, tmpObj.matrix); }
     }
+    // lamps. Night: head + tail for every moving (or driven) car, pools under the near ones; day and night: brake lights and turn signals nearby
+    const live = LAMP.pts && (car.ai || car.player || car.net != null) && !car.type.horse && !car.dead;
+    if (!live) continue;
+    const one = car.type.kind === 'bike', hy = car.type.big ? 0.95 : 0.78, hw = one ? 0 : car.halfW - 0.22, ox = one && !car.type.solo ? 0.3 : 0, zf = car.halfL + 0.05, near = d < 110 && car !== inside;
+    if (lampsOn) {
+      const far2 = lampK * (d > 220 ? 1.6 : 1), t = far2 * (0.55 + car.brake * 0.9);   // far lamps a touch brighter so the avenues read as rivers of light
+      for (let index = one ? 1 : 0; index < 2; index++) { const lx = ox + (index ? -hw : hw); if (car !== inside) lamp(lx, one ? 0.95 : hy, zf, far2, 0.86 * far2, 0.6 * far2); lamp(lx, 0.7, -zf, 0.9 * t, 0.08 * t, 0.04 * t); }
+      if (d < 260 && pi < LAMP.max) { tmpObj.position.set(drawX, car.y + 0.04, drawZ); tmpObj.rotation.set(car.pitch, drawYaw, 0, 'YXZ'); tmpObj.scale.setScalar(car.type.big ? 1.2 : 1); tmpObj.updateMatrix(); LAMP.pool.setMatrixAt(pi++, tmpObj.matrix); }
+    } else if (near && car.brake > 0.15) { const b = 0.42 * car.brake; for (let index = one ? 1 : 0; index < 2; index++) lamp(ox + (index ? -hw : hw), 0.72, -zf, b, b * 0.07, b * 0.03); }
+    const turn = near && blink ? car.ai ? car.ai.turn : 0 : 0;
+    if (turn) { const lx = turn * (car.halfW - 0.08), b = lampsOn ? 0.7 : 0.5; lamp(lx, hy - 0.12, zf - 0.1, b, b * 0.52, b * 0.06); lamp(lx, 0.82, 0.1 - zf, b, b * 0.52, b * 0.06); }
   }
   for (const r of IMS.values()) {
-    if (r.n) { r.paint.clearUpdateRanges(); r.paintRange.count = r.n * 3; r.paint.updateRanges.push(r.paintRange); r.paint.needsUpdate = true; r.dmg.clearUpdateRanges(); r.dmgRange.count = r.n; r.dmg.updateRanges.push(r.dmgRange); r.dmg.needsUpdate = true; }
-    if (r.nl) { r.farPaint.clearUpdateRanges(); r.farRange.count = r.nl * 3; r.farPaint.updateRanges.push(r.farRange); r.farPaint.needsUpdate = true; }
-    r.full.count = r.n; if (r.n) r.full.instanceMatrix.needsUpdate = true;
-    if (r.glass) { r.glass.count = r.n; if (r.n) r.glass.instanceMatrix.needsUpdate = true; }
-    if (r.lod) { r.lod.count = r.nl; if (r.nl) r.lod.instanceMatrix.needsUpdate = true; }
+    flushPart(r.L[0]); flushPart(r.L[1]); flushPart(r.L[2]); flushPart(r.C);
+    if (r.glass) { const n = r.L[0].n; r.glass.count = n; r.glass.visible = n > 0; if (n) r.glass.instanceMatrix.needsUpdate = true; }
   }
-  WHEEL_IM.count = wi; WHEEL_IM.instanceMatrix.needsUpdate = true;
-  if (LEG_IM) { LEG_IM.count = LEG_IM.count0; LEG_IM.instanceMatrix.needsUpdate = true; }
-  if (DRV_IM) for (let i = 0; i < 3; i++) { DRV_IM[i].count = dc[i]; DRV_IM[i].instanceMatrix.needsUpdate = true; }
+  WHEEL_IM.count = wi; WHEEL_IM.visible = wi > 0; if (wi) WHEEL_IM.instanceMatrix.needsUpdate = true;
+  if (LEG_IM) { LEG_IM.count = LEG_IM.count0; LEG_IM.visible = LEG_IM.count > 0; if (LEG_IM.count) LEG_IM.instanceMatrix.needsUpdate = true; }
+  if (DRV_IM) for (let i = 0; i < 3; i++) { DRV_IM[i].count = dc[i]; DRV_IM[i].visible = dc[i] > 0; if (dc[i]) DRV_IM[i].instanceMatrix.needsUpdate = true; }
   if (LAMP.pts) {
-    LAMP.pts.visible = li > 0; LAMP.pts.geometry.setDrawRange(0, li);
-    if (li) { LAMP.pts.geometry.attributes.position.needsUpdate = true; LAMP.pts.geometry.attributes.color.needsUpdate = true; }
+    LAMP.pts.visible = lampN > 0; LAMP.pts.geometry.setDrawRange(0, lampN);
+    if (lampN) { LAMP.pts.geometry.attributes.position.needsUpdate = true; LAMP.pts.geometry.attributes.color.needsUpdate = true; }
     LAMP.pool.count = pi; LAMP.pool.visible = pi > 0; if (pi) { LAMP.pool.instanceMatrix.needsUpdate = true; LAMP.pool.material.opacity = 0.5 * lampK; }
   }
-  VV.lampCount = li;
+  VV.lampCount = lampN;
 }
+VV.syncInstances = syncInstances;
 
 // ---------------------------------------------------------------- period paint pick: black ~45%, then dark green / navy / maroon, tan, grey, a few two-tones
 const pickPaint = (T, rnd) => {
@@ -1123,18 +1001,8 @@ const staticGeo = (tid, pi) => {
   const k = kcols(), pr = T.paints[pi];
   const pal = { a: k.paint[pr[0]] || k[pr[0]], b: k.paint[pr[1]] || k[pr[1]], seat: k[T.seat], f: ['deco', 'taxi', 'jet', 'cabYel', 'gull', 'beacon', 'dove'].includes(pr[0]) ? k.paint.jet : (k.paint[pr[1]] || k.paint.jet) };
   const m = T.build(pal), Wl = WHEELS[tid];
-  const R = Wl.wr + 0.1;
-  for (const az of Wl.axles) for (let y = 0; y < m.h; y++) for (let z = 0; z < m.d; z++) {
-    const d = Math.hypot(z + 0.5 - (az + 0.5), y + 0.5 - Wl.wr); if (d > R) continue;
-    for (const [x, face] of [[0, 1], [1, 0], [2, 0], [m.w - 1, 1], [m.w - 2, 0], [m.w - 3, 0]]) {
-      let c = k.tyre;
-      if (face && d < R - 1.1) c = k.whiteRim;
-      if (face && d < R - 1.9) c = k.hub;
-      if (!face && d < R - 1.1) c = k.dark;
-      m.set(x, y, z, c);
-    }
-  }
-  const g = AF.meshModel(m, { vs: CVS, anchor: [0.5, 0, 0.5] });
+  bakeWheels(m, Wl);
+  const g = AF.meshModel(m, { vs: T.vs || CVS, anchor: [0.5, 0, 0.5] });
   return (staticGeos[key] = g);
 };
 VV.parkedStatic = [];
@@ -1340,7 +1208,6 @@ const stepDelivery = (dt) => {
 AF.onBuild('vehicles', 600, async () => {
   const t0 = performance.now();
   kcols();
-  VV.stepPush = stepPush; VV.worldHits = worldHits; VV.overlap = overlap;
   const park = (tid, pi, x, z, yaw) => { const c = makeCar(tid, pi, x, z, yaw); VV.parked.push(c); return c; };
   // cab ranks (drivable): Union Terminal (Terminal Ave, west kerb) + the Grand Solace Hotel (Grand Ave); one of each company
   const rankCabs = ['taxi', 'gullcab', 'taxi', 'beaconcab', 'taxi', 'gullcab', 'taxi'];
@@ -1438,6 +1305,36 @@ AF.test('vehicles: player bump displaces AI and can drive away', () => {
     reverse = reverseStart - player.z;
     return { ok: player.hitT > 0 && offset > 0.05 && forward > 0.1 && reverse > 0.5 && Number.isFinite(player.z), info: `hits ${player.hitT}, push ${offset.toFixed(2)}, forward ${forward.toFixed(2)}, reverse ${reverse.toFixed(2)}` };
   } finally { VV.cars = savedCars; VV.parkedStatic = savedStatic; AF.boxBlocked = savedBlocked; AF.surfaceBelow = savedSurface; AF.emit = savedEmit; }
+});
+// a test track: flat ground (or fn(x, z) heights), no walls, no other cars
+const onTrack = (type, run, ground = () => 0, blocked = () => false) => {
+  const savedCars = VV.cars, savedStatic = VV.parkedStatic, bb = AF.boxBlocked, sb = AF.surfaceBelow, emit = AF.emit, hit = VV.onImpact, src = savedCars.find((c) => c.type.id === type) || savedCars.find((c) => c.type.kind === 'car');
+  const car = Object.assign(Object.create(Object.getPrototypeOf(src)), src, { type: TYPES.find((t) => t.id === type), mesh: new THREE.Object3D(), interact: null, ai: null, player: true, x: 0, y: 0, z: 0, yaw: 0, v: 0, vx: 0, vz: 0, steer: 0, pitch: 0, roll: 0, gh: null, pushLife: 0 }); VV.settle(car);
+  try { VV.cars = [car]; VV.parkedStatic = []; AF.boxBlocked = blocked; AF.surfaceBelow = ground; AF.emit = () => {}; VV.onImpact = null; return run(car); } finally { VV.cars = savedCars; VV.parkedStatic = savedStatic; AF.boxBlocked = bb; AF.surfaceBelow = sb; AF.emit = emit; VV.onImpact = hit; }
+};
+AF.test('driving: 30, 60 and 144 fps drive the same course', () => {
+  const inp = { up: true, down: false, left: 0, right: 0, brake: false }, ends = [];
+  for (const fps of [30, 60, 144]) ends.push(onTrack('sedan', (car) => {
+    for (let i = 0; i < fps * 9; i++) { const t = Math.floor(i * 2 / fps) / 2; inp.up = t < 6; inp.left = t >= 2.5 && t < 4 ? 1 : 0; inp.right = t >= 4.5 && t < 6 ? 1 : 0; inp.brake = t >= 6 && t < 7; inp.down = t >= 7.5; physics(car, 1 / fps, inp); }
+    return [car.x, car.z, car.yaw];
+  }));
+  const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]), d = Math.max(gap(ends[0], ends[1]), gap(ends[1], ends[2]), gap(ends[0], ends[2])), dy = Math.max(Math.abs(ends[0][2] - ends[1][2]), Math.abs(ends[1][2] - ends[2][2])), far = Math.hypot(ends[1][0], ends[1][1]);
+  return { ok: d < 1.2 && dy < 0.06 && far > 50, info: `apart ${d.toFixed(2)} m and ${(dy * 57.3).toFixed(1)} deg after ${far.toFixed(0)} m` };
+});
+AF.test('driving: the handbrake slides the tail and the car gathers itself up again', () => {
+  const r = onTrack('sedan', (car) => {
+    const inp = { up: true, down: false, left: 0, right: 0, brake: false }; for (let i = 0; i < 240; i++) physics(car, 1 / 60, inp);
+    let slide = 0, beta = 0; inp.up = false; inp.brake = true; inp.left = 1; for (let i = 0; i < 48; i++) { physics(car, 1 / 60, inp); slide = Math.max(slide, car.slide); beta = Math.max(beta, Math.abs(AF.angDiff(car.yaw, Math.atan2(car.vx, car.vz)))); }
+    inp.brake = false; inp.left = 0; inp.up = true; for (let i = 0; i < 90; i++) physics(car, 1 / 60, inp);
+    return { slide, beta, rest: Math.abs(AF.angDiff(car.yaw, Math.atan2(car.vx, car.vz))), spin: Math.abs(car.yr), v: car.v };
+  });
+  return { ok: r.slide > 0.4 && r.beta > 0.25 && r.rest < 0.06 && r.spin < 0.05 && r.v > 5, info: `slip ${(r.beta * 57.3).toFixed(0)} deg, 1.5 s later ${(r.rest * 57.3).toFixed(1)} deg at ${r.v.toFixed(1)} m/s` };
+});
+AF.test('driving: a kerb is climbed without a jolt or a hop, a glancing wall is scraped along', () => {
+  const inp = { up: true, down: false, left: 0, right: 0, brake: false };
+  const kerb = onTrack('sedan', (car) => { let jump = 0, air = 0, y = 0; for (let i = 0; i < 480; i++) { physics(car, 1 / 60, inp); jump = Math.max(jump, Math.abs(car.y - y)); y = car.y; air = Math.max(air, car.air); } return { jump, air, y }; }, (x, z) => (z > 25 && z < 45 ? 0.25 : 0));
+  const wall = onTrack('sedan', (car) => { car.yaw = 0.3; car.vx = Math.sin(0.3) * 14; car.vz = Math.cos(0.3) * 14; let through = 0; for (let i = 0; i < 150; i++) { physics(car, 1 / 60, inp); through = Math.max(through, car.x + car.halfW * Math.cos(car.yaw)); } return { through, v: car.v, z: car.z }; }, () => 0, (x, y, z, r) => x + r > 4);
+  return { ok: kerb.jump < 0.09 && !kerb.air && kerb.y < 0.02 && wall.through < 4.3 && wall.v > 7 && wall.z > 20, info: `kerb: most ${(kerb.jump * 100).toFixed(1)} cm a frame, airborne ${kerb.air > 0}; wall: ${wall.v.toFixed(1)} m/s after ${wall.z.toFixed(0)} m alongside, reached x ${wall.through.toFixed(2)} of 4` };
 });
 AF.test('vehicles: player car cannot pass through a wall', () => {
   // a temporary voxel wall across Charter Street at x = 200; drive east into it from x = 185

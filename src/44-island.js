@@ -699,7 +699,7 @@ class JetSki extends AF.Vehicle{
 }
 const skiCam=new AF.Vehicle.Chase();
 AF.modes.jetski={
- enter(o={}){const k=o.ski;if(!k){AF.setMode('walk');return;}JS.cur=k;k.v=0;k.w=0;k.vy=0;k.air=0;k.land=0;k.open=skiOpen(k.x,k.z);k.sy=skiSea(k.x,k.z,AF.clock.t,k.open);k.y=k.sy;skiCam.set({dist:6.4,height:1.6,ahead:2,shadow:50,floor:()=>SEA+1.2});AF.player.setVisible(true);AF.emit('toast',AF.touch?'Push the stick to ride. Tap the door to hop off.':'Jet ski! W throttle, A/D steer, Shift for a burst, E to hop off (into the water if no beach is near).');AF.emit('hint',AF.touch?'':'W/S throttle \u00b7 A/D steer \u00b7 Shift burst \u00b7 right mouse / Z aim \u00b7 E hop off');},
+ enter(o={}){const k=o.ski;if(!k){AF.setMode('walk');return;}JS.cur=k;k.v=0;k.w=0;k.vy=0;k.air=0;k.land=0;k.open=skiOpen(k.x,k.z);k.sy=skiSea(k.x,k.z,AF.clock.t,k.open);k.y=k.sy;skiCam.set({dist:6.4,height:1.6,ahead:2,shadow:50,floor:()=>SEA+1.2,eye:[0,1.24,-0.22],tilt:-0.16,lean:0.6,fov:64});AF.player.setVisible(true);AF.emit('toast',AF.touch?'Push the stick to ride. Tap the door to hop off.':'Jet ski! W throttle, A/D steer, Shift for a burst, E to hop off (into the water if no beach is near).');AF.emit('hint',AF.touch?'':'W/S throttle \u00b7 A/D steer \u00b7 Shift burst \u00b7 right mouse / Z aim \u00b7 E hop off');},
  exit(){const k=JS.cur;JS.cur=null;if(k){k.vy=0;k.air=0;k.land=0;k.rpm=0;k.y=SEA;k.sync();}AF.PL.seat=null;AF.emit('hud',{speed:null});AF.emit('hint','');},
  update(dt){
   const k=JS.cur;if(!k)return;dt=Math.min(dt,0.05);
@@ -707,7 +707,7 @@ AF.modes.jetski={
   const hx=Math.sin(k.yaw),hz=Math.cos(k.yaw),seat=JS.seat;seat.x=k.x-hx*0.15;seat.y=k.y-0.05;seat.z=k.z-hz*0.15;seat.yaw=k.yaw;seat.roll=k.roll;seat.pitch=-k.pitch;AF.PL.seat=seat;
   // the camera eases out with speed; shake, wind streaks and a wider view sell the pace
   const av=Math.abs(k.v),sp=AF.smooth(6,24,av),CF=AF.camfx;skiCam.dist0=6.4+sp*2.4;
-  skiCam.update(dt,k.x,k.y,k.z,k.yaw,0,-k.roll*0.6);
+  skiCam.update(dt,k.x,k.y,k.z,k.yaw,-k.pitch,k.roll);
   if(CF){CF.rumble('ski',k.air>0?0.0012:0.0007+sp*0.0045,k.air>0?5:9+sp*7);CF.wind(AF.smooth(12,25,av)*0.6);CF.fov(sp*7);}
   if(k.land){const L=k.land;k.land=0;k.v*=1-Math.min(0.08,L*0.016);splashAt(k,L);
    if(CF)CF.shake(Math.min(0.045,0.006+L*0.007),0.3+Math.min(0.3,L*0.05),9);
