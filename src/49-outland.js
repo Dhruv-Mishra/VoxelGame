@@ -108,7 +108,7 @@ function finer(entry) {
 const detailed = (entry) => entry.fine !== 0 || finer(entry);
 function wants(entry, cp, split, reach = 1) {
   if (entry.level <= 0 || !detailed(entry)) return false;
-  const horizon = (entry.x + entry.size < plan.play.x0 || entry.x > plan.play.x1 || entry.z + entry.size < plan.play.z0 || entry.z > plan.play.z1 + 40) && !(entry.isle ??= nearIsle(entry.x, entry.z, entry.size));
+  const horizon = (entry.x + entry.size < plan.play.x0 - 110 || entry.x > plan.play.x1 + 110 || entry.z + entry.size < plan.play.z0 || entry.z > plan.play.z1 + 40) && !(entry.isle ??= nearIsle(entry.x, entry.z, entry.size));
   if (horizon) return false;
   const threshold = entry.level === 1 ? (finer(entry) ? 100 : 60) * AF.LOD.view : entry.size * AF.LOD.outland * (entry.level === 2 ? 0.66 : 0.61);   // 2 / 4 / 8 m cells come in at about 8 px
   return Math.min(distance(entry, cp.x, cp.y, cp.z), distance(entry, ahead.x, cp.y, ahead.z) + 24) < threshold * (split ? 1.25 : 1) * reach;

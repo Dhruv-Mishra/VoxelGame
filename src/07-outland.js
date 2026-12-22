@@ -652,9 +652,11 @@ function cellH(x, z, s) {
     if (s === 2) { cellFine = true; return quant(h, Math.max(Q, 0.5)); }
   }
   if (s > 1) {
-    // far cells of the range average four samples: single points of its sharp ridges stood up as towers
-    let h = smoothH(x, z); const q = s * 0.25, step = Math.max(Q, s > 2 ? s * 0.5 : q); if (s >= 4 && z < -300) h = (smoothH(x - q, z - q) + smoothH(x + q, z - q) + smoothH(x - q, z + q) + smoothH(x + q, z + q)) / 4;
-    cellFine = true; return quant(h, step);
+    // far cells of the range average four samples (two on the 8 m horizon cells): single points of its sharp ridges stood up as towers
+    const q = s * 0.25, far = s >= 4 && z < -300;
+    let h = far ? smoothH(x - q, z - q) + smoothH(x + q, z + q) : smoothH(x, z);
+    if (far) h = s >= 8 ? h / 2 : (h + smoothH(x + q, z - q) + smoothH(x - q, z + q)) / 4;
+    cellFine = true; return quant(h, Math.max(Q, s > 2 ? s * 0.5 : q));
   }
   const h = smoothH(Math.floor(x) + 0.5, Math.floor(z) + 0.5);
   cellFine = fine; return quant(h, fine ? 0.25 : Q);
@@ -1252,11 +1254,11 @@ let rocky = false;   // the range's turf grows on rock, not soil
 function faceOf(lo, hi, I, s) {
   const rise = hi - lo, set = rocky && SIDE_SET[I] === 0 ? 3 : SIDE_SET[I];
   const lip = SIDE_LIP[I];
-  // low steps keep the top's colour (turf up to a metre); quarter-metre ones, and sand up to half a metre, are also lit as their top,
+  // low steps keep the top's colour (turf up to a metre, or a cell: the same slope keeps its colour at every level of detail); quarter-metre ones, and sand up to half a metre, are also lit as their top,
   // so lawns, lanes and beaches read as soft slopes
-  if (rise <= Math.max(lip > 0 ? 1 : 0.5, s * 0.5) + 1e-6) { const flat = rise < (lip < 0 ? 0.6 : 0.3); seg(lo, hi, flat ? plain[I] : pal[I], flat ? 47 : (rise > 0.4 && s < 4 ? 2 : 3) | 12 | 16); return; }
+  if (rise <= Math.max(lip > 0 ? Math.max(1, s) : 0.5, s * 0.5) + 1e-6) { const flat = rise < (lip < 0 ? 0.6 : 0.3); seg(lo, hi, flat ? plain[I] : pal[I], flat ? 47 : (rise > 0.4 && s < 4 ? 2 : 3) | 12 | 16); return; }
   const beds = BEDS[set], thick = Math.max(BED_H[set], s);
-  if (s > 2) { const k = Math.floor((lo + hi) / 2 / thick) % beds.length; seg(lo, hi, pal[lip > 0 && rise < s ? I : beds[k < 0 ? k + beds.length : k]], 13); return; }   // far off: one piece a face
+  if (s > 2) { const k = Math.floor((lo + hi) / 2 / 14) % 3; seg(lo, hi, pal[lip > 0 && rise < s ? I : beds[k < 0 ? k + beds.length : k]], 13); return; }   // far off: one piece a face, in broad bands (a bed a cell read as speckle)
   let y = hi;
   if (lip > 0) { y = Math.max(lo, hi - Math.max(lip, s * 0.25)); seg(y, hi, pal[I], 15); }
   for (let first = lip > 0; y > lo + 1e-6; first = false) {
@@ -1271,6 +1273,11 @@ function face(buf, x0, z0, t, dir, line, a0, a1, y0, y1, color, flags) {
   setUV(u0 * 4, y0 * 4, u1 * 4, y0 * 4, u1 * 4, y1 * 4, u0 * 4, y1 * 4);
   const flip = dir === 0 || dir === 3, low = flags & 3, high = flags >> 2 & 3;
   buf.quadS(quadP, quadUV, 0, flip ? 3 : 1, 2, flip ? 1 : 3, color, flags & 32 ? 2 : (dir < 2 ? dir : dir + 2) + (flags & 16 ? 32 : 0), low, flip ? high : low, high, flip ? low : high);
+}
+// a skirt never hangs into a tube: over the hollow (and its walls) it ends in the metre of rock above the roof
+function skirtFoot(y, foot, x, z, t) {
+  if (t > 1 || z < 300 || !tunnelAt(x, z) || TN_.end || TN_.d > TN_.hw + 2) return foot;
+  return Math.min(y, Math.max(foot, TN_.ceil + 1.25));   // (the shell tops out at ceil + 1; roofs step between cells)
 }
 // one tile { x, z, size } into O.terrainBuf; rim (512) = per side (x0, x1, z0, z1) the 64 border tops, then their skirts' feet (NaN where
 // nothing is drawn). buf.fine = cells that hide detail a finer tile would show, buf.steep = share of steep cells.
@@ -1343,7 +1350,10 @@ O.meshTileG = function* (entry, rim) {
           if (I >= 0 && cellI[next] !== CITY) {
             const h = cellY[at], lo = Math.max(-4, cellY[next]);
             if (h > lo) faceOf(lo, h, I, t);
-            if (border) { const y = Math.min(h, lo); if (y > SEABED) seg(y - depth, y, pal[I], 15 | 16); rim[side * 128 + along] = h; rim[side * 128 + 64 + along] = y > SEABED ? y - depth : y; }
+            if (border) {
+              const y = Math.min(h, lo), foot = y > SEABED ? skirtFoot(y, y - depth, x0 + (dir < 2 ? line + 0.5 : along + 0.5) * t, z0 + (dir < 2 ? along + 0.5 : line + 0.5) * t, t) : y;
+              seg(foot, y, pal[I], 15 | 16); rim[side * 128 + along] = h; rim[side * 128 + 64 + along] = foot;
+            }
           }
         }
         // extend the open runs that go on unchanged, close the others, open the new ones

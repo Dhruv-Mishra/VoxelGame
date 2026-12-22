@@ -22,8 +22,8 @@ function openCanopy(site,geo,dx,dz){prop(site,geo,dx,dz,{collide:false});for(con
 function cottage(col){return geometry('cottage-'+col,14,12,12,model=>{model.box(1,0,1,13,1,11,rock);model.box(1,1,1,13,8,11,col);for(const x of [1,12])for(const z of [1,10])model.box(x,1,z,x+1,8,z+1,white);for(let layer=0;layer<4;layer++)model.box(0,8+layer,layer,14,9+layer,12-layer,teal);model.box(0,8,0,14,9,1,white);model.box(0,8,11,14,9,12,white);model.box(10,8,3,12,12,5,rock);model.box(6,1,10,9,6,11,wood);model.box(5,0,11,10,1,12,wood);model.box(5,6,11,10,7,12,teal);for(const x of [2,10]){model.box(x,3,10,x+2,6,11,win);model.box(x,6,11,x+2,7,12,white);model.box(x-1,3,11,x,6,12,teal);model.box(x+2,3,11,x+3,6,12,teal);model.box(x,3,1,x+2,6,2,win);}for(const x of [1,12])model.box(x,3,5,x+1,6,7,win);return model;});}
 function waterRect(points,indices,x,z,width,depth,y){const start=points.length/3;points.push(x-width/2,y,z-depth/2,x-width/2,y,z+depth/2,x+width/2,y,z+depth/2,x+width/2,y,z-depth/2);indices.push(start,start+1,start+2,start,start+2,start+3);}
 // no trees or palms on the smugglers' tube, in its cleft, over the secret passage (O.h there is its floor) or round its two ends, or on
-// the cove's ledge and dock (44-flora asks)
-S.noFlora=(x,z)=>{const q=I.pool;if(q&&Math.abs(x-q.x)<q.rx+1.6&&Math.abs(z-q.z)<q.rz+1.6)return true;const k=O.tunnelAt?O.tunnelAt(x,z):0,t=O.tunnelInfo;if(k&&(t.k===1?t.d<t.hw+1||t.open&&t.d<t.hw+4:t.end?t.s<0&&t.s>-10:t.d<t.hw+3))return true;const c=I.cove;return !!c&&x>c.ledge.x0-3&&x<c.dock.x1+3&&z>c.ledge.z0-3&&z<c.ledge.z1+3;};
+// the cove's ledge and dock, in the hotel pool or through Corsair Key's jetty (44-flora asks)
+S.noFlora=(x,z)=>{const q=I.pool;if(q&&Math.abs(x-q.x)<q.rx+1.6&&Math.abs(z-q.z)<q.rz+1.6)return true;const J=AF.key&&AF.key.spots.jetty,D=AF.PLAN.world.key&&AF.PLAN.world.key.dock;if(J&&D){const dx=J.x-D.x,dz=J.z-D.z,t=AF.clamp(((x-D.x)*dx+(z-D.z)*dz)/(dx*dx+dz*dz||1),0,1);if((x-D.x-dx*t)**2+(z-D.z-dz*t)**2<49)return true;}const k=O.tunnelAt?O.tunnelAt(x,z):0,t=O.tunnelInfo;if(k&&(t.k===1?t.d<t.hw+1||t.open&&t.d<t.hw+4:t.end?t.s<0&&t.s>-10:t.d<t.hw+3))return true;const c=I.cove;return !!c&&x>c.ledge.x0-3&&x<c.dock.x1+3&&z>c.ledge.z0-3&&z<c.ledge.z1+3;};
 AF.onBuild('island-sites',496.4,()=>{
  const hotel=site('Hotel Serena',-170,Z(631),22,14,3),village=site("Fisher's Landing",-20,Z(486),20,18,2),light=site('Serena Point Light',-256,Z(610),6,6,7),air=site('Serena Airstrip',-182,Z(561),19,8,2),look=site('Crater Lookout',-10,Z(643),4,3,Math.round(O.h(-10,Z(643))*4)/4),bar=site('Palm Beach Bar',-226,Z(665),7,7);
  S.hotel=hotel;S.village=village;S.light=light;S.lookout=look;
@@ -38,12 +38,18 @@ AF.onBuild('island-sites',496.4,()=>{
   for(const [x,z] of LOBBY_COLS){model.box(x,1,z,x+2,9,z+2,white);model.box(x-1,8,z-1,x+3,9,z+3,gold);model.box(x-1,1,z-1,x+3,2,z+3,gold);}
   model.box(30,1,6,54,3,9,wood);model.box(29,3,5,55,4,10,gold);model.box(28,2,4,56,8,5,teal);model.box(34,6,4,50,7,5,gold);
   for(const x of SOFAS){model.box(x,1,20,x+8,2,25,mint);model.box(x,2,20,x+8,3,21,mint);}
+  // potted palms in the corners, framed pictures and sconces, side tables, the desk's lamps, bell and ledgers
+  for(const [x,z] of [[5,5],[77,5],[5,41],[77,41]]){model.box(x,1,z,x+2,3,z+2,coral);model.box(x,3,z,x+2,4,z+2,leaf);model.box(x-1,4,z,x+3,5,z+2,leaf);model.box(x,4,z-1,x+2,5,z+3,leaf);model.box(x,5,z,x+1,7,z+1,leaf);}
+  for(const [x,c] of [[8,coral],[17,teal],[62,teal],[71,coral]]){model.box(x,3,4,x+5,7,5,gold);model.box(x+1,4,4,x+4,6,5,c);}
+  for(const x of [4,79])for(const z of [13,25,37]){model.box(x,5,z,x+1,6,z+1,gold);model.box(x,6,z,x+1,7,z+1,glow);}
+  for(const x of [31,52]){model.box(x,4,8,x+1,5,9,gold);model.box(x,5,8,x+1,6,9,glow);}model.box(41,4,8,43,5,9,gold);model.box(36,4,7,38,5,9,coral);
   for(const [x,z] of [[42,24],[20,22],[62,22]]){model.box(x-2,7,z-2,x+2,8,z+2,glow);model.box(x,8,z,x+1,9,z+1,gold);}
   model.box(1,9,1,83,10,47,gold);
   for(let level=1;level<4;level++){const inset=[0,3,8][level-1],y=9+(level-1)*8;model.box(2+inset,y+1,2+inset,82-inset,y+8,46-inset,white);model.box(1+inset,y+7,1+inset,83-inset,y+8,47-inset,mint);for(let x=6+inset;x<78-inset;x+=7)for(const z of [2+inset,45-inset]){model.box(x,y+2,z,x+4,y+6,z+1,win);model.box(x-1,y+1,z,x+5,y+2,z+1,gold);}for(let z=7+inset;z<39-inset;z+=7)for(const x of [2+inset,81-inset])model.box(x,y+2,z,x+1,y+6,z+4,win);}
   // first-floor Sky Lounge (east end): carpeted room, bar, sofa, lamps; a glazed door opens onto the Sky Terrace
   model.box(66,10,6,80,16,42,0);model.box(80,10,18,82,15,24,0);model.box(67,9,7,79,10,41,coral);model.box(80,10,17,83,15,18,gold);model.box(80,10,24,83,15,25,gold);model.box(79,15,17,83,16,25,gold);
   model.box(67,10,10,69,12,30,wood);model.box(67,11,10,70,12,30,gold);model.box(66,12,10,67,15,30,teal);for(let z=12;z<30;z+=4)model.box(66,13,z,67,14,z+2,glow);
+  for(const [x,z] of [[68,39],[77,7]]){model.box(x,10,z,x+2,11,z+2,rock);model.box(x,11,z,x+2,13,z+2,leaf);}
   model.box(72,10,34,78,11,38,mint);model.box(72,11,37,78,12,38,mint);model.box(74,10,30,76,11,32,wood);for(const z of [12,24,36])model.box(73,15,z,75,16,z+2,glow);
   model.box(10,33,10,74,34,38,gold);model.box(11,33,11,73,34,37,0);for(let i=0;i<3;i++)model.box(34+i*2,33+i,16+i*2,50-i*2,34+i,32-i*2,i===2?gold:mint);
   for(const x of PORTICO){model.box(x,1,46,x+2,12,48,white);model.box(x,1,46,x+2,2,48,gold);model.box(x,11,46,x+2,12,48,gold);}

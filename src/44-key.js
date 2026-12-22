@@ -9,7 +9,7 @@ try {
   AF.onBuild('key-sites', 496.45, () => {
     const kit = AF.island && AF.island.kit; if (!kit || !K) return;
     const { geometry, block, site, prop, sign, canopy, openCanopy, paint } = kit, C = kit.col;
-    const terra = paint(0xc8643a), cream = paint(0xf2e6cc), rust = paint(0x9a4a32), navy = paint(0x23384f), sand = paint(0xd9c49a);
+    const terra = paint(0xc8643a), cream = paint(0xf2e6cc), rust = AF.col(0x9a4a32, { jitter: 0.25, edge: 0.15, pat: 'none' }), navy = paint(0x23384f), sand = paint(0xd9c49a);
     const ky = (x, z) => Math.round(O.h(x, z) * 4) / 4;
     // ---- the airstrip apron + hangar (open-fronted look: a dark door panel), a windsock and the name board
     const strip = K.airstrip, H = K.hangar;
