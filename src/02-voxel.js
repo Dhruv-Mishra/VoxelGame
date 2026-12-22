@@ -273,7 +273,7 @@ function greedyPad(...args) { const gen = greedyPadG(...args); while (!gen.next(
 function* greedyPadG(sx, sy, sz, pad, scale, origin, uvOff, out, flat, sliceCnt, uvScale = 1) {
   const P = AF.PAL, OP = P.opaque, GL = P.glass, dims = [sx, sy, sz];
   const SZ = sz + 2, SX = (sy + 2) * SZ, stride = [SX, SZ, 1];
-  const I0 = SX + SZ + 1;
+  const I0 = SX + SZ + 1, loose = flat === 'loose', dk = loose ? 3.1 : 1.6, br = loose ? 3.1 : 2.1;   // 'loose' (foliage): one colour merges whatever its AO
   for (let d = 0; d < 3; d++) {
     const u = (d + 1) % 3, v = (d + 2) % 3;
     const du = dims[u], dv = dims[v], su = stride[u], sv = stride[v], sd = stride[d];
@@ -299,7 +299,7 @@ function* greedyPadG(sx, sy, sz, pad, scale, origin, uvOff, out, flat, sliceCnt,
               const visible = glass ? (nb === 0) : !(nb === 65535 || (nb !== 0 && OP[nb] === 1));
               if (visible) {
                 let ao = 255;
-                if (!glass && !flat) {
+                if (!glass && (!flat || loose)) {
                   let t;
                   t = pad[f - su]; const s10 = (t === 65535 || (t !== 0 && OP[t] === 1)) ? 1 : 0;
                   t = pad[f + su]; const s12 = (t === 65535 || (t !== 0 && OP[t] === 1)) ? 1 : 0;
@@ -325,13 +325,25 @@ function* greedyPadG(sx, sy, sz, pad, scale, origin, uvOff, out, flat, sliceCnt,
           const key = mask[i + j * du];
           if (!key) { i++; continue; }
           const ab = (key - 1) & 255;
-          const canU = ((ab & 3) === ((ab >> 2) & 3)) && (((ab >> 6) & 3) === ((ab >> 4) & 3));
-          const canV = ((ab & 3) === ((ab >> 6) & 3)) && (((ab >> 2) & 3) === ((ab >> 4) & 3));
-          let w = 1; if (canU) while (i + w < du && mask[i + w + j * du] === key) w++;
-          let h = 1, done = false;
-          while (canV && j + h < dv) { for (let q = 0; q < w; q++) if (mask[i + q + (j + h) * du] !== key) { done = true; break; } if (done) break; h++; }
           const c = (key - 1) >> 8;
-          const q0 = ab & 3, q1 = (ab >> 2) & 3, q2 = (ab >> 4) & 3, q3 = (ab >> 6) & 3;
+          let w = 1, h = 1, done = false, q0 = ab & 3, q1 = (ab >> 2) & 3, q2 = (ab >> 4) & 3, q3 = (ab >> 6) & 3;
+          if (ab === 255) {
+            while (i + w < du && mask[i + w + j * du] === key) w++;
+            while (j + h < dv) { for (let q = 0; q < w; q++) if (mask[i + q + (j + h) * du] !== key) { done = true; break; } if (done) break; h++; }
+          } else {
+            // shaded cells of one colour merge up to 8 long as long as the corners interpolate to about what they
+            // replace: splitting on every AO change made half of all quads in the city (and two thirds of a tree's) single cells
+            while (w < 8 && i + w < du) {
+              const k2 = mask[i + w + j * du]; if (!k2 || (k2 - 1) >> 8 !== c) break; const b = (k2 - 1) & 255; if (b === 255) break;
+              const n1 = (b >> 2) & 3, n2 = (b >> 4) & 3, t = w / (w + 1); const e = q0 + (n1 - q0) * t - q1, g = q3 + (n2 - q3) * t - q2; if (e > dk || g > dk || e < -br || g < -br) break;
+              q1 = n1; q2 = n2; w++;
+            }
+            while (h < 8 && j + h < dv) {
+              for (let q = 0; q < w; q++) { const k2 = mask[i + q + (j + h) * du]; if (!k2 || (k2 - 1) >> 8 !== c || ((k2 - 1) & 255) === 255) { done = true; break; } } if (done) break;
+              const n3 = ((mask[i + (j + h) * du] - 1) >> 6) & 3, n2 = ((mask[i + w - 1 + (j + h) * du] - 1) >> 4) & 3, t = h / (h + 1); const e = q0 + (n3 - q0) * t - q3, g = q1 + (n2 - q1) * t - q2; if (e > dk || g > dk || e < -br || g < -br) break;
+              q3 = n3; q2 = n2; h++;
+            }
+          }
           // corners (i,j) (i+w,j) (i+w,j+h) (i,j+h) written into the scratch arrays without allocation
           const pd = origin[d] + plane * scale, ou = origin[u], ov = origin[v];
           const ua = ou + i * scale, ub = ou + (i + w) * scale, va = ov + j * scale, vb = ov + (j + h) * scale;
@@ -405,6 +417,26 @@ AF.lodOfG = function* (g) {
   return geo;
 };
 AF.lodOf = (g) => { if (g.userData.lod !== undefined) return g.userData.lod; const gen = AF.lodOfG(g); let step; do step = gen.next(); while (!step.done); return step.value; };
+// close the pores of a clumped model (tree crowns): cells with five solid neighbours fill in, then all air that cannot be reached from
+// outside. What nobody can see stops costing quads: about half of a crown's
+AF.solidify = (m, solid = (c) => c !== 0) => {
+  const { w, h, d, v } = m, X = h * d, Y = d, N = v.length, fill = [];
+  for (let pass = 0; pass < 2; pass++) {
+    fill.length = 0;
+    for (let x = 1; x < w - 1; x++) for (let y = 1; y < h - 1; y++) for (let z = 1; z < d - 1; z++) {
+      const i = x * X + y * Y + z; if (v[i]) continue;
+      const a = v[i - X], b = v[i + X], c = v[i - Y], e = v[i + Y], f = v[i - 1], g = v[i + 1];
+      if ((a ? 1 : 0) + (b ? 1 : 0) + (c ? 1 : 0) + (e ? 1 : 0) + (f ? 1 : 0) + (g ? 1 : 0) >= 5) fill.push(i, e || a || b || f || g || c);
+    }
+    for (let k = 0; k < fill.length; k += 2) v[fill[k]] = fill[k + 1]; if (!fill.length) break;
+  }
+  const out = new Uint8Array(N), st = new Int32Array(N); let n = 0; const push = (i) => { if (!out[i] && !v[i]) { out[i] = 1; st[n++] = i; } };
+  for (let x = 0; x < w; x++) for (let y = 0; y < h; y++) { push(x * X + y * Y); push(x * X + y * Y + d - 1); }
+  for (let x = 0; x < w; x++) for (let z = 0; z < d; z++) { push(x * X + z); push(x * X + (h - 1) * Y + z); }
+  for (let y = 0; y < h; y++) for (let z = 0; z < d; z++) { push(y * Y + z); push((w - 1) * X + y * Y + z); }
+  while (n) { const i = st[--n], z = i % d, y = Math.floor(i / d) % h, x = Math.floor(i / X); if (x) push(i - X); if (x < w - 1) push(i + X); if (y) push(i - Y); if (y < h - 1) push(i + Y); if (z) push(i - 1); if (z < d - 1) push(i + 1); }
+  let c = 0; for (let i = 0; i < N; i++) if (v[i]) c = v[i]; else if (!out[i]) v[i] = c; return m;
+};
 AF.meshModel = (m, o = {}) => {
   const vs = o.vs ?? 1 / 16, an = o.anchor ?? [0.5, 0, 0.5];
   const out = { opaque: new GeoBuf(), glass: new GeoBuf() };
@@ -422,9 +454,16 @@ AF.meshModelG = function* (m, o = {}) {
   const geo = yield* out.opaque.geometryG(); geo.userData.vs = vs; geo.userData.src = { m, vs, anchor: an };
   if (out.glass.n) geo.userData.glass = yield* out.glass.geometryG(); return geo;
 };
+// a prop source whose positions were packed to 16 bits (prop-source-memory) back as metres, for drawing it as an object of its own
+AF.unpackProp = (g) => {
+  const k = g.userData.positionScale; if (!k) return g; if (g.userData.metres) return g.userData.metres;
+  const a = g.attributes.position.array, p = new Float32Array(a.length); for (let i = 0; i < p.length; i++) p[i] = a[i] * k;
+  const m = new THREE.BufferGeometry(); for (const n in g.attributes) m.setAttribute(n, n === 'position' ? new THREE.BufferAttribute(p, 3) : g.attributes[n]);
+  m.setIndex(g.index); m.boundingBox = g.boundingBox; m.boundingSphere = g.boundingSphere; Object.assign(m.userData, g.userData, { positionScale: undefined, glass: g.userData.glass && AF.unpackProp(g.userData.glass) }); return g.userData.metres = m;
+};
 // Build a THREE.Mesh (with glass child) from a model; castShadow on by default
 AF.modelMesh = (m, o = {}) => {
-  const g = m.isBufferGeometry ? m : AF.meshModel(m, o);
+  const g = m.isBufferGeometry ? AF.unpackProp(m) : AF.meshModel(m, o);
   const mesh = new THREE.Mesh(g, AF.mat.voxel); mesh.castShadow = o.cast ?? true; mesh.receiveShadow = true;
   if (g.userData.glass) { const gm = new THREE.Mesh(g.userData.glass, AF.mat.glass); gm.renderOrder = 2; mesh.add(gm); }
   return mesh;
@@ -489,13 +528,17 @@ function* meshTerrainRegionG(rx, rz, buf) {
   } yield; }
   for (let i = 0; i < w; i++) { for (let k = 0; k < d;) {
     const kk = key[i * d + k]; if (!kk) { k++; continue; }
-    const lit = ((kk - 1) % 256) === 255;
-    let len = 1; if (lit) while (k + len < d && key[i * d + k + len] === kk) len++;
-    let wid = 1, stop = false;
-    while (lit && i + wid < w) { for (let t = 0; t < len; t++) if (key[(i + wid) * d + k + t] !== kk) { stop = true; break; } if (stop) break; wid++; }
-    const v = kk - 1, aob = v % 256, rest = Math.floor(v / 256), c = rest % 8192, h = Math.floor(rest / 8192) - 32768;
+    const v = kk - 1, aob = v % 256, rest = Math.floor(v / 256), c = rest % 8192, h = Math.floor(rest / 8192) - 32768, lit = aob === 255;
+    let len = 1, wid = 1, stop = false, a0 = aob & 3, a1 = (aob >> 2) & 3, a2 = (aob >> 4) & 3, a3 = (aob >> 6) & 3;
+    if (lit) {
+      while (k + len < d && key[i * d + k + len] === kk) len++;
+      while (i + wid < w) { for (let t = 0; t < len; t++) if (key[(i + wid) * d + k + t] !== kk) { stop = true; break; } if (stop) break; wid++; }
+    } else {      // shaded cells merge like in greedyPadG (corners: 0 (x, z), 1 (x+, z), 2 (x+, z+), 3 (x, z+))
+      const like = (x) => { if (!x || Math.floor((x - 1) / 256) !== rest) return -1; const b = (x - 1) % 256; return b === 255 ? -1 : b; };
+      while (len < 6 && k + len < d) { const b = like(key[i * d + k + len]); if (b < 0) break; const n3 = (b >> 6) & 3, n2 = (b >> 4) & 3, t = len / (len + 1); if (Math.abs(a0 + (n3 - a0) * t - a3) > 1.01 || Math.abs(a1 + (n2 - a1) * t - a2) > 1.01) break; a3 = n3; a2 = n2; len++; }
+      while (wid < 6 && i + wid < w) { let b0 = 0, b1 = 0; for (let t = 0; t < len; t++) { const b = like(key[(i + wid) * d + k + t]); if (b < 0) { stop = true; break; } if (!t) b0 = b; b1 = b; } if (stop) break; const n1 = (b0 >> 2) & 3, n2 = (b1 >> 4) & 3, t = wid / (wid + 1); if (Math.abs(a0 + (n1 - a0) * t - a1) > 1.01 || Math.abs(a3 + (n2 - a3) * t - a2) > 1.01) break; a1 = n1; a2 = n2; wid++; }
+    }
     const y = h * VS, xa = X0 + (bx0 + i) * VS, xb = xa + wid * VS, za = Z0 + (bz0 + k) * VS, zb = za + len * VS;
-    const a0 = aob === 255 ? 3 : aob & 3, a1 = aob === 255 ? 3 : (aob >> 2) & 3, a2 = aob === 255 ? 3 : (aob >> 4) & 3, a3 = aob === 255 ? 3 : (aob >> 6) & 3;
     const u0 = bx0 + i, v0 = bz0 + k;
     // +y face, CCW from above: (xa,za) -> (xa,zb) -> (xb,zb) -> (xb,za); scratch corners (allocation-free: the array literals per
     // quad were most of the ~50 MB/s of garbage the terrain mesher made while streaming)
@@ -1688,26 +1731,22 @@ AF.onTick('chunk-compaction', 870, () => {
   let budget = 8;
   for (const key of compactPending) { compactChunk(key); if (--budget === 0) break; }
 });
+// props are kept as sources for merging (a region's near copy is rebuilt every time it streams in): 16-bit positions, 8 bytes a vertex less
 AF.onBuild('prop-source-memory', 905, () => {
-  const seen = new Set();
+  const seen = new Set(), done = new Set();
   AF.scene.traverse((object) => { if (object.geometry) seen.add(object.geometry); });
-  for (const prop of AF.world.props) {
-    const geo = prop.geo.userData.lod;
-    if (!geo || seen.has(geo)) continue;
-    seen.add(geo);
-    const attribute = geo.attributes.position, positions = attribute.array;
-    if (!(positions instanceof Float32Array)) continue;
-    let exact = true;
-    for (let index = 0; index < positions.length; index++) {
-      const value = positions[index] * 32;
-      if (value !== Math.round(value) || value < -32768 || value > 32767) { exact = false; break; }
+  const shrink = (geo) => {
+    if (!geo || !geo.attributes || seen.has(geo) || done.has(geo)) return; done.add(geo);
+    const positions = geo.attributes.position && geo.attributes.position.array; if (!(positions instanceof Float32Array)) return;
+    for (const K of [32, 80, 96, 128]) {      // the voxel sizes in use are 1/8 .. 1/32 m, 1/20, 1/24 …
+      let exact = true; for (let i = 0; i < positions.length; i++) { const v = positions[i] * K, r = Math.round(v); if (Math.abs(v - r) > 1e-3 || r < -32768 || r > 32767) { exact = false; break; } }
+      if (!exact) continue;
+      const packed = new Int16Array(positions.length); for (let i = 0; i < positions.length; i++) packed[i] = Math.round(positions[i] * K);
+      if (!geo.boundingBox) geo.computeBoundingBox(); if (!geo.boundingSphere) geo.computeBoundingSphere();
+      geo.setAttribute('position', new THREE.BufferAttribute(packed, 3)); geo.userData.positionScale = 1 / K; return;
     }
-    if (!exact) continue;
-    const packed = new Int16Array(positions.length);
-    for (let index = 0; index < positions.length; index++) packed[index] = positions[index] * 32;
-    geo.setAttribute('position', new THREE.BufferAttribute(packed, 3));
-    geo.userData.positionScale = 1 / 32;
-  }
+  };
+  for (const prop of AF.world.props) { shrink(prop.geo); shrink(prop.geo.userData.glass); shrink(prop.geo.userData.lod); }
 });
 AF.memStats = () => {
   const chunkBuffers = new Set(), staticBuffers = new Set(), sceneBuffers = new Set(), propBuffers = new Set(), modelBuffers = new Set(), sourceGeometries = new Set();

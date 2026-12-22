@@ -95,7 +95,7 @@ try {
       gl_FragColor = vec4(s / 12.0 * uK, 1.0); }`, { tDiffuse: u(null), uPx: u(V2()), uK: u(1) }, { transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor });
 
   // ------------------------------------------------------------ desktop passes
-  const DEPTH = `uniform sampler2D tDepth; uniform mat4 uInvProj; vec3 vp(vec2 uv) { vec4 v = uInvProj * vec4(uv * 2.0 - 1.0, texture2D(tDepth, S(uv)).x * 2.0 - 1.0, 1.0); return v.xyz / v.w; }\n`;
+  const DEPTH = `uniform sampler2D tDepth; uniform mat4 uInvProj; vec3 vp(vec2 uv) { vec2 z = vec2(textureSize(tDepth, 0)), t = (floor(S(uv) * z + 0.01) + 0.5) / z; vec4 v = uInvProj * vec4(t / uS.xy * 2.0 - 1.0, texture2D(tDepth, t).x * 2.0 - 1.0, 1.0); return v.xyz / v.w; }\n`;
   const dU = { tDepth: u(null), uInvProj: u(new THREE.Matrix4()) };
   // horizon-style AO: 6-12 taps on a noisy spiral at half resolution; the blur below removes the noise
   const M_AO = MB ? null : mat(DEPTH + `uniform vec2 uFull; uniform float uP11; uniform float uN;

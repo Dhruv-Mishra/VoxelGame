@@ -10,7 +10,7 @@ try {
 //   4. rooms       furniture inside buildings is drawn only within AF.ROOM_LOD: further out the windows are opaque (02-shade)
 // Skipped meshes are parked on layer 1 for the frame, so shadow maps and LOD code never notice.
 {
-  const R = AF.renderer, S = AF.scene, C = AF.cull = { on: true, occ: !AF.Q.has('noocc'), drawn: 0, frustum: 0, hidden: 0, tested: 0, dirs: 0 };
+  const R = AF.renderer, S = AF.scene, C = AF.cull = { on: true, occ: !AF.Q.has('noocc'), drawn: 0, frustum: 0, hidden: 0, inst: 0, tested: 0, dirs: 0 };
   AF.ROOM_LOD = AF.MOBILE ? 26 : 36; AF.mat.uniforms.uFarGlass.value = AF.ROOM_LOD;
   const gl = R.getContext(), fr = new THREE.Frustum(), pm = new THREE.Matrix4(), P = fr.planes, parked = [], pend = [], pool = [], tests = [];
   if (!gl.ANY_SAMPLES_PASSED_CONSERVATIVE) C.occ = false;
@@ -47,15 +47,33 @@ try {
     }
     if (!m._multiDrawCount) park(m);
   };
+  // Instanced batches opt out of three's culling (their bounds move with their instances): keep a world box of the instance origins, renewed
+  // when the matrices were written, and skip the whole batch when it is out of view. Casters near the camera stay: they may shadow the view.
+  const visitInst = (o, c) => {
+    if (!o.count || o.layers.mask !== 1 || o.frustumCulled || o.userData.noCull) return;
+    let b = o.userData.ibox; const a = o.instanceMatrix, v = a.version;
+    if (!b) b = o.userData.ibox = { v: -1, n: -1, r: 0, x0: 0, y0: 0, z0: 0, x1: 0, y1: 0, z1: 0 };
+    if (b.v !== v || b.n !== o.count) {
+      b.v = v; b.n = o.count; const m = a.array, n = o.count * 16; let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9, s2 = 0;
+      for (let i = 0; i < n; i += 16) { const x = m[i + 12], y = m[i + 13], z = m[i + 14], q = Math.max(m[i] * m[i] + m[i + 1] * m[i + 1] + m[i + 2] * m[i + 2], m[i + 4] * m[i + 4] + m[i + 5] * m[i + 5] + m[i + 6] * m[i + 6], m[i + 8] * m[i + 8] + m[i + 9] * m[i + 9] + m[i + 10] * m[i + 10]); if (q < 1e-9) continue; if (q > s2) s2 = q; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+      const g = o.geometry; if (!g.boundingSphere) g.computeBoundingSphere(); b.r = (g.boundingSphere.center.length() + g.boundingSphere.radius) * Math.sqrt(s2) + 0.5;
+      if (x1 < x0) { b.r = -1; } else { const w = o.matrixWorld.elements; if (w[0] !== 1 || w[12] || w[13] || w[14] || w[5] !== 1) { b.r = 1e9; x0 = y0 = z0 = -1e9; x1 = y1 = z1 = 1e9; } b.x0 = x0; b.y0 = y0; b.z0 = z0; b.x1 = x1; b.y1 = y1; b.z1 = z1; }
+    }
+    const r = b.r; if (r < 0) { park(o); C.inst++; return; }
+    if (inFrustum(b.x0 - r, b.y0 - r, b.z0 - r, b.x1 + r, b.y1 + r, b.z1 + r)) return;
+    if (o.castShadow) { const N = AF.shadowNear, k = N.r + r; if (N.cx > b.x0 - k && N.cx < b.x1 + k && N.cz > b.z0 - k && N.cz < b.z1 + k) return; }
+    park(o); C.inst++;
+  };
   // returns the meshes hidden for this frame to their layer
   C.begin = (cam) => {
     frame++; const c = cam.position, dt = Math.max(AF.clock.real || 0.016, 0.004), v = Math.hypot(c.x - px, c.y - py, c.z - pz) / dt; px = c.x; py = c.y; pz = c.z;
     speed = v > 400 ? 0 : Math.max(v, speed * 0.9); if (v > 400) for (const m of AF.world.group.children) if (m.userData.occ) m.userData.occ.seen = 0;   // a cut: forget what was hidden
-    C.drawn = C.frustum = C.hidden = 0; tests.length = 0;
+    C.drawn = C.frustum = C.hidden = C.inst = 0; tests.length = 0;
     cam.updateMatrixWorld(); fr.setFromProjectionMatrix(pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
     collect();
     if (AF.world.group) { const L = AF.world.group.children; for (let i = 0; i < L.length; i++) if (L[i].name !== 'water') visit(L[i], c); }
     const O = outland(); if (O) { const L = O.children; for (let i = 0; i < L.length; i++) if (L[i].isMesh) visit(L[i], c); }
+    const I = AF.CULL.inst; for (let i = 0; i < I.length; i++) if (I[i].visible) visitInst(I[i], c);
   };
   C.end = () => { for (let i = 0; i < parked.length; i++) parked[i].layers.set(0); parked.length = 0; };
   let og = null; const outland = () => og || (og = S.children.find((o) => o.name === 'outland'));

@@ -321,23 +321,26 @@ try {
   AF.CULL = { dist: 150, shadow: 40, radius: 3.5, list: [], inst: [], frame: 0, stats: { managed: 0, culled: 0, noShadow: 0, emptyInst: 0 } };
   const C = AF.CULL, v = new THREE.Vector3();
   if (AF.MOBILE) { C.dist = 75; C.shadow = 25; }
-  const skipNames = new Set(['world', 'sky', 'clouds', 'land-horizon']);
-  const collect = () => {
-    C.list.length = 0; C.inst.length = 0;
-    for (const top of AF.scene.children) {
-      if (skipNames.has(top.name) || top.isLight || top.isCamera) continue;
-      top.traverse((o) => {
-        if (o.isInstancedMesh && AF.mat.splitInstanced) AF.mat.splitInstanced(o);
-        if (o.isInstancedMesh && (o.layers.mask === 1 || o.userData.afEmpty)) { C.inst.push(o); return; }
-        if (!(o.isMesh) || o.isInstancedMesh || o.frustumCulled === false || !o.geometry) return;
-        const g = o.geometry; if (!g.boundingSphere) g.computeBoundingSphere();
-        const s = o.matrixWorld.elements; const sc = Math.max(Math.hypot(s[0], s[1], s[2]), Math.hypot(s[8], s[9], s[10]));
-        if (!g.boundingSphere || g.boundingSphere.radius * sc > C.radius) return;
-        if (o.userData.afCast === undefined) o.userData.afCast = o.castShadow;
-        C.list.push(o);
-      });
-    }
-    C.stats.managed = C.list.length;
+  const skipNames = new Set(['world', 'outland', 'sky', 'clouds', 'land-horizon']);
+  // the scene is walked a slice of objects a frame into the next pair of lists (one walk of ~9 000 objects was a hitch every 90 frames)
+  let cur = 0, seen = 0, nl = [], ni = [];
+  const note = (o) => {
+    seen++;
+    if (o.isInstancedMesh && AF.mat.splitInstanced) AF.mat.splitInstanced(o);
+    if (o.isInstancedMesh && (o.layers.mask === 1 || o.userData.afEmpty)) { ni.push(o); return; }
+    if (!(o.isMesh) || o.isInstancedMesh || o.frustumCulled === false || !o.geometry) return;
+    if (o.geometry.userData.positionScale) o.geometry = AF.unpackProp(o.geometry);   // a packed prop source drawn directly
+    const g = o.geometry; if (!g.boundingSphere) g.computeBoundingSphere();
+    const s = o.matrixWorld.elements; const sc = Math.max(Math.hypot(s[0], s[1], s[2]), Math.hypot(s[8], s[9], s[10]));
+    if (!g.boundingSphere || g.boundingSphere.radius * sc > C.radius) return;
+    if (o.userData.afCast === undefined) o.userData.afCast = o.castShadow;
+    nl.push(o);
+  };
+  const collect = (max) => {
+    const ch = AF.scene.children; seen = 0;
+    while (cur < ch.length && seen < max) { const top = ch[cur++]; if (!skipNames.has(top.name) && !top.isLight && !top.isCamera) top.traverse(note); }
+    if (cur < ch.length) return;
+    const l = C.list, i = C.inst; C.list = nl; C.inst = ni; nl = l; ni = i; nl.length = ni.length = 0; cur = 0; C.stats.managed = C.list.length;
   };
   // plain voxel-material meshes never displace vertices, so their bounding spheres are exact: parts that opted out of frustum
   // culling (static signs, clocks, swinging props, far ships) get it back. Instanced/points/lines keep their own flags.
@@ -355,9 +358,9 @@ try {
   AF.onTick('dyn-cull-ready', 884, () => { if (AF.ready && !reculled) { reculled = true; recull(); } });
   AF.onTick('dyn-cull', 885, () => {
     if (!AF.ready) return;
-    if (C.frame++ % 90 === 0) collect();
+    collect(C.frame++ && !AF.TEST ? 140 : 1e9);
     const cp = AF.camera.position; let culled = 0, ns = 0;
-    const L = C.list, n = L.length, part = 3, k = C.frame % part;
+    const L = C.list, n = L.length, part = AF.TEST ? 3 : 5, k = C.frame % part;
     for (let i = k; i < n; i += part) {
       const o = L[i]; v.setFromMatrixPosition(o.matrixWorld);
       const d = v.distanceTo(cp);

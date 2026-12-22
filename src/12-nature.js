@@ -435,7 +435,7 @@ try {
       const si = Math.max(0, SPECS.findIndex((s) => s.id === id)), s0 = SPECS[si];
       const spec = scale === 1 ? s0 : Object.assign({}, s0, { h: s0.h * scale, w: s0.w * scale, r0: s0.r0 * Math.sqrt(scale) });
       t = makeTree(spec, si * 10 + 200 + variant, 0.25);
-      t.geo = AF.meshModel(t.m, { vs: 0.25, anchor: [0.5, 0, 0.5] }); t.m = null; t.id = s0.id;
+      t.geo = AF.meshModel(AF.solidify(t.m), { vs: 0.25, anchor: [0.5, 0, 0.5], flat: 'loose' }); t.m = null; t.id = s0.id;
       treeCache.set(key, t);
     }
     return t;
@@ -489,7 +489,7 @@ try {
       const spec = Object.assign({}, s0, { h: s0.h * sc, w: s0.w * sc, r0: s0.r0 * Math.sqrt(sc) });
       const grid = AF.MOBILE ? 2 : 1;
       t = makeTree(spec, si * 17 + 500 + v * 3, 0.125, grid);
-      t.geo = AF.meshModel(t.m, { vs: grid * 0.125, anchor: [0.5, 0, 0.5] });
+      t.geo = AF.meshModel(AF.solidify(t.m), { vs: grid * 0.125, anchor: [0.5, 0, 0.5], flat: 'loose' });
       t.geo.userData.src.lodFactor = AF.MOBILE ? 3 : 4;
       t.m = null; t.id = id; t.col = s0.leaves[0];
       kitCache.set(key, t);
@@ -519,7 +519,7 @@ try {
     const stats = { hero: 0, forest: 0, bushes: 0, boulders: 0, flowers: 0, grass: 0, logs: 0, stumps: 0, mush: 0, geoQuads: 0, placedQuads: 0, pq: {} };
     const quadsOf = (g) => (g.index ? g.index.count / 6 : 0) + (g.userData.glass ? g.userData.glass.index.count / 6 : 0);
     let curTag = 'tree';
-    const mesh = (m, vs) => { const g = AF.meshModel(m, { vs, anchor: [0.5, 0, 0.5] }); g.userData.tag = curTag; stats.geoQuads += quadsOf(g); return g; };
+    const mesh = (m, vs, tree) => { const g = AF.meshModel(tree ? AF.solidify(m) : m, { vs, anchor: [0.5, 0, 0.5], flat: tree ? 'loose' : undefined }); g.userData.tag = curTag; stats.geoQuads += quadsOf(g); return g; };
     const place = (g, x, y, z, rot, collide = false) => { AF.placeStatic(g, x, y, z, rot, { collide }); const q = quadsOf(g); stats.placedQuads += q; const tg = g.userData.tag || 'tree'; stats.pq[tg] = Math.round((stats.pq[tg] || 0) + q); };
 
     // ---- tree geometry library
@@ -527,11 +527,11 @@ try {
     for (let si = 0; si < SPECS.length; si++) {
       const s = SPECS[si];
       if (['willow', 'aspen'].includes(s.id)) continue;
-      hero[s.id] = [0, 1].map((k) => { const t = makeTree(s, si * 10 + k, 0.25); t.geo = mesh(t.m, 0.25); t.m = null; return t; });
+      hero[s.id] = [0, 1].map((k) => { const t = makeTree(s, si * 10 + k, 0.25); t.geo = mesh(t.m, 0.25, true); t.m = null; return t; });
     }
     for (const id of ['pine', 'spruce', 'maple-scarlet', 'maple-orange', 'maple-gold', 'oak', 'birch', 'red-oak', 'maple-turning', 'plane']) {
       const si = SPECS.findIndex((s) => s.id === id); if (si < 0) continue;
-      forest[id] = [0, 1].map((k) => { const t = makeTree(SPECS[si], si * 10 + 50 + k, 0.5); t.geo = mesh(t.m, 0.5); t.m = null; return t; });
+      forest[id] = [0, 1].map((k) => { const t = makeTree(SPECS[si], si * 10 + 50 + k, 0.5); t.geo = mesh(t.m, 0.5, true); t.m = null; return t; });
     }
     const litterCols = {
       red: [AF.col(0x9e3a2a, { jitter: 1 }), AF.col(0xb4583a, { jitter: 1 })], orange: [AF.col(0xb8662e, { jitter: 1 }), AF.col(0xc88a3e, { jitter: 1 })],
