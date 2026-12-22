@@ -116,7 +116,7 @@ try {
   #ui #h-meter .n{position:absolute;top:0;bottom:0;width:4px;margin-left:-2px;border-radius:3px;background:#fff;box-shadow:0 0 6px #fff}
   #ui #m-shop>.panel{width:min(480px,100%);display:flex;flex-direction:column}
   #ui #m-shop h2{margin-bottom:6px} #ui #m-shop .sub{display:flex;justify-content:space-between;color:var(--dim);font-size:12px;margin-bottom:12px}
-  #ui #m-shop .sub b{color:#7ddc8a;font-weight:700;font-size:15px} #ui #m-shop .tabs{margin-bottom:10px;flex-wrap:wrap} #ui #m-shop .tabs:empty{display:none} #ui #m-shop.ask .stack,#ui #m-shop.ask .sub b{display:none}
+  #ui #m-shop .sub b{color:#7ddc8a;font-weight:700;font-size:15px} #ui #m-shop .tabs{margin-bottom:10px;flex-wrap:wrap} #ui #m-shop .tabs:empty{display:none}
   #ui #m-shop .items{display:grid;gap:4px;flex:0 1 auto;min-height:0;max-height:min(54vh,430px);overflow:auto;padding-right:2px}
   @media (max-height:520px){#ui #m-shop>.panel{padding:12px 14px} #ui #m-shop h2{font-size:16px;margin-bottom:0} #ui #m-shop .sub{margin-bottom:8px} #ui #m-shop .tabs{margin-bottom:6px} #ui #m-shop .items{max-height:none} #ui #m-shop .it{padding:7px 10px} #ui #m-shop .stack{margin-top:8px}}
   #ui #m-shop .it{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px;text-align:left;padding:9px 12px;border-radius:3px;background:rgba(255,255,255,.04);border-left:3px solid transparent;transition:background .15s,border-color .15s}
@@ -240,8 +240,7 @@ try {
     shItems.innerHTML = SH.list.map((it, i) => `<button class="it" data-i="${i}"${it.off ? ' disabled' : ''}>${it.icon ? '<i class="ic"><svg viewBox="0 0 24 24">' + it.icon + '</svg></i>' : `<i class="${it.sw ? '' : 'no'}" style="${it.sw ? 'background:' + it.sw : ''}"></i>`}<span>${esc(it.name)}${it.desc ? '<small>' + esc(it.desc) + '</small>' : ''}</span><em class="${it.tag ? 't' : ''}">${esc(it.tag || (it.price ? cash(it.price) : 'Free'))}</em></button>`).join('');
   };
   AF.shop = {
-    // o.ask: a question, not a counter (no cash line, no Done button)
-    open(o) { SH.cur = o; SH.tab = 0; UI.state.shop = true; renderShop(); shop.classList.toggle('ask', !!o.ask); shop.classList.add('open'); AF.input.releaseLock(); AF.PL.aim = false; },
+    open(o) { SH.cur = o; SH.tab = 0; UI.state.shop = true; renderShop(); shop.classList.add('open'); AF.input.releaseLock(); AF.PL.aim = false; },
     close() { if (!SH.cur) return; const o = SH.cur; SH.cur = null; UI.state.shop = false; shop.classList.remove('open'); if (o.onClose) o.onClose(); AF.input.requestLock(); },
     refresh: renderShop,
     // pay, then run fn; true re-renders the sheet
