@@ -169,8 +169,12 @@ try {
       vec3 V = (cameraPosition - vW) / max(camD, 1e-3);
       // --- normals: scrolling octaves, fading fine detail with distance (no sparkly aliasing far away)
       vec2 fl = uFlow * uT;
-      vec2 g = nm(p * 0.021 + fl * 0.3 + vec2(uT * 0.006, uT * 0.004)) * 1.0;
-      g += nm(p * 0.057 - fl * 0.6 + vec2(-uT * 0.011, uT * 0.016)) * 0.75;
+      // each octave is turned by its own angle and the big one is warped by a slower one, so no tile of the wave map lines up from the air
+      vec2 wp = nm(p * 0.0031 + vec2(uT * 0.0011, -uT * 0.0008));
+      vec2 p1 = mat2(0.819, 0.574, -0.574, 0.819) * p + wp * 14.0, p2 = mat2(0.292, -0.956, 0.956, 0.292) * p - wp * 7.0;
+      float gust = 0.62 + 0.38 * smoothstep(-0.5, 0.5, wp.x + wp.y);      // calm slicks and ruffled patches
+      vec2 g = (nm(p1 * 0.021 + fl * 0.3 + vec2(uT * 0.006, uT * 0.004)) + nm(p2 * 0.057 - fl * 0.6 + vec2(-uT * 0.011, uT * 0.016)) * 0.75) * gust;
+      g *= 1.0 - 0.55 * smoothstep(220.0, 1100.0, camD);
       float fd = 1.0 - smoothstep(60.0, 260.0, camD);
       if (uOct > 2.5) g += nm(p * 0.16 + fl + vec2(uT * 0.03, -uT * 0.021)) * 0.5 * (0.3 + 0.7 * fd);
       if (uOct > 3.5) g += nm(p * 0.43 - fl * 1.3 + vec2(-uT * 0.05, -uT * 0.04)) * 0.3 * fd;
