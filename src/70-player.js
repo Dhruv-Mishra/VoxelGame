@@ -315,8 +315,8 @@ try {
   let bodyLayer = 0;
   const showBody = () => {
     const m = player.mesh, P = player.parts; if (!m) return; const v = player.visible && !PL.hideMesh; if (m.visible !== v) m.visible = v;
-    const l = PL.fpBody ? 1 : 0; if (l !== bodyLayer || P.layer !== l) { bodyLayer = P.layer = l; P.mesh.layers.set(l); }
-    for (const c of P.gun.children) if (c.layers.mask !== (l ? 2 : 1)) c.traverse((o) => o.layers.set(l));
+    const l = PL.fpBody ? AF.rig.SHADE : 0; if (l !== bodyLayer || P.layer !== l) { bodyLayer = P.layer = l; P.mesh.layers.set(l); }
+    for (const c of P.gun.children) if (c.layers.mask !== 1 << l) c.traverse((o) => o.layers.set(l));
   };
   PL.showBody = showBody;
   // ------------------------------------------------------------------ helpers

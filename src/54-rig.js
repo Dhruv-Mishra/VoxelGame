@@ -81,6 +81,9 @@ try {
     depth.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace('void main() {', HEAD + 'void main() {\n rgRun(vec3(0.0, 1.0, 0.0));').replace('#include <begin_vertex>', '#include <begin_vertex>\n transformed = rgP;'); };
     depth.customProgramCacheKey = () => 'af-rig-depth';
   };
+  // layer RIG.SHADE is seen by the sun's shadow pass only: the shared shadow bodies, and the player's own body in first person
+  RIG.SHADE = 2;
+  { const SM = AF.renderer.shadowMap, base = SM.render; SM.render = (lights, scene, camera) => { const m = camera.layers.mask; camera.layers.enable(RIG.SHADE); try { return base.call(SM, lights, scene, camera); } finally { camera.layers.mask = m; } }; }
   // the environment reflections reach the shared voxel materials at runtime (03): this one follows them
   const syncEnv = () => {
     const s = AF.mat.voxelInst; if (!mat || !s) return;
@@ -153,7 +156,7 @@ try {
       materials();
       this.geo = instGeo(geo); this.cap = o.cap || 8; this.ib = bindInst(this.geo, this.cap); this.n = 0; this.was = 0; this.tris = geo.index.count / 3;
       const m = this.mesh = new THREE.Mesh(this.geo, mat); m.customDepthMaterial = depth; m.name = 'rig-' + (o.name || 'body'); m.frustumCulled = false; m.matrixAutoUpdate = false; m.visible = false;
-      m.receiveShadow = true; m.castShadow = !!o.shadow; if (o.shadow) m.layers.set(1);   // layer 1 = drawn by the sun's shadow pass only (03)
+      m.receiveShadow = true; m.castShadow = !!o.shadow; if (o.shadow) m.layers.set(RIG.SHADE);
       this.geo.instanceCount = 0; AF.scene.add(m); RIG.batches.push(this);
     }
     grow() {
