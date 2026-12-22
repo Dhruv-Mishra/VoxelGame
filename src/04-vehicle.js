@@ -111,14 +111,31 @@ try {
   };
 
   // chase camera: follows the vehicle's position rigidly; only heading, height and boom length are smoothed (a world-space lerp lagged
-  // metres behind at speed and stuttered whenever the frame time varied). floor(x, z) = lowest camera height there.
+  // metres behind at speed and stuttered whenever the frame time varied). floor(x, z) = lowest camera height there. First person: the
+  // eye of the seat in the vehicle's frame, the head giving a little to acceleration, looking into the turn, following only part of the
+  // body's pitch and roll (o.lean). slip (set per frame by the owner) turns the boom part of the way toward where a sliding car is going.
+  const HEADROOM = 0.3;
   class Chase {
-    constructor(o = {}) { this.want = new THREE.Vector3(); this.look = new THREE.Vector3(); this.pose = new THREE.Euler(); this.set(o); }
+    constructor(o = {}) { this.want = new THREE.Vector3(); this.look = new THREE.Vector3(); this.pose = new THREE.Euler(); this.eyeP = new THREE.Euler(); this.set(o); }
     set(o = {}) {
       this.dist0 = o.dist ?? 8.5; this.height = o.height ?? 1.3; this.ahead = o.ahead ?? 1.5; this.floor = o.floor || null; this.radius = o.shadow ?? 60;
       this.eye = o.eye || [0, 1.15, 0.2];   // first-person eye: [right, up, forward] from the vehicle origin
-      this.orbit = 0; this.orbitP = 0; this.dragT = 0; this.init = false; this.yaw0 = null;
+      this.tilt = o.tilt ?? -0.06; this.lean = o.lean ?? 0.7; this.fov = o.fov ?? 62; this.slip = 0;
+      this.orbit = 0; this.orbitP = 0; this.dragT = 0; this.init = false; this.yaw0 = null; this.wasFp = null;
+      this.hx = this.hz = this.hr = this.sp = this.yr = this.into = 0; this.px = NaN; this.ck = 0;
       return this;
+    }
+    // the lens: a wider one inside (never a letterbox sliver on an upright phone), the usual 50 degrees outside. 77 / 04-camfx zoom on top
+    lens(fp) {
+      const cam = AF.camera; let f = 50; if (fp) { f = this.fov; const h = Math.tan(f * Math.PI / 360) * cam.aspect; if (h < 0.62) f = Math.min(88, Math.atan(0.62 / cam.aspect) * 360 / Math.PI); }
+      if (Math.abs(cam.fov - f) > 0.01) { cam.fov = f; cam.updateProjectionMatrix(); }
+    }
+    // how far the boom may reach from the pivot along (dx, dy, dz): walls stop it, a lamp post or wire between does not
+    reach(x, y, z, dx, dy, dz, d) {
+      const t = AF.rayHit(x, y, z, dx, dy, dz, 0.2, d + HEADROOM); if (t === Infinity) return d;
+      const l = Math.hypot(dx, dz) || 1, sx = -dz / l * 0.45, sz = dx / l * 0.45, a = AF.rayHit(x + sx, y, z + sz, dx, dy, dz, 0.2, d + HEADROOM), b = AF.rayHit(x - sx, y, z - sz, dx, dy, dz, 0.2, d + HEADROOM);
+      if (a === Infinity && b === Infinity && t < d - 0.8) return d;
+      return Math.max(0.9, Math.min(d, t - HEADROOM));
     }
     update(dt, x, y, z, yaw, pitch = 0, roll = 0) {
       const m = AF.input.mouse, fp = VIEW.fp(), cam = AF.camera, aim = Vehicle.aim;
@@ -126,44 +143,51 @@ try {
       this.dist = this.dist0 * (VIEW.dist[VIEW.i] || 1) * (aim ? 0.62 : 1);
       if (!AF.PL.wheel && (document.pointerLockElement || (m.buttons & 1)) && (m.dx || m.dy)) { const k = aim ? 0.7 * (Vehicle.aimK || 1) : 1; this.orbit = (this.orbit - m.dx * 0.006 * k) % (Math.PI * 2); this.orbitP = AF.clamp(this.orbitP + m.dy * 0.004 * k, fp ? -0.6 : aim ? -0.9 : -0.25, 0.9); this.dragT = 1.5; }
       else if (aim || AF.PL.wheel) this.dragT = 1.5;
-      else if ((this.dragT -= dt) < 0) { this.orbit *= Math.exp(-dt * 1.8); this.orbitP *= Math.exp(-dt * 1.8); }
+      else if ((this.dragT -= dt) < 0) { this.orbit = AF.angDiff(0, this.orbit) * Math.exp(-dt * 2.2); this.orbitP *= Math.exp(-dt * 2.2); }
       if (AF.player && AF.player.mesh) AF.player.mesh.visible = AF.player.visible && !fp;
       AF.shadowFocus.set(x, y, z); AF.shadowRadius = this.radius;
+      if (this.wasFp !== fp) { this.wasFp = fp; this.lens(fp); this.init = false; this.orbit = 0; this.orbitP = 0; } else this.lens(fp);
+      // what the vehicle is doing, from its own movement (smoothed): speed along the heading, turn rate
+      const vx = dt > 0 ? (x - this.px) / dt : 0, vz = dt > 0 ? (z - this.pz) / dt : 0, still = !(Math.abs(vx) + Math.abs(vz) < 140);
+      const s = Math.sin(yaw), c = Math.cos(yaw), v = still ? this.sp : vx * s + vz * c, ax = still || !(dt > 0) ? 0 : AF.clamp((v - this.sp) / dt, -18, 18), wr = still || !(dt > 0) ? 0 : AF.clamp(AF.angDiff(this.pyaw, yaw) / dt, -4, 4);
+      this.px = x; this.pz = z; this.pyaw = yaw; this.sp = v;
       // aiming: the look stays put in the world while the vehicle turns under it (a target behind stays behind)
       if (fp) {
+        const k = 1 - Math.exp(-dt * 6); this.yr += (wr - this.yr) * k;
+        this.hz += (AF.clamp(-ax * 0.0045, -0.05, 0.06) - this.hz) * k; this.hx += (AF.clamp(-v * this.yr * 0.0042, -0.05, 0.05) - this.hx) * k; this.hr += (AF.clamp(v * this.yr * 0.0022, -0.03, 0.03) - this.hr) * k;
+        this.into += (((aim || Math.abs(this.orbit) > 0.3 ? 0 : AF.clamp(this.yr * 0.16, -0.17, 0.17)) - this.into)) * (1 - Math.exp(-dt * 4));
         if (aim && this.yaw0 != null) this.orbit = AF.angDiff(0, this.orbit - AF.angDiff(this.yaw0, yaw));
         this.yaw0 = yaw;
         this.pose.set(pitch, yaw, roll, 'YXZ');
-        cam.position.fromArray(this.eye).applyEuler(this.pose).add(this.want.set(x, y, z));
-        const p = -this.orbitP * 0.8;
-        this.look.set(Math.sin(this.orbit) * Math.cos(p), Math.sin(p), Math.cos(this.orbit) * Math.cos(p)).applyEuler(this.pose).multiplyScalar(10).add(cam.position);
-        cam.up.set(0, 1, 0).applyEuler(this.pose); cam.lookAt(this.look); cam.up.set(0, 1, 0);
+        const e = this.eye; cam.position.set(e[0] + this.hx, e[1] - Math.abs(this.hx) * 0.2, e[2] + this.hz).applyEuler(this.pose).add(this.want.set(x, y, z));
+        const p = -this.orbitP * 0.8 + this.tilt * Math.max(0, Math.cos(this.orbit)), o = this.orbit + this.into;
+        this.eyeP.set(pitch * this.lean, yaw, roll * this.lean + this.hr, 'YXZ');
+        this.look.set(Math.sin(o) * Math.cos(p), Math.sin(p), Math.cos(o) * Math.cos(p)).applyEuler(this.eyeP).multiplyScalar(10).add(cam.position);
+        cam.up.set(0, 1, 0).applyEuler(this.eyeP); cam.lookAt(this.look); cam.up.set(0, 1, 0);
         if (AF.camTarget) AF.camTarget.copy(this.look);
         this.init = false; return;
       }
       const first = !this.init;
-      if (first) { this.cyaw = yaw; this.cy = y; this.cd = this.dist; }
-      const cy0 = this.cyaw;
-      this.cyaw += AF.angDiff(this.cyaw, yaw) * (1 - Math.exp(-dt * 4.5));
+      if (first) { this.cyaw = yaw; this.cy = y; this.cd = this.dist; this.ck = 0; }
+      const cy0 = this.cyaw, sl = aim ? 0 : AF.clamp(this.slip || 0, -0.9, 0.9) * 0.45;
+      this.cyaw += AF.angDiff(this.cyaw, yaw + sl) * (1 - Math.exp(-dt * 4.5));
       if (aim) this.orbit = AF.angDiff(0, this.orbit - (this.cyaw - cy0));
       this.yaw0 = null;
-      this.cy += (y - this.cy) * (1 - Math.exp(-dt * 6));
+      this.cy += (y - this.cy) * (1 - Math.exp(-dt * 7)); this.cy = AF.clamp(this.cy, y - 1.2, y + 1.2);
+      // the boom stretches a little with speed and gives under acceleration
+      this.ck += ((aim ? 0 : AF.smooth(8, 34, Math.abs(v)) * 0.12) - this.ck) * (1 - Math.exp(-dt * 1.6));
       const a = this.cyaw + this.orbit, camP = 0.2 + this.orbitP + this.dist * 0.004, cp = Math.cos(camP), sp = Math.sin(camP);
       // aiming: pivot over the vehicle (not ahead of it) and a little right of the line of sight, so the rider doesn't hide the crosshair
       this.ak = (this.ak || 0) + ((aim ? 1 : 0) - (this.ak || 0)) * (1 - Math.exp(-dt * 8));
       const ah = this.ahead * (1 - this.ak), sh = 0.6 * this.ak;
-      const tx = x + Math.sin(yaw) * ah + Math.cos(a) * sh, ty = this.cy + this.height, tz = z + Math.cos(yaw) * ah - Math.sin(a) * sh;
-      let d = this.dist;
-      // keep the camera out of walls: pull in fast, ease back out
-      for (let t = 0.25; t <= 1.0001; t += 0.125) {
-        const dd = d * t;
-        if (AF.solidAt(tx - Math.sin(a) * cp * dd, ty + sp * dd, tz - Math.cos(a) * cp * dd)) { d = Math.max(1.2, d * Math.max(0.12, t - 0.15)); break; }
-      }
-      this.cd = first ? d : this.cd + (d - this.cd) * (1 - Math.exp(-dt * (d < this.cd ? 14 : 2.5)));
+      const tx = x + s * ah + Math.cos(a) * sh, ty = this.cy + this.height, tz = z + c * ah - Math.sin(a) * sh, D = this.dist * (1 + this.ck);
+      // keep the camera out of walls: in at once, ease back out
+      const d = this.reach(tx, ty, tz, -Math.sin(a) * cp, sp, -Math.cos(a) * cp, D);
+      this.cd = first || d < this.cd - 0.6 ? d : this.cd + (d - this.cd) * (1 - Math.exp(-dt * (d < this.cd ? 18 : 2.5)));
       this.init = true;
       cam.position.set(tx - Math.sin(a) * cp * this.cd, ty + sp * this.cd, tz - Math.cos(a) * cp * this.cd);
       const low = this.floor ? this.floor(cam.position.x, cam.position.z) : AF.W.groundY(cam.position.x, cam.position.z) + 0.4;
-      if (cam.position.y < low) cam.position.y = low;
+      if (cam.position.y < low && low < ty + 3) cam.position.y = low;
       this.look.set(tx, ty, tz);
       // aiming: look along the boom's own pitch even when the floor lifted the camera, so the crosshair can still rise to the horizon and above
       if (this.ak > 0.01) { const k = this.ak; this.look.set(AF.lerp(tx, cam.position.x + Math.sin(a) * cp * 20, k), AF.lerp(ty, cam.position.y - sp * 20, k), AF.lerp(tz, cam.position.z + Math.cos(a) * cp * 20, k)); }

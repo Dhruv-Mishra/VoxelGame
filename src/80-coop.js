@@ -525,6 +525,7 @@ try {
   const rideCam = (v) => {
     const k = PR.kind, plane = k === VK_PLANE, big = v.type && v.type.big, e = PR.eye;
     if (plane) v.G.eye.toArray(e);
+    else if (k === VK_CAR && VV.eyeOf) { const E = VV.eyeOf(v, PR.seat); e[0] = E[0]; e[1] = E[1]; e[2] = E[2]; }   // 50-cockpit: the seat's own eye
     else { const l = seatOf(v, k, PR.seat); e[0] = l[0]; e[1] = l[1] + (k === VK_SKI ? 1.55 : k === VK_CAR && !isBike(v) ? 1.57 : 1.42); e[2] = l[2] + 0.1; }
     PR.chase.set({ dist: plane ? 9 + (v.G ? v.G.halfL * 1.3 : 6) : big ? 13 : k === VK_SKI ? 6.4 : 8.5, height: plane ? 2.5 : 1.3 + (big ? 1.2 : 0), shadow: plane ? 90 : 60, eye: e });
   };

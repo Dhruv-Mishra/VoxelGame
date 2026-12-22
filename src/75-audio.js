@@ -403,8 +403,7 @@ try {
       if (!VT.start) { VT.start = true; A.play('door_car', { vol: bike ? 0 : 1 }); A.play('eng_start', { vol: 0.8 }); }
       A.hold('car-idle', 'eng_idle', (1 - AF.smooth(0.05, 0.3, k)) * 0.9, 0.9 + k * 0.4);
       A.hold('car-run', 'eng_run', AF.smooth(0.02, 0.25, k) * (0.55 + 0.45 * thr), 0.7 + k * 0.85 + thr * 0.08);
-      const slip = Math.abs(car.steer || 0) * Math.abs(car.v);
-      if ((VT.skidT -= dt) <= 0 && (slip > 9 || (I.key('Space') && Math.abs(car.v) > 12))) { VT.skidT = 1.6; A.play('skid', { x: car.x, y: car.y, z: car.z }); }
+      if ((VT.skidT -= dt) <= 0 && (car.slide > 0.4 || (I.key('Space') && Math.abs(car.v) > 12)) && !(car.air > 0)) { VT.skidT = 1.6; A.play('skid', { x: car.x, y: car.y, z: car.z }); }
       if (I.hit('KeyH')) A.play(bike ? 'bike_bell' : 'horn', { x: car.x, y: car.y, z: car.z });
     } else {
       if (VT.start && mode !== 'drive') { VT.start = false; A.play('door_car', { vol: 0.8 }); }
