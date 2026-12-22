@@ -1,7 +1,7 @@
 // ================================================================ 56-wild.js
 try {
 // ===== 56-wild: outland filler fauna — deer and rabbits in the woods and meadows, sheep and cows in the Westmoor fields,
-//       hawks circling the range. One shared InstancedMesh per species; herds wake within ~260 m (hawks 700 m), step at 15 Hz,
+//       hawks circling the range. One shared InstancedMesh per species; herds wake within ~260 m (hawks 700 m), step at 15 Hz (every frame within 60 m),
 //       flee from the player on foot, never walk onto water or roads. Zero per-frame allocation.
 const O = AF.outland, WD = AF.wild = { herds: [], stats: { herds: 0, animals: 0, active: 0, draws: 0, ms: 0 } };
 const matrix = new THREE.Matrix4(), quat = new THREE.Quaternion(), pos = new THREE.Vector3(), scl = new THREE.Vector3(1, 1, 1), euler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -98,11 +98,13 @@ AF.onTick('wild', 334, (dt, t) => {
     // a teleport wakes dozens of herds at once and each first step picks two spots per animal: at most 4 wake per frame
     // (a herd still waiting is not drawn yet; it wakes at the edge of the 260 m reach, so nobody sees it pop)
     if (h.fresh) { if (wakes >= 4) continue; wakes++; h.fresh = false; h.acc = PERIOD; }
-    h.acc += dt; if (h.acc >= PERIOD) { step(h, Math.min(h.acc, 0.3), cam, player, t); h.acc = 0; }
+    h.acc += dt; if (h.acc >= PERIOD || dx * dx + dz * dz < 3600) { step(h, Math.min(h.acc, 0.3), cam, player, t); h.acc = 0; }
     for (const a of h.members) {
       if (S.write >= S.cap) break;
-      const hop = S.hop && a.v > 0 ? Math.abs(Math.sin(t * 9 + a.phase)) * 0.35 : 0, graze = !S.fly && a.v === 0 ? Math.sin(t * 0.8 + a.phase) * 0.08 : 0;
-      euler.set(graze, a.yaw, S.fly ? Math.sin(a.phase * 2) * 0.35 : 0); quat.setFromEuler(euler); pos.set(a.x, a.y + hop, a.z);
+      // gait: hoppers bound, the rest rock and bob with their stride (a gallop pitches harder); standing they nod as they graze
+      const g = S.fly || a.v === 0 ? 0 : t * (a.v > 2 ? 12 : 7) + a.phase, hop = !g ? 0 : S.hop ? Math.abs(Math.sin(t * 9 + a.phase)) * 0.35 : Math.abs(Math.sin(g)) * (a.v > 2 ? 0.16 : 0.03);
+      const graze = S.fly ? 0 : a.v === 0 ? Math.sin(t * 0.8 + a.phase) * 0.08 : S.hop ? -Math.cos(t * 9 + a.phase) * 0.18 : Math.sin(g * (a.v > 2 ? 1 : 2)) * (a.v > 2 ? 0.13 : 0.02);
+      euler.set(graze, a.yaw, S.fly ? Math.sin(a.phase * 2) * 0.35 : g && !S.hop && a.v < 2 ? Math.sin(g) * 0.035 : 0); quat.setFromEuler(euler); pos.set(a.x, a.y + hop, a.z);
       matrix.compose(pos, quat, scl); S.mesh.setMatrixAt(S.write++, matrix); active++;
     }
   }

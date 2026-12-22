@@ -395,7 +395,8 @@ try {
       } }
   } catch (e) { console.warn('[af] dog walkers', e); } });
   // ------------------------------------------------------------ tick
-  const playerPos = () => { const P = AF.player; if (AF.mode === 'walk' && P && P.x != null) return { x: P.x, y: P.y, z: P.z, walk: true }; const c = AF.camera.position; return { x: c.x, y: c.y, z: c.z, walk: false }; };
+  const PPOS = { x: 0, y: 0, z: 0, walk: false };
+  const playerPos = () => { const P = AF.player, walk = AF.mode === 'walk' && P && P.x != null, c = walk ? P : AF.camera.position; PPOS.x = c.x; PPOS.y = c.y; PPOS.z = c.z; PPOS.walk = !!walk; return PPOS; };
   const V = new THREE.Vector3(), HANDM = new THREE.Matrix4();
   function moveQuad(a, tx, tz, sp, dt) {
     const dx = tx - a.x, dz = tz - a.z, d = Math.hypot(dx, dz);
@@ -561,7 +562,7 @@ try {
             const nx = a.cx + Math.cos(a.ang) * (a.rr + wob), nz = a.cz + Math.sin(a.ang) * (a.rr + wob);
             a.yaw = Math.atan2(-a.dir * Math.sin(a.ang), a.dir * Math.cos(a.ang)); a.x = nx; a.z = nz;
           }
-          a.sampleT = (a.sampleT || 0) + dt; if (a.sampleT > 0.05) { a.sampleT = 0; a.trail = a.trail || []; a.trail.push([a.x, a.z, a.yaw]); if (a.trail.length > 60) a.trail.shift(); }
+          a.sampleT = (a.sampleT || 0) + dt; if (a.sampleT > 0.05) { a.sampleT = 0; a.trail = a.trail || []; const q = a.trail.length > 60 ? a.trail.shift() : [0, 0, 0]; q[0] = a.x; q[1] = a.z; q[2] = a.yaw; a.trail.push(q); }
           a.root.position.set(a.x, a.y + Math.sin(a.t * 2.2 + a.cx) * 0.02, a.z); a.root.rotation.y = a.yaw;
           a.root.rotation.z = Math.sin(a.t * 1.7) * 0.05;
           a.root.rotation.x = Math.sin(a.t * 0.9 + a.z) > 0.93 ? 0.7 : 0; // dabbling

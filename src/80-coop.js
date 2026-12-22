@@ -1,7 +1,7 @@
 // ================================================================ 80-coop.js
 try {
 // ===== 80-coop: co-op play over AF.net  (OWNER: net) =====
-// Everyone simulates what they own and sends it in one binary snapshot of ~45-700 bytes: their avatar (root pose + 11 joint angles,
+// Everyone simulates what they own and sends it in one binary snapshot of ~45-700 bytes: their avatar (root pose + 18 joint angles,
 // so every mode, ride, fight and fall looks right; the joints only while they change), the vehicle they drive (cars, bikes, planes,
 // jet skis), their engaged peds and police (cops, squad cars, the autogyro) and the shots they fired since the last snapshot.
 // The rate follows what is going on: 20x a second (15 on phones) while driving, flying, fighting or falling, half that on foot,
@@ -86,7 +86,7 @@ try {
     }
   }
   C.Track = Track;
-  // player: x y z yaw pitch roll | 11 joints | hips mode flags weapon vehLo vehHi seat anchorKind anchorIdx stat speed
+  // player: x y z yaw pitch roll | 18 joints | hips mode flags weapon vehLo vehHi seat anchorKind anchorIdx stat speed
   const P_HIPS = 17, P_MODE = 18, P_FLAGS = 19, P_WPN = 20, P_VLO = 21, P_VHI = 22, P_SEAT = 23, P_AK = 24, P_AI = 25, P_STAT = 26, P_SPD = 27;
   const PT = [1, 1, 1, 3, 2, 2].concat(new Array(NJ).fill(0), [0, 4, 4, 4, 4, 4, 4, 4, 4, 4, 0]);
   PT[6 + 2] = PT[6 + 4] = 2;   // armL.x / armR.x interpolate as angles: a front-crawl stroke wraps past +-pi without a one-frame flick

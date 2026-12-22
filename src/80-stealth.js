@@ -430,11 +430,12 @@ try {
   const bodyIt = AF.addInteract({ x: 0, y: -999, z: 0, r: 1.7, prio: 2.7, label: 'Carry the body', can: () => AF.mode === 'walk' && (!!S.carrying || !!bodyIt.g), act: () => { if (S.carrying) drop(); else pickUp(bodyIt.g); } });
   const carryTick = (z, dt) => {
     const p = AF.player, g = S.carrying;
+    if (z) for (const o of z.guards) if (o.a && o.path) o.a.carried = o.down && o.carrier >= 0;
     if (g) {
       if (!z || !z.guards.includes(g) || !g.down || AF.mode !== 'walk') { if (z && z.guards.includes(g) && g.down) drop(); else S.carrying = null; return; }
       // over the right shoulder: hips on it, head and arms down the carrier's back, legs held in front
       const yaw = p.yaw + PI, sx = Math.sin(p.yaw), sz = Math.cos(p.yaw), lift = p.mesh ? p.mesh.scale.y : 1;
-      bodyAt(g, p.x + sx * 0.66 - sz * 0.3, p.y + 1.18 * lift - (p.crouch ? 0.3 : 0), p.z + sz * 0.66 + sx * 0.3, yaw);
+      bodyAt(g, p.x + sx * 0.7 - sz * 0.27, p.y + 1.44 * lift - (p.crouch ? 0.32 : 0), p.z + sz * 0.7 + sx * 0.27, yaw);
       const h = hideNear(z, p.x, p.y, p.z);
       bodyIt.x = p.x; bodyIt.y = p.y + 1; bodyIt.z = p.z; bodyIt.label = h ? 'Hide the body ' + (h.label || 'here') : 'Put the body down';
       if (!S.isAuth() && (CARRY.sendT -= dt) <= 0) { CARRY.sendT = 1 / 6; send({ op: 'cpos', z: z.id, i: g.i, x: +g.a.ctl.x.toFixed(2), y: +g.a.ctl.y.toFixed(2), zz: +g.a.ctl.z.toFixed(2), yaw: +yaw.toFixed(2) }, S.auth); }

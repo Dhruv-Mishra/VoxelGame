@@ -168,7 +168,7 @@ try {
     const RG = AF.rig, C = pal(L), key = 'av' + JSON.stringify(L), keys = [];
     let e = geoCache.get(key); if (!e) { const { parts, M } = PARTS(L, C); e = { g: RG.geo(parts, M), M, n: 0 }; geoCache.set(key, e); } e.n++; keys.push(key);
     const root = new THREE.Group(); root.name = 'avatar'; root.scale.setScalar(L.height || 1);
-    const P = { root, keys, sitting: false, bent: false, gunFree: false };
+    const P = { root, keys, sitting: false, bent: false, gunFree: false, wide: 1 };
     for (const j of JN) P[j] = new Joint(); P.hips.position.y = 0.75;
     const one = RG.solo(e.g), mesh = P.mesh = one.mesh; mesh.castShadow = true; mesh.receiveShadow = true; mesh.name = 'avatar-body'; root.add(mesh);
     P.fig = new RG.Fig(L, e.M, null); P.tris = e.g.index.count / 3;
@@ -187,7 +187,7 @@ try {
     J[R.TX] = P.chest.rotation.x; J[R.TY] = P.chest.rotation.y; J[R.TZ] = P.chest.rotation.z; J[R.HX] = P.head.rotation.x; J[R.HD] = P.head.rotation.y; J[R.HY] = hy;
     for (let i = 0; i < 20; i++) if (i !== R.HY) put(8 + i, J[i]);
     put(8 + R.HY, Math.floor((hy + 2) * 1000 + 0.5) + AF.clamp(J[R.SPR] + 0.5, 0.002, 0.998));
-    if (put.ch) one.dirty();
+    put(5, P.wide); if (put.ch) one.dirty();
     if (P.gun.children.length) {
       const M = P.fig.M, g = P.gun; HM.makeRotationFromEuler(HE.set(J[R.TX], J[R.TY], J[R.TZ], 'XYZ')); HM.elements[13] = M.hip + hy; AF.rig.handLocal(J, M, true, g.matrix);
       if (!P.gunFree) { const m = g.matrix.elements, x = m[12], y = m[13], z = m[14]; g.matrix.makeRotationFromEuler(HE.set(P.gun.rotation.x - PI / 2, P.gun.rotation.y, 0, 'YXZ')); g.matrix.setPosition(x, y, z); }
@@ -205,7 +205,7 @@ try {
   AV.autoFeet = (P) => { P.footL.rotation.x = AF.clamp(-(P.legL.rotation.x + P.shinL.rotation.x), -1, 1); P.footR.rotation.x = AF.clamp(-(P.legR.rotation.x + P.shinR.rotation.x), -1, 1); };
   // sit / stand: hips on a seat (seatH = seat height above the feet), thighs level, shins down
   AV.sit = (P, on, seatH = 0.75) => {
-    if (P.sitting === on && P.seatH === seatH) return; P.sitting = on; P.seatH = seatH; P.bent = false;
+    if (P.sitting === on && P.seatH === seatH) return; P.sitting = on; P.seatH = seatH; P.bent = false; P.wide = 1;
     if (on) { AF.rig.sit(P.fig.P, P.fig.M, 0, 0, null, (seatH + 0.12) / (P.root.scale.y || 1)); P.fig.P[AF.rig.J.HY] = (seatH + 0.12) / (P.root.scale.y || 1) - 0.75; } else { P.fig.P.fill(0); }
     AV.toJoints(P);
   };
@@ -1133,9 +1133,10 @@ try {
       AV.sit(player.parts, true, S.seatH ?? 0.62);
       player.mesh.position.set(S.x, S.y, S.z); player.mesh.rotation.set(S.pitch || 0, S.yaw, S.roll || 0, 'YXZ');
       const P = player.parts, q = P.fig.P, M = P.fig.M, R = AF.rig.J, st = S.steer || 0, w = S.wide ?? 0.17;
-      AF.rig.sit(q, M, 0, 0, null, ((S.seatH ?? 0.62) + 0.12) / (P.root.scale.y || 1)); q[R.HY] = ((S.seatH ?? 0.62) + 0.12) / (P.root.scale.y || 1) - 0.75; q[R.TX] = S.lean ?? 0.25; q[R.HX] = -0.12 - (S.lean ?? 0.25) * 0.5; q[R.HD] = 0; q[R.KNR] = PI / 2 - 0.35; q[R.FTR] = 0.2; if (S.bike) q[R.SPR] = 0.3;
+      AF.rig.sit(q, M, 0, 0, null, ((S.seatH ?? 0.62) + 0.12) / (P.root.scale.y || 1)); q[R.HY] = ((S.seatH ?? 0.62) + 0.12) / (P.root.scale.y || 1) - 0.75; q[R.TX] = S.lean ?? 0.25; q[R.HX] = -0.12 - (S.lean ?? 0.25) * 0.5; q[R.HD] = 0; 
+      if (S.bike) { q[R.SPR] = 0.3; q[R.KNR] = PI / 2 - 0.35; q[R.FTR] = 0.2; } else { q[R.THL] = -1.58; q[R.THR] = -1.54; q[R.KNL] = 0.38; q[R.KNR] = 0.3; q[R.FTL] = 0.15; q[R.FTR] = 0.3; } P.wide = S.bike ? 1 : 0.84;   // in a cabin the legs reach for the pedals, over the floor
       // hands on the wheel / bars
-      AF.rig.arm(q, M, true, -w, M.sh - 0.26 - st * 0.07, 0.42, -0.6, -0.8, -0.1); AF.rig.arm(q, M, false, w, M.sh - 0.26 + st * 0.07, 0.42, 0.6, -0.8, -0.1); AV.toJoints(P);
+      const ex = S.bike ? 0.6 : 0.12; AF.rig.arm(q, M, true, -w, M.sh - 0.26 - st * 0.07, 0.42, -ex, -0.8, -0.1); AF.rig.arm(q, M, false, w, M.sh - 0.26 + st * 0.07, 0.42, ex, -0.8, -0.1); AV.toJoints(P);
       return;
     }
     player.mesh.rotation.set(0, player.yaw, 0);

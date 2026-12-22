@@ -126,8 +126,10 @@ try {
         quad(rest[0], rest[1], A, c, flip);
       }
       for (let v = v0; v < pos.length / 3; v++) {
-        const y = pos[v * 3 + 1]; let b = bone, j = 0, p = M.hip, x = 0;
+        const y = pos[v * 3 + 1]; let b = bone, j = 0, p = M.hip, x = 0, q = 0;
         if (b === 0 && pt.skirt && y < M.hip - 0.004) b = 8; else if (b === 1) p = M.neck; else if (b === 2 || b === 3) { j = M.elbow; p = M.sh; x = b === 2 ? M.shX : -M.shX; } else if (b === 4 || b === 5) { j = M.knee; x = b === 4 ? M.hipX : -M.hipX; }
+        // shins and forearms taper a little: folded back against the thigh / upper arm their sides never share a plane
+        if (j && y < j) { const e = b < 4 ? M.hand : ANK; q = y > e ? (j - y) / (j - e) : b < 4 ? 1 : y / ANK; pos[v * 3] = x + (pos[v * 3] - x) * (1 - 0.07 * q); }
         rig.push(b + M.hip * 0.25, j, p, x);
       }
     }

@@ -1,9 +1,11 @@
 // ================================================================ 55-people.js
 try {
 // ===== 55-people: RESIDENTS — ~130 voxel townsfolk, sidewalk graph, schedules, animation, dialogue  (OWNER: people) =====
-// Build 'people' (650): part models (1/16 m voxels) per resident, shared geometry cache, sidewalk graph from PLAN.roads + park paths.
+// Build 'people' (650): part models (1/16 m voxels) merged into one 54-rig look per person, sidewalk graph from PLAN.roads + park paths.
 // Tick 'people' (300): walkers route door -> graph -> door -> spot.path, keepers at counters, sitters, kids, chatting pairs.
-// Exposes AF.people = [resident], AF.peopleGraph = {nodes, edges, route(ax,az,bx,bz)}, AF.peopleKit.
+// Exposes AF.people = [resident], AF.peopleGraph = {nodes, edges, route(ax,az,bx,bz)}, AF.peopleKit (K.outfit(look) / K.figure(look) =
+// 54-rig people; K.buildPerson = the older jointed meshes, for riders on horses). Local life of the crowd (eases back onto the schedule):
+// CR.startle(w, x, z, s), CR.dive(w, nx, nz, x, z) out of a car's way, CR.scene(x, y, z, r, s) something worth watching, CR.fear.
 {
   const PL = AF.PLAN;
   const VS = 1 / 16;

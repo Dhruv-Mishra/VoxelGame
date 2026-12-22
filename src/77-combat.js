@@ -22,11 +22,14 @@ try {
 //   Silenced shots only report a crime when a bystander or officer sees the shooter.
 // Peds: a crowd walker only becomes 'engaged' (w.agg, stepped by CB.stepPed from 55-people's crowd tick) when the player hits it,
 //   shoots near it, runs it over or barges into it at a sprint. Kinds flee | brawl | melee | gun (+ the cop pool + the mob pool).
-//   Gunners pick cover behind solid blocks, peek, strafe, flank and fire bursts with tracers; hits make them flinch; they fall the way
-//   the hit pushed them (55 putFall). Engaged peds calm down past G.pedForgetD. Kids and wheelchair users only ever flee.
+//   Fighters act on what they saw (A.see, last sighting A.lx.. at A.lt; officers share CB.known, the police radio): they take cover behind
+//   solid blocks and parked cars, duck between bursts, peek, sidestep, flank, and when they lose you search the places around the last
+//   sighting, each a different one. Their aim grows surer the longer they see you (A.expo). They walk by AF.steer / AF.nav (54-steer).
+//   Hits make them flinch; they fall the way the hit pushed them. Engaged peds calm down past G.pedForgetD, or past G.pedCalmD once out of
+//   view; bodies are cleared when nobody looks. Kids and wheelchair users only ever flee.
 // Wanted: main island only (CB.inJurisdiction: geographic — z < G.mainZ inside the play x bounds, heist or not; a live un-alarmed heist stealth zone gates ambient crimes); elsewhere a crime turns nearby goons hostile (thugs) instead.
-//   Crimes add heat -> 1..5 stars (G.stars): foot cops (the cop pool), squad cars (physics-driven 'police' cars that unload
-//   two officers), from 3 stars an autogyro and from G.jetStars pooled strike jets with telegraphed, evadable seeker missiles.
+//   Crimes add heat -> 1..5 stars (G.stars): foot cops (the cop pool), squad cars (physics-driven 'police' cars that take the
+//   streets (51 VV.graph) to the last sighting and unload two officers), from 3 stars an autogyro and from G.jetStars pooled strike jets with telegraphed, evadable seeker missiles.
 //   Officers, the autogyro and jets fire only with a clear voxel line (AF.segClear) to the player's body. Out of every officer's sight
 //   for G.evadeS[stars] s clears it; so does dying or leaving the jurisdiction.
 // Vehicles: car.hp -> car.dmg (0..1, the paint shader's soot), smoke below G.vehSmoke, burning at 0, then an explosion and a wreck.
@@ -1839,6 +1842,9 @@ try {
       H2.sway = Math.sin(AF.clock.t * 1.7) * 0.006 * (1 - 0.5 * CB.raise) + (W && W.heavy ? (Math.random() - 0.5) * 0.012 * CB.recoil : 0);
       RG.hold(F, H2); P.gun.rotation.x = F.gun; P.gun.rotation.y = F.gunY; P.gunFree = false;
     }
+    // a body over the right shoulder: the arm wraps its legs, the back leans into the weight
+    CB.cw = ease(CB.cw || 0, AF.stealth && AF.stealth.carrying ? 1 : 0, 9, dt);
+    if (CB.cw > 0.01) { PQ.set(J); RG.arm(PQ, F.M, true, -0.2, F.M.sh - 0.02, 0.3, -0.9, -0.5, 0); for (let i = R.ARX; i <= R.ELR; i++) J[i] = AF.lerp(J[i], PQ[i], CB.cw); J[R.TX] += 0.1 * CB.cw; J[R.TZ] -= 0.05 * CB.cw; J[R.HX] -= 0.08 * CB.cw; }
     AF.avatar.toJoints(P);
   };
 

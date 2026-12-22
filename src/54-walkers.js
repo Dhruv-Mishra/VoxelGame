@@ -140,7 +140,7 @@ try {
   // one actor's figure this frame: pose (when due), props, instance
   const show=(path,a,dt,t)=>{
     const f=figure(a),P=f.P,M=f.M,J=RG.J,cam=AF.camera.position,pose=a.look.pose,CB=AF.combat,R=a.rx,down=a.tilt<-0.02&&R&&R.fall>0;
-    f.x=a.x;f.y=a.y+a.lift;f.z=a.z;f.yaw=a.yaw;f.pitch=a.tilt;f.roll=0;
+    f.x=a.x;f.y=a.y+a.lift;f.z=a.z;f.yaw=a.yaw;f.pitch=a.carried?Math.PI/2:a.tilt;f.roll=0;
     const due=f.lodAt(cam,dt),id=a.idx*1.7+path.idx*0.61,aim=a.tilt||a.dead||a.unconscious?0:(a.aim||0),cls=a.weapon&&CB?CB.holdCls(CB.npcGun(a.weapon)):null;
     if(due){
       WK.stats.posed++;
