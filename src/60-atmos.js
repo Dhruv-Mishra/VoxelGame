@@ -195,9 +195,9 @@ try {
   const tmpC = new THREE.Color(), tmpC2 = new THREE.Color(), tmpC3 = new THREE.Color(), tmpQ = new V3();
   const GOLD_SUN = lin(0xffb468), GOLD_HOR = lin(0xf0d2a4), GOLD_HEMI = lin(0xf2d8b4);
   // R2 painterly-physical sky ramps (s = sin(sun elevation)); k = azimuth sharpness / glow strength
-  const Z2 = ramp([[-0.4, 0x02040c], [-0.2, 0x050a1e], [-0.1, 0x0f1a44], [-0.03, 0x22336e], [0.02, 0x34508f], [0.08, 0x3a64aa], [0.2, 0x3a70c0], [0.45, 0x3572c8], [0.8, 0x2c66c0]]);
-  const HA = ramp([[-0.4, 0x0c1428], [-0.2, 0x151e3c], [-0.1, 0x2c2e58], [-0.04, 0x55497a], [0.0, 0x9a7690], [0.04, 0xc8988a], [0.1, 0xe0b890], [0.2, 0xe2c6a2], [0.4, 0xdccbb2], [0.6, 0xc8d2d6], [0.8, 0xb4cae0]]);
-  const HS = ramp([[-0.4, 0x0e1630, 1.5], [-0.2, 0x1e2244, 1.5], [-0.1, 0x5a3e66, 1.6], [-0.04, 0xa8586a, 2.0], [0.0, 0xf07a4a, 2.6], [0.04, 0xffa050, 2.8], [0.1, 0xffbe78, 2.6], [0.2, 0xf8d6a8, 2.2], [0.4, 0xeadcc6, 1.8], [0.8, 0xd6e0e6, 1.4]]);
+  const Z2 = ramp([[-0.4, 0x02040c], [-0.2, 0x050a1e], [-0.1, 0x0f1a44], [-0.03, 0x22336e], [0.02, 0x34508f], [0.08, 0x3a64aa], [0.2, 0x336ec4], [0.42, 0x2a6cd0], [0.8, 0x2464c8]]);
+  const HA = ramp([[-0.4, 0x0c1428], [-0.2, 0x151e3c], [-0.1, 0x2c2e58], [-0.04, 0x55497a], [0.0, 0x9a7690], [0.04, 0xc8988a], [0.1, 0xe0b890], [0.2, 0xdccbb4], [0.34, 0xc6d6e2], [0.55, 0xb4d2ea], [0.8, 0xa8ccee]]);
+  const HS = ramp([[-0.4, 0x0e1630, 1.5], [-0.2, 0x1e2244, 1.5], [-0.1, 0x5a3e66, 1.6], [-0.04, 0xa8586a, 2.0], [0.0, 0xf07a4a, 2.6], [0.04, 0xffa050, 2.8], [0.1, 0xffbe78, 2.6], [0.2, 0xf6dab2, 2.2], [0.36, 0xe4e4da, 1.8], [0.6, 0xd2e4f0, 1.5], [0.8, 0xcce2f2, 1.4]]);
   const GL2 = ramp([[-0.1, 0x401830, 0], [-0.03, 0xc04a30, 0.5], [0.0, 0xff6a28, 1.1], [0.05, 0xff8c3a, 1.25], [0.12, 0xffa850, 1.05], [0.25, 0xffc890, 0.75], [0.5, 0xffe6c8, 0.5], [0.8, 0xfff2e0, 0.4]]);
   const FOGD = [[-0.4, 0.00038], [-0.1, 0.00038], [0.0, 0.00045], [0.08, 0.00039], [0.2, 0.0003], [0.5, 0.00024], [0.8, 0.00023]];   // a touch more distance haze so far LOD melts into the air
   const sampleNum = (R, s) => { if (s <= R[0][0]) return R[0][1]; for (let i = 1; i < R.length; i++) if (s <= R[i][0]) { const a = R[i - 1], b = R[i]; return lerp(a[1], b[1], (s - a[0]) / (b[0] - a[0])); } return R[R.length - 1][1]; };
@@ -542,20 +542,20 @@ try {
   // ------------------------------------------------------------ voxel clouds
   function makeCloudModel(seed) {
     const r = AF.rng(seed * 131 + 7);
-    const w = 40, h = 11, d = 26;
+    const w = 40, h = 15, d = 26;
     const m = new AF.Model(w, h, d);
-    const top = AF.col(0xfdfcf8, { jitter: 0.12, edge: 0.3 }), mid = AF.col(0xeef0f3, { jitter: 0.15, edge: 0.3 });
-    const low = AF.col(0xcfd5de, { jitter: 0.2, edge: 0.3 }), base = AF.col(0xb4bcc8, { jitter: 0.2, edge: 0.3 });
+    const top = AF.col(0xfdfcf8, { smooth: true, jitter: 0 }), mid = AF.col(0xf2f4f7, { smooth: true, jitter: 0 });
+    const low = AF.col(0xdde2ea, { smooth: true, jitter: 0 }), base = AF.col(0xc6cdd8, { smooth: true, jitter: 0 });
     const blobs = [];
     const nb = 7 + Math.floor(r() * 6);
     for (let i = 0; i < nb; i++) {
       const cx = 8 + r() * (w - 16), cz = 7 + r() * (d - 14);
       const dc = 1 - Math.min(1, Math.hypot((cx - w / 2) / (w / 2), (cz - d / 2) / (d / 2)));
-      blobs.push({ cx, cz, cy: 0.5 + r() * 1.5 + dc * 2.0, rad: 3.8 + r() * 3 + dc * 4 });
+      blobs.push({ cx, cz, cy: 0.5 + r() * 2 + dc * 4.0, rad: 3.8 + r() * 3 + dc * 4 });
     }
     for (let x = 0; x < w; x++) for (let y = 0; y < h; y++) for (let z = 0; z < d; z++) {
       let inside = false;
-      for (const b of blobs) { const dx = x + 0.5 - b.cx, dy = (y + 0.5 - b.cy) * 1.7, dz = z + 0.5 - b.cz; if (dx * dx + dy * dy + dz * dz < b.rad * b.rad) { inside = true; break; } }
+      for (const b of blobs) { const dx = x + 0.5 - b.cx, dy = (y + 0.5 - b.cy) * 1.35, dz = z + 0.5 - b.cz; if (dx * dx + dy * dy + dz * dz < b.rad * b.rad) { inside = true; break; } }
       if (!inside) continue;
       m.set(x, y, z, y === 0 ? base : y === 1 ? low : y < 4 ? mid : top);
     }

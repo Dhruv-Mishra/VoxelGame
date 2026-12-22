@@ -1189,7 +1189,7 @@ function* buildFarG(c) {
     meshTerrainRegionFar(k >> 6, k & 63, c.out.opaque, 4);
     yield* meshVoxelRegionCoarseG(k >> 6, k & 63, c.out, 4, true);
     (c.ranges || (c.ranges = [])).push({ k, oq: (c.out.opaque.n - o0) / 4, gq: (c.out.glass.n - g0) / 4 });
-    coarseCache.clear(); farCache.clear();
+    if (coarseCache.size > 12000) coarseCache.clear();   // several clusters run at once: clearing after each region rebuilt the neighbours over and over
   }
   farFinish(c);
   return 0;
@@ -1679,7 +1679,7 @@ AF.meshWorld = async (progress) => {
       if (AF.NEAR && Math.hypot(X0 + (rx + 0.5) * rm - AF.NEAR.x, Z0 + (rz + 0.5) * rm - AF.NEAR.z) > AF.NEAR.r + rm * 0.71) { done++; continue; }
       const k = rx * 64 + rz, cl = clusterOf(rx, rz); if (!cl.regs.includes(k)) cl.regs.push(k);
       ALL.push({ k, x: X0 + (rx + 0.5) * rm, z: Z0 + (rz + 0.5) * rm });
-      if (STR.on && Math.hypot(X0 + (rx + 0.5) * rm - BF.x, Z0 + (rz + 0.5) * rm - BF.z) > BF.r) { setMissing(k, true); done++; continue; }
+      if (STR.on && Math.hypot(X0 + (rx + 0.5) * rm - BF.x, Z0 + (rz + 0.5) * rm - BF.z) > (AF.MOBILE ? 40 : 70)) { setMissing(k, true); done++; continue; }
       boot.push(k);
     }
   }
@@ -1698,7 +1698,7 @@ AF.meshWorld = async (progress) => {
     }
   };
   let shown = 0;
-  await drain(boot.map((k) => () => meshRegionG(k >> 6, k & 63, 'both', true)), async (q) => {
+  await drain(boot.map((k) => () => meshRegionG(k >> 6, k & 63, STR.on ? 'full' : 'both', true)), async (q) => {
     quads += q; done++;
     if (progress && done - shown >= 4) { shown = done; await progress(done / total); }
   });
