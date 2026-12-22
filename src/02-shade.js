@@ -485,6 +485,10 @@ AF.mat = {};
       vec3 F = F0 + (max(vec3(gloss), F0) - F0) * f5;
       vec3 R = reflect(-afV, afN);
       vec3 env = textureLod(uSkyT, afOct(R), roughnessFactor * 5.5).rgb;
+      // the sky map knows nothing of the street: below ~25 degrees a mirror near the ground sees walls and trees, not open sky
+      float strt = (1.0 - smoothstep(0.05, 0.5, R.y)) * (1.0 - smoothstep(12.0, 45.0, vAfWP.y));
+      env = mix(env, vAfAmb * vec3(1.05, 0.95, 0.85), strt * 0.75);
+      env = mix(env, vec3(dot(env, vec3(0.2126, 0.7152, 0.0722))), 0.4 * metalnessFactor) * (1.0 - 0.25 * metalnessFactor);
       env = mix(env, uAmbIn * (1.6 + 1.2 * max(R.y, 0.0)), vAfI);
       outgoingLight += env * F * afSpecAO * mix(gloss, 1.0, metalnessFactor);
       if (afSh > 0.0) {
