@@ -492,7 +492,8 @@ try {
   };
   S.sightRange = sightRange;
   const sense = (z, dt) => {
-    const np = gather(z); z.seen = false;
+    let np = gather(z); z.seen = false;
+    if (S.blind) { np = 0; for (const q of PS) q.on = false; }   // a crew that was just put back (a mission's retry or resume) isn't seen yet
     for (const g of z.guards) {
       if (g.down || !g.a || g.path && !g.path.enabled) continue;
       const a = g.a, yaw = a.ctl ? a.ctl.yaw : a.yaw, fx = Math.sin(yaw), fz = Math.cos(yaw), ex = a.x, ey = a.y + g.eye, ez = a.z;

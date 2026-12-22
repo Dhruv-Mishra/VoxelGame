@@ -2,7 +2,8 @@
 try {
 // ===== 76-game: the gameplay core shared by 77-combat + 78-jobs  (OWNER: game) =====
 // AF.G       every tuning number of the gameplay layer (economy, health, damage, wanted, forget policy) — balance here only
-// AF.save    the ONLY hard-persisted gameplay state: money, guns + ammo, outfits owned, a look per friend (localStorage)
+// AF.save    the ONLY hard-persisted gameplay state: money, guns + ammo, outfits owned, a look per friend, the heist's checkpoint
+//            (localStorage, versioned: tidy() repairs or drops what doesn't belong; writes are debounced and flushed when the page hides)
 // AF.money   add(n) / spend(n, what) -> bool          AF.health  hurt(n, src) / heal(n) / kill(src); 0 hp -> 'dead' mode -> wake at home
 // AF.shop    open({ title, sub, tabs? ['name' | { name, icon }], items(tab) -> [{ name, desc, price, tag, sw, off, act() }] }) — every counter + wardrobe
 // AF.fx      pooled particles, 2 draws (additive glow + dithered opaque smoke), nothing per frame while empty:
@@ -19,9 +20,9 @@ try {
     fallSafe: 13, fallK: 6,                       // landing faster than 13 m/s (a ~4 m drop) costs 6 hp per extra m/s
     carHitMin: 4, carHitK: 5,                     // a car hitting you on foot: (v - 4) * 5 hp
     crashMin: 9, crashK: 3,                       // a hard crash hurts the driver too
-    deathFee: 0.1, deathFeeMax: 400, respawnS: 5,
+    deathFee: 0.1, deathFeeMax: 400, respawnS: 5, missionRespawnS: 3,
     vehHp: 100, vehDmgMin: 3, vehDmgK: 3.2, vehSmoke: 45, vehBurnS: 7, boomR: 8, boomDmg: 95,
-    forgetD: 220, forgetS: 40, wreckS: 60,
+    forgetD: 220, forgetS: 40, wreckS: 60, tempMax: 24,   // at most tempMax runtime cars: past that the farthest unseen one goes at once
     // stale sweep (AF.forget): anything a player touched and left returns home / is dropped staleS s after the last touch, checked
     // every staleEvery s, never within staleNearD m of the camera (its spot or its home) so nothing pops in view
     staleS: 300, staleEvery: 5, staleNearD: 60,
@@ -50,11 +51,37 @@ try {
   };
 
   // ---------------------------------------------------------------- AF.save
-  const KEY = 'portSolace.save';
-  const S = AF.save = Object.assign({ money: G.money0, guns: {}, ammo: {}, wear: [], looks: {} }, (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } })());
-  let saveT = 0;
-  AF.saveNow = () => { saveT = 0; try { localStorage.setItem(KEY, JSON.stringify(S)); return true; } catch (e) { AF.warnOnce('Game storage unavailable', e); return false; } };
-  AF.saveSoon = () => { saveT = 1.5; };
+  // versions: 1 (no v) = the first releases; 2 = v, heist checkpoint, only owned guns' ammo, no duplicates. Unknown keys are kept (other
+  // parts own them: pets, inv, zoo, custom); an unreadable save is set aside once (portSolace.save.bad) instead of being lost
+  const KEY = 'portSolace.save', VER = 2;
+  const rec = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {}), count = (v, max) => (Number.isFinite(v) ? Math.min(max, Math.max(0, Math.round(v))) : 0);
+  const tidy = AF.saveTidy = (q) => {
+    const o = rec(q), money = Number.isFinite(o.money) ? count(o.money, 1e9) : G.money0, guns = {}, ammo = {};
+    for (const k in rec(o.guns)) if (o.guns[k]) guns[k] = true;
+    for (const k in rec(o.ammo)) if (guns[k] && count(o.ammo[k], 99999)) ammo[k] = count(o.ammo[k], 99999);
+    const wear = Array.isArray(o.wear) ? [...new Set(o.wear.filter((w) => typeof w === 'string' && w.length < 40))].slice(0, 200) : [], looks = {};
+    for (const k in rec(o.looks)) if (o.looks[k] && typeof o.looks[k] === 'object') looks[k] = o.looks[k];
+    if (o.heist != null && typeof o.heist !== 'object') delete o.heist;
+    return Object.assign(o, { v: VER, money, guns, ammo, wear, looks });
+  };
+  let written = '';
+  const S = AF.save = tidy((() => {
+    let t = null; try { t = localStorage.getItem(KEY); return t ? JSON.parse(t) : {}; }
+    catch (e) { try { if (t) localStorage.setItem(KEY + '.bad', t); } catch (e2) { /* storage blocked */ } return {}; }
+  })());
+  // debounced 1.5 s, at the latest 6 s after the first change (a held trigger can't put it off for ever); unchanged saves aren't written
+  let saveT = 0, saveBy = 0;
+  AF.saveNow = () => { saveT = saveBy = 0; try { const t = JSON.stringify(S); if (t !== written) { localStorage.setItem(KEY, t); written = t; } return true; } catch (e) { AF.warnOnce('Game storage unavailable', e); return false; } };
+  AF.saveSoon = () => { saveT = 1.5; if (!(saveBy > 0)) saveBy = 6; };
+  const flush = () => { if (saveT > 0) AF.saveNow(); };
+  addEventListener('pagehide', flush); addEventListener('freeze', flush);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+  // once every part is up: guns and looks nobody knows any more
+  AF.on('ready', () => {
+    const GN = AF.combat && AF.combat.GUNS, B = AF.friends && AF.friends.byId;
+    if (GN) for (const k in S.guns) if (!Object.hasOwn(GN, k)) { delete S.guns[k]; delete S.ammo[k]; }
+    if (B) for (const k in S.looks) if (!Object.hasOwn(B, k)) delete S.looks[k];
+  });
 
   // ---------------------------------------------------------------- DOM helpers + styles
   const h = (tag, cls, html, parent) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; (parent || root).appendChild(e); return e; };
@@ -129,10 +156,12 @@ try {
   };
 
   // ---------------------------------------------------------------- health, death, respawn
-  const H = AF.health = { v: G.hp, max: G.hp, last: -99, dead: false };
+  const H = AF.health = { v: G.hp, max: G.hp, last: -99, dead: false, safeT: -99 };
+  // nothing hurts the player for s seconds (a mission just moved them: 81-heist)
+  H.safe = (s) => { H.safeT = Math.max(H.safeT, AF.clock.t + s); };
   const HURT_MODES = new Set(['walk', 'drive', 'jetski', 'passenger']);
   H.hurt = (n, src) => {
-    if (H.dead || !(n > 0) || !AF.ready || !HURT_MODES.has(AF.mode) || (UI.state && UI.state.title)) return;
+    if (H.dead || !(n > 0) || !AF.ready || AF.clock.t < H.safeT || !HURT_MODES.has(AF.mode) || (UI.state && UI.state.title)) return;
     const CB = AF.combat;
     if (CB && CB.cheat && CB.cheat.god) return;
     if (CB && CB.absorb) { n = CB.absorb(n, src); if (!(n > 0)) { H.last = AF.clock.t; return; } }
@@ -142,7 +171,7 @@ try {
   };
   H.heal = (n) => { H.v = Math.min(H.max, H.v + n); };
   // certain death (a plane flown into the ground or the sea), whatever the mode
-  H.kill = (src) => { if (H.dead || !AF.ready || (AF.combat && AF.combat.cheat && AF.combat.cheat.god)) return; H.v = 0; H.last = AF.clock.t; HUD.hurt(H.max); AF.emit('hurt', H.max, src); die(src); };
+  H.kill = (src) => { if (H.dead || !AF.ready || AF.clock.t < H.safeT || (AF.combat && AF.combat.cheat && AF.combat.cheat.god)) return; H.v = 0; H.last = AF.clock.t; HUD.hurt(H.max); AF.emit('hurt', H.max, src); die(src); };
   AF.on('land', (v) => { if (v > G.fallSafe) H.hurt((v - G.fallSafe) * G.fallK, 'fall'); });
   const DEAD = { t: 0, cam: new THREE.Vector3(), look: new THREE.Vector3() };
   const die = (src) => {
@@ -153,15 +182,16 @@ try {
     AF.emit('died', src);
   };
   const respawn = () => {
-    const fee = Math.min(G.deathFeeMax, Math.round(S.money * G.deathFee));
+    // a mission can bring you round at its last checkpoint instead of at home (81-heist): no doctor, no bill
+    const alt = AF.respawnAt && AF.respawnAt(), fee = alt ? 0 : Math.min(G.deathFeeMax, Math.round(S.money * G.deathFee));
     H.v = H.max; H.dead = false; H.last = -99;
     AF.emit('respawn');
-    // a mission can bring you round at its last checkpoint instead of at home (81-heist)
-    const alt = AF.respawnAt && AF.respawnAt(), s = alt || AF.PLAN.spawn, go = () => { AF.setMode('walk', { x: s.x, y: s.y, z: s.z, yaw: s.yaw, snap: true }); if (alt && alt.go) alt.go(); };
-    if (AF.stream && AF.stream.travel) AF.stream.travel({ label: alt ? alt.label : 'home', go }); else go();
+    const s = alt || AF.PLAN.spawn, go = () => { AF.setMode('walk', { x: s.x, y: s.y, z: s.z, yaw: s.yaw, snap: true }); if (alt && alt.go) alt.go(); };
+    const c = AF.camera.position, near = Math.hypot(c.x - s.x, c.z - s.z) < 160;
+    if (AF.stream && AF.stream.travel && !near) AF.stream.travel({ label: alt ? alt.label : 'home', go }); else go();
     if (fee) AF.money.add(-fee);
     if (alt) return;
-    AF.emit('toast', fee ? `You wake up at home, sore. The doctor's bill: ${cash(fee)}.` : 'You wake up at home, sore but in one piece.');
+    AF.emit('toast', fee ? `You wake up at home. Doctor's bill: ${cash(fee)}.` : 'You wake up at home.');
   };
   AF.modes.dead = {
     enter() { DEAD.t = 0; DEAD.done = false; DEAD.yaw = AF.player.yaw; show(deadEl, true, 'grid'); AF.emit('hint', ''); AF.player.setVisible(true); },
@@ -176,7 +206,7 @@ try {
       DEAD.cam.set(b.x + Math.sin(a) * r, b.y + 1.8 + DEAD.t * 1.3, b.z + Math.cos(a) * r);
       const cam = AF.camera; cam.position.copy(DEAD.cam); cam.up.set(0, 1, 0); cam.lookAt(DEAD.look); AF.camTarget.copy(DEAD.look);
       AF.shadowFocus.set(b.x, 0, b.z); AF.shadowRadius = 50;
-      if (DEAD.t > G.respawnS && !DEAD.done) { DEAD.done = true; respawn(); }
+      if (DEAD.t > (AF.noTravel && AF.noTravel() ? G.missionRespawnS : G.respawnS) && !DEAD.done) { DEAD.done = true; respawn(); }
     },
   };
 
@@ -349,7 +379,7 @@ try {
   let hudT = 0, reapT = 0;
   const focus = () => (AF.mode !== 'aerial' && UI.map && UI.map.focus ? UI.map.focus() : AF.mode === 'drive' && AF.vehicles.player ? AF.vehicles.player : AF.player);
   AF.onTick('game', 960, (dt) => {
-    if (saveT > 0 && (saveT -= dt) <= 0) AF.saveNow();
+    if (saveT > 0) { saveT -= dt; saveBy -= dt; if (saveT <= 0 || saveBy <= 0) AF.saveNow(); }
     // fx + camera shake (after every camera owner)
     if (FX.glow) {
       const R = AF.post && AF.post.enabled && AF.post.sceneRT ? AF.post.sceneRT.height : AF.renderer.domElement.height;
@@ -385,13 +415,15 @@ try {
     // forget policy: runtime cars far from the player return to the pool
     if ((reapT += dt) >= 1) {
       reapT = 0;
-      const VV = AF.vehicles, f = focus(), cars = VV.cars;
+      const VV = AF.vehicles, f = focus(), cars = VV.cars, cam = AF.camera.position; let temp = 0, worst = null, wd = G.staleNearD * G.staleNearD;
       for (let i = cars.length - 1; i >= 0; i--) {
-        const c = cars[i]; if (!c.temp || c.player || c.ai || c.keep || c.net != null) continue;
+        const c = cars[i]; if (!c.temp || c.player || c.ai || c.keep || c.mission || c.net != null) continue;
         const far = (c.x - f.x) ** 2 + (c.z - f.z) ** 2 > G.forgetD * G.forgetD;
         c.away = far ? (c.away || 0) + 1 : 0;
-        if (c.away >= G.forgetS || (c.dead && AF.clock.t - c.deadT > G.wreckS && far)) VV.forget(c);
+        if (c.away >= G.forgetS || (c.dead && AF.clock.t - c.deadT > G.wreckS && far)) { VV.forget(c); continue; }
+        temp++; const d = (c.x - cam.x) ** 2 + (c.z - cam.z) ** 2; if (d > wd && !observed(c, cam.x, cam.z)) { wd = d; worst = c; }
       }
+      if (temp > G.tempMax && worst) VV.forget(worst);
     }
     if ((staleT += dt) >= G.staleEvery) { staleT = 0; FG.sweep(); }
   });
@@ -511,6 +543,13 @@ try {
     AF.saveNow(); const back = JSON.parse(localStorage.getItem(KEY) || '{}').money === S.money;
     S.money = m0; AF.saveNow();
     return { ok: up && ok && no && back, info: `add ${up}, spend ${ok}, refuse ${no}, saved ${back}` };
+  });
+  AF.test('game: old, odd and broken saves are tidied into the current version without losing what is valid', () => {
+    const a = tidy({ money: 420, guns: { revolver: true, tommy: false }, ammo: { revolver: 12, tommy: 50 }, wear: ['top:tee', 'top:tee', 7], looks: { dhruv: { skin: 1 } }, pets: { own: {} }, inv: { bun: { n: 2 } } });
+    const b = tidy('nonsense'), c = tidy({ money: 'x', guns: [], ammo: null, wear: {}, looks: 3, heist: 'no' }), d = tidy(a);
+    const kept = a.v === VER && a.money === 420 && a.guns.revolver && !('tommy' in a.guns) && a.ammo.revolver === 12 && !('tommy' in a.ammo) && a.wear.length === 1 && a.looks.dhruv && a.pets && a.inv.bun.n === 2;
+    const fresh = [b, c].every((q) => q.v === VER && q.money === G.money0 && Array.isArray(q.wear) && !Object.keys(q.guns).length && !Object.keys(q.looks).length && !('heist' in q));
+    return { ok: kept && fresh && JSON.stringify(d) === JSON.stringify(a), info: `kept ${kept}, fresh ${fresh}` };
   });
   AF.test('game: health hurts, regenerates a little, and fx pools empty out', () => {
     const was = AF.mode, title = UI.state.title; UI.state.title = false; if (AF.mode !== 'walk') AF.setMode('walk', {});

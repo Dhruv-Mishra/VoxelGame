@@ -46,16 +46,17 @@ try {
     constructor(title, need) { this.title = title; this.need = need; this.earned = 0; this.legs = 0; this.stop = null; }
     valid() { return true; }
     start() { this.stop = this.plan(); if (!this.stop) return false; this.begin(); return true; }
-    begin() { const s = this.stop; s.hold = 0; s.t0 = s.t; J.mark(s.x, s.y ?? AF.W.groundY(s.x, s.z), s.z); toast(s.label); }
+    begin() { const s = this.stop; s.hold = 0; s.t0 = s.t; J.mark(s.x, s.y ?? AF.W.groundY(s.x, s.z), s.z); if (s.say) toast(s.say); }
     update(dt) {
       const s = this.stop, f = focus();
       if (!this.valid()) return this.end(`Job over \u2014 you left the ${this.need}.`);
-      if (s.t != null && (s.t -= dt) <= 0) return this.end(s.late || 'Too slow \u2014 they gave up on you.');
+      if (s.t != null && (s.t -= dt) <= 0) return this.end(s.late || 'Too slow.');
       const d = Math.hypot(s.x - f.x, s.z - f.z);
-      if (d < (s.r || 5) && speedNow() < 2.5) { if ((s.hold += dt) >= (s.wait || 0)) this.arrive(s); } else s.hold = 0;
+      if (d < (s.r || 5) && speedNow() < 2.5) { if ((s.hold += dt) >= (s.wait || 0)) { this.arrive(s); return; } } else s.hold = 0;
       if (this.tick) this.tick(dt, s);
-      const H = this.hud || (this.hud = { title: this.title, line: '', t: null, pay: null });
-      H.line = (s.short || s.label) + ' \u00b7 ' + Math.round(d) + ' m'; H.t = s.t; H.pay = this.earned || null; HUD.job = H;
+      const H = this.hud || (this.hud = { title: this.title, line: '', t: null, pay: null }), m = Math.round(d);
+      if (H.at !== s || H.m !== m) { H.at = s; H.m = m; H.line = s.short + ' \u00b7 ' + m + ' m'; }
+      H.t = s.t; H.pay = this.earned || null; HUD.job = H;
     }
     arrive(s) {
       if (s.pay) { const p = Math.round(s.pay * (s.t0 ? 1 + G.pay.early * AF.clamp(s.t / s.t0, 0, 1) : 1)); AF.money.add(p); this.earned += p; }
@@ -74,11 +75,11 @@ try {
       if (pick) {
         const W = WK(); this.fare = W && W.spawn ? W.spawn(D.door.x, D.door.z, Math.atan2(D.x - D.door.x, D.z - D.door.z), {}) : null;
         if (this.fare) W.go(this.fare, [D.x + (D.door.x - D.x) * 0.25, D.z + (D.door.z - D.z) * 0.25], 1.3, null);
-        return { x: D.x, z: D.z, r: 5.5, wait: 1.2, short: 'Pick up \u00b7 ' + D.name, label: 'A fare is waiting outside ' + D.name + '.', t: 50 + D.dist / 6,
+        return { x: D.x, z: D.z, r: 5.5, wait: 1.2, short: 'Pick up \u00b7 ' + D.name, t: 50 + D.dist / 6,
           done: () => { const f = this.fare, W = WK(); if (f && W) W.go(f, [c.x, c.z], 1.6, W.off); this.fare = null; this.from = { x: D.x, z: D.z }; } };
       }
       const dist = Math.hypot(D.x - this.from.x, D.z - this.from.z);
-      return { x: D.x, z: D.z, r: 5.5, wait: 1.2, short: 'Drop off \u00b7 ' + D.name, label: '\u201c' + D.name + ', and step on it!\u201d', t: 25 + dist / 6.5, pay: G.pay.taxiBase + dist * G.pay.taxiPerM,
+      return { x: D.x, z: D.z, r: 5.5, wait: 1.2, short: 'Drop off \u00b7 ' + D.name, t: 25 + dist / 6.5, pay: G.pay.taxiBase + dist * G.pay.taxiPerM,
         late: 'The fare stormed out without paying.', done: () => walkTo(c.x, c.z, D.door.x, D.door.z) };
     }
     cleanup() { const W = WK(); if (this.fare && W) W.off(this.fare); }
@@ -94,7 +95,7 @@ try {
         const score = d - (dx * hx + dz * hz) * 0.5; if (score < bs) { bs = score; best = b; }
       }
       if (!best) return null; this.seen.add(best); const d = Math.hypot(best.x - c.x, best.z - c.z);
-      return { x: best.x, z: best.z, r: 7, wait: 2.5, short: 'Bus stop \u00b7 ' + (best.road || ''), label: 'Next stop: ' + (best.road || 'the next shelter') + '.', t: 25 + d / 6, pay: G.pay.busStop,
+      return { x: best.x, z: best.z, r: 7, wait: 2.5, short: 'Bus stop' + (best.road ? ' \u00b7 ' + best.road : ''), t: 25 + d / 6, pay: G.pay.busStop,
         done: () => { for (let i = 0; i < 2; i++) walkTo(best.x + (Math.random() - 0.5) * 3, best.z + (Math.random() - 0.5) * 3, c.x, c.z); } };
     }
   }
@@ -104,7 +105,7 @@ try {
     plan() {
       if (this.legs >= 3) return null;
       const c = VV.player, D = pickDoor(c.x, c.z, 120, 450, true); if (!D) return null;
-      return { x: D.x, z: D.z, r: 5.5, wait: 1.5, short: 'Deliver \u00b7 ' + D.name, label: 'Crates for ' + D.name + ' (' + (3 - this.legs) + ' to go).', t: 25 + D.dist / 6.5, pay: G.pay.deliver + D.dist * G.pay.deliverPerM,
+      return { x: D.x, z: D.z, r: 5.5, wait: 1.5, short: 'Deliver \u00b7 ' + D.name, t: 25 + D.dist / 6.5, pay: G.pay.deliver + D.dist * G.pay.deliverPerM,
         done: () => walkTo(c.x, c.z, D.door.x, D.door.z) };
     }
   }
@@ -115,7 +116,7 @@ try {
       if (this.legs >= 2) return null;
       const c = VV.player, D = pickDoor(c.x, c.z, 150, 500, true); if (!D) return null;
       this.blaze = { x: D.door.x, z: D.door.z, y: AF.W.groundY(D.door.x, D.door.z) + 3, t: 0 };
-      return { x: D.x, z: D.z, r: 9, wait: 5, short: 'Fire \u00b7 ' + D.name, label: 'Fire reported at ' + D.name + '! Get there and hold position to hose it down.', t: 30 + D.dist / 8, pay: G.pay.fire, late: 'The fire brigade from Eastport got there first.',
+      return { x: D.x, z: D.z, r: 9, wait: 5, short: 'Fire \u00b7 ' + D.name, say: this.legs ? null : 'Stop by the fire to hose it down.', t: 30 + D.dist / 8, pay: G.pay.fire, late: 'Another engine got there first.',
         done: () => { this.blaze = null; } };
     }
     tick(dt, s) {
@@ -130,14 +131,15 @@ try {
     plan() {
       if (this.legs >= 3) return null;
       const f = focus(), D = pickDoor(f.x, f.z, 70, 230, false); if (!D) return null;
-      return { x: D.x, z: D.z, y: D.y, r: 2.6, wait: 0.4, short: 'Parcel \u00b7 ' + D.name, label: 'Parcel for ' + D.name + ' \u2014 run!', t: 18 + D.dist / 4.5, pay: G.pay.courier + D.dist * G.pay.courierPerM };
+      return { x: D.x, z: D.z, y: D.y, r: 2.6, wait: 0.4, short: 'Parcel \u00b7 ' + D.name, t: 18 + D.dist / 4.5, pay: G.pay.courier + D.dist * G.pay.courierPerM };
     }
   }
   J.toggle = () => {
     if (J.cur) { J.cur.end('You clock off.'); return; }
+    if (AF.heist && AF.heist.on) return;   // one job at a time
     const c = AF.mode === 'drive' && VV.player, T = c && c.type;
     const job = !c ? (AF.mode === 'walk' ? new Courier() : null) : T.cab ? new Taxi() : T.id === 'bus' ? new Bus() : T.kind === 'van' ? new Delivery() : T.id === 'firetruck' ? new Fire() : T.kind === 'bike' ? new Courier() : null;
-    if (!job) { toast('No work in this one. Try a taxi, a bus, a delivery van, the fire engine \u2014 or J on foot for courier runs.'); return; }
+    if (!job) { toast('No work in this one. Try a taxi, bus, van or fire engine.'); return; }
     J.cur = job; if (!job.start()) { J.cur = null; toast('No work around here right now.'); }
   };
 
@@ -151,13 +153,13 @@ try {
     const hurt = AF.health.v < AF.health.max, INV = AF.inv, full = !!INV && INV.count(INV.slug(name)) >= 9;
     return { name, icon: heal >= 100 ? 'aid' : /coffee|lemon/i.test(name) ? 'drink' : 'food', desc: '+' + heal + ' health \u00b7 ' + (hurt || !INV ? 'eat it now' : full ? 'your bag is full of these' : 'into your bag'), price, off: !hurt && (!INV || full),
       act: () => AF.shop.buy(price, name, () => {
-        if (hurt || !INV) { AF.health.heal(heal); toast('Mm \u2014 ' + name.toLowerCase() + '. +' + heal + ' health.'); }
-        else { INV.add({ name, heal }); toast({ text: name + ' is in your bag \u2014 ' + (AF.touch ? 'open it from the dots' : 'press I') + ' to eat it later.', kind: 'inv', icon: 'inv' }); }
+        if (hurt || !INV) { AF.health.heal(heal); toast('+' + heal + ' health'); }
+        else { INV.add({ name, heal }); toast({ text: name + ' \u00b7 in your bag', kind: 'inv', icon: 'inv' }); }
       }) };
   };
   const foodShop = (title, menu) => () => sheet(title, 'Food & first aid', () => menu.map((f) => eat(...f)));
   // guns
-  const gunShop = (title) => () => sheet(title, 'Firearms & ammunition \u2014 keep it legal, friend', (tab) => {
+  const gunShop = (title) => () => sheet(title, 'Firearms & ammunition', (tab) => {
     const GN = AF.GUNS; return Object.keys(GN).map((id) => {
       const g = GN[id];
       if (!tab) return { name: g.name, icon: 'gun', desc: S.guns[id] ? 'Owned' : g.rocket ? (g.rocket[5] ? 'Rocket launcher \u2014 locks onto jets, the autogyro and cars' : 'Rocket launcher \u2014 straight shots, big blast') + ' \u00b7 includes ' + g.pack + ' rockets' : g.mag + '-round, ' + (g.auto ? 'automatic' : g.pellets > 1 ? 'buckshot' : 'single shot') + (g.scope ? ', silenced, scoped' : '') + ' \u00b7 includes ' + g.pack + ' rounds', price: g.price, tag: S.guns[id] ? 'Owned' : null, off: !!S.guns[id], act: () => AF.shop.buy(g.price, g.name, () => { AF.combat.give(id); toast('The ' + g.name + ' is yours. Wheel or 1\u20135 to draw it.'); }) };
@@ -187,7 +189,7 @@ try {
   });
   const ICONS = { top: 'shirt', bottom: 'trousers', hat: 'hat', extra: 'star', glasses: 'view' };
   const TABS = [['top', 'Tops'], ['bottom', 'Bottoms'], ['hat', 'Hats'], ['extra', 'Extras'], ['glasses', 'Glasses']];
-  const outfitter = (title) => () => sheet(title, 'New styles \u2014 wear them any time at your wardrobe', (tab) => {
+  const outfitter = (title) => () => sheet(title, 'Yours to keep in the wardrobe', (tab) => {
     const slot = TABS[tab][0], L = myLook();
     return WEAR[slot].filter(([id]) => id !== 'none').map(([id, name, price]) => {
       const have = owns(slot, id), on = cur(slot, L) === id;
@@ -214,15 +216,15 @@ try {
     const hp = car.hp ?? G.vehHp, fix = Math.round(G.price.repairBase + (G.vehHp - hp) * G.price.repairK), paints = car.type.paints.length;
     return [
       { name: 'Repair', icon: 'wrench', desc: hp >= G.vehHp ? 'Running like new' : 'Panels, glass and engine', price: fix, off: hp >= G.vehHp, act: () => AF.shop.buy(fix, 'the repair', () => { car.hp = G.vehHp; car.dmg = 0; AF.emit('toast', 'Good as new.'); }) },
-      { icon: 'dice', name: paints > 1 ? 'Respray' : 'Respray (factory colour)', desc: AF.combat.stars ? 'A new look loses the police \u2014 if none of them is watching' : 'Fresh paint', price: G.price.repaint, act: () => AF.shop.buy(G.price.repaint, 'a respray', () => {
+      { icon: 'dice', name: paints > 1 ? 'Respray' : 'Respray (factory colour)', desc: AF.combat.stars ? 'Loses the police if none are watching' : 'Fresh paint', price: G.price.repaint, act: () => AF.shop.buy(G.price.repaint, 'a respray', () => {
         const T = car.type, pi = ((+String(car.key).split(':')[1] || 0) + 1) % T.paints.length; car.key = VV.getGeo(T, pi).key; car.hp = Math.max(car.hp ?? G.vehHp, G.vehHp * 0.6); car.dmg = AF.clamp(1 - car.hp / G.vehHp, 0, 1) * 0.8;
-        if (AF.combat.stars && AF.combat.seenT > 0.5) AF.combat.clearWanted('Fresh paint \u2014 the police are looking for a different car now.'); else if (AF.combat.stars) toast('The police watched you drive in. That won\u2019t fool them.');
+        if (AF.combat.stars && AF.combat.seenT > 0.5) AF.combat.clearWanted('Fresh paint \u2014 the police lose you.'); else if (AF.combat.stars) toast('The police watched you drive in.');
       }) },
     ];
   });
-  const exchange = (car) => sheet('Solace Motor Exchange', 'Cash for cars \u2014 one deal every few minutes', () => {
+  const exchange = (car) => sheet('Solace Motor Exchange', 'Cash for cars', () => {
     const v = VALUE(car.type), hp = Math.max(0, car.hp ?? G.vehHp), offer = Math.round(v * G.price.sellK * (0.35 + 0.65 * hp / G.vehHp) / 10) * 10, wait = soldT + G.price.sellCooldown - AF.clock.t;
-    const why = car.owner ? 'That\u2019s ' + (AF.friends.byId[car.owner] || {}).name + '\u2019s car!' : !v ? 'We don\u2019t touch those.' : wait > 0 ? 'Lot\u2019s full \u2014 come back in ' + Math.ceil(wait / 60) + ' min' : 'Cash on the spot';
+    const why = car.owner ? 'That\u2019s ' + (AF.friends.byId[car.owner] || {}).name + '\u2019s car!' : !v ? 'We don\u2019t touch those.' : wait > 0 ? 'Lot full \u00b7 ' + Math.ceil(wait / 60) + ' min' : 'Cash on the spot';
     return [{ name: 'Sell the ' + car.name, icon: 'cash', desc: why, tag: car.owner || !v || wait > 0 ? 'No deal' : '+' + cash(offer), off: !!car.owner || !v || wait > 0,
       act: () => { soldT = AF.clock.t; AF.shop.close(); VV.exitCar(); VV.removeCar(car); AF.money.add(offer); toast('Sold! The ' + car.name + ' went for ' + cash(offer) + '.'); } }];
   });
@@ -261,17 +263,17 @@ try {
   const LOVE = ['Clammy', 'Harmless', 'Mild', 'Warm', 'Sweet', 'Hot stuff', 'Passionate', 'UNCONTROLLABLE!'];
   AF.onBuild('jobs-carnival', 890, () => {
     if (L.striker) new Game({ name: 'High striker', x: L.striker.x, z: L.striker.z + 1.8, price: G.price.game,
-      play() { AF.hud.meter({ label: 'Swing the mallet!', speed: 1.7, zone: [0.88, 1] }, (v, ok) => { SFX.play('punch'); this.win(ok ? 4 : 0, ok ? 'DING! You rang the bell \u2014 a $4 prize.' : v > 0.6 ? 'So close! The puck kisses the top.' : 'Puny! The puck barely moves.'); }); } });
+      play() { AF.hud.meter({ label: 'Swing the mallet!', speed: 1.7, zone: [0.88, 1] }, (v, ok) => { SFX.play('punch'); this.win(ok ? 4 : 0, ok ? 'DING! You win $4.' : v > 0.6 ? 'So close!' : 'Puny!'); }); } });
     new Game({ name: 'Skee-Ball', x: -280, y: 0.5, z: 190.6, price: G.price.game, play() {
       let n = 0, score = 0;
       const roll = () => { const a = 0.25 + Math.random() * 0.55; AF.hud.meter({ label: 'Ball ' + (n + 1) + ' of 3 \u00b7 ' + score + ' pts', speed: 1.5, zone: [a, a + 0.12] }, (v, ok) => {
         score += ok ? 50 : Math.abs(v - a - 0.06) < 0.14 ? 20 : 10; n++; SFX.play('click');
-        if (n < 3) roll(); else this.win(score >= 120 ? 5 : score >= 90 ? 2 : 0, score + ' points' + (score >= 90 ? ' \u2014 the attendant swaps your tickets for ' + cash(score >= 120 ? 5 : 2) + '.' : '. Better luck next time.'));
+        if (n < 3) roll(); else this.win(score >= 120 ? 5 : score >= 90 ? 2 : 0, score + ' points' + (score >= 90 ? ' \u2014 you win ' + cash(score >= 120 ? 5 : 2) + '.' : '.'));
       }); };
       roll(); } });
-    new Game({ name: 'Claw machine', x: -283.2, y: 0.5, z: 193.3, price: G.price.game, play() { const a = 0.15 + Math.random() * 0.7; AF.hud.meter({ label: 'Drop the claw!', speed: 2.1, zone: [a, a + 0.07] }, (v, ok) => this.win(ok ? 6 : 0, ok ? 'You snagged a plush gull! The attendant swaps it for $6.' : 'The claw slips. Of course it does.')); } });
-    new Game({ name: 'Love tester', x: -284.2, y: 0.5, z: 189.5, price: G.price.game, play() { const r = LOVE[(Math.random() * LOVE.length) | 0]; SFX.play('ding'); toast('The bulbs climb\u2026 \u201c' + r + '\u201d'); } });
-    new Game({ name: 'Madame Zenobia', x: -268.5, y: 0.5, z: 180.4, price: G.price.game, play() { toast('Madame Zenobia whirrs: \u201c' + FORTUNES[(Math.random() * FORTUNES.length) | 0] + '\u201d'); } });
+    new Game({ name: 'Claw machine', x: -283.2, y: 0.5, z: 193.3, price: G.price.game, play() { const a = 0.15 + Math.random() * 0.7; AF.hud.meter({ label: 'Drop the claw!', speed: 2.1, zone: [a, a + 0.07] }, (v, ok) => this.win(ok ? 6 : 0, ok ? 'A plush gull! It swaps for $6.' : 'The claw slips.')); } });
+    new Game({ name: 'Love tester', x: -284.2, y: 0.5, z: 189.5, price: G.price.game, play() { const r = LOVE[(Math.random() * LOVE.length) | 0]; SFX.play('ding'); toast('Love tester: ' + r); } });
+    new Game({ name: 'Madame Zenobia', x: -268.5, y: 0.5, z: 180.4, price: G.price.game, play() { toast('\u201c' + FORTUNES[(Math.random() * FORTUNES.length) | 0] + '\u201d'); } });
     new Game({ name: 'Fortune teller', x: -245, z: 202.6, price: G.price.game * 2, play() { AF.emit('dialogue', { name: 'Madame Esmeralda', role: 'Fortune teller', lines: ['Thank you. Let me see what your fortune holds\u2026', FORTUNES[(Math.random() * FORTUNES.length) | 0]] }); } });
     new Game({ name: 'Photo booth', x: -151.2, z: 186, price: G.price.game, play() { const f = document.createElement('div'); f.style.cssText = 'position:absolute;inset:0;background:#fff;opacity:.9;transition:opacity .6s;pointer-events:none'; document.getElementById('ui').appendChild(f); requestAnimationFrame(() => { f.style.opacity = '0'; }); setTimeout(() => f.remove(), 700); if (AF.photo && AF.photo.capture) AF.photo.capture(); } });
     // shooting gallery: 10 shots at the tin ducks, 25 s, aim with the mouse; the counter barker pays out
@@ -282,7 +284,7 @@ try {
         const GAL = AF.combat.gallery = { shots: 10, hits: 0, t: 25,
           targets: () => { for (const d of T) { d.x = d.m.position.x; d.y = d.m.position.y + 0.15; d.z = d.m.position.z; } return T.filter((d) => d.down <= 0); },
           hit: (d) => { d.down = 1.2; d.m.rotation.x = -PI / 2; GAL.hits++; SFX.play('ding'); } };
-        toast(AF.touch ? 'Drag to aim, ten shots, 25 seconds!' : 'Aim with the mouse, click to shoot \u2014 10 shots, 25 seconds!');
+        toast('Hit the ducks!');
         J.gallery = T;
       } });
     }
@@ -298,14 +300,14 @@ try {
     if ((GAL.shots <= 0 && AF.combat.cd <= 0) || GAL.t <= 0 || AF.mode !== 'walk') {
       AF.combat.gallery = null; AF.PL.still = false; HUD.job = J.cur ? J.cur.hud || null : null;
       const p = GAL.hits >= 8 ? 15 : GAL.hits >= 5 ? 6 : GAL.hits >= 3 ? 2 : 0;
-      if (p) AF.money.add(p); toast(GAL.hits + ' ducks down. ' + (p ? 'The barker pays out ' + cash(p) + '!' : 'Step right up and try again!'));
+      if (p) AF.money.add(p); toast(GAL.hits + ' ducks down. ' + (p ? 'You win ' + cash(p) + '!' : ''));
     }
   };
   // carousel ride: the avatar rides a horse (PL.seat follows it round), an orbiting camera; 40 s or E to get off
   const CAR = { t: 0, h: null, p: new THREE.Vector3(), q: new THREE.Quaternion(), e: new THREE.Euler(), look: new THREE.Vector3() };
   J.carousel = CAR;
   AF.modes.carousel = {
-    enter() { const H = L.carousel.horses; CAR.h = H[(Math.random() * 12) | 0]; CAR.t = 0; AF.player.setVisible(true); toast(AF.touch ? 'Round and round!' : 'Round and round! E to hop off.'); },
+    enter() { const H = L.carousel.horses; CAR.h = H[(Math.random() * 12) | 0]; CAR.t = 0; AF.player.setVisible(true); if (!AF.touch) toast('E to hop off'); },
     exit() { AF.PL.seat = null; },
     update(dt) {
       CAR.t += dt; const m = CAR.h.m; m.updateMatrixWorld(); m.getWorldPosition(CAR.p); m.getWorldQuaternion(CAR.q); CAR.e.setFromQuaternion(CAR.q, 'YXZ');
@@ -350,7 +352,7 @@ try {
   const airport = (dt) => {
     const p = AF.player; if (AF.mode !== 'walk' || p.x > -350 || p.x < -620 || p.z < 20 || p.z > 140) return;
     if (p.x > -494 && p.x < -479 && p.z > 56.5 && p.z < 61.5 && AF.combat.gun()) {
-      p.teleport(p.x, p.y, 55.2, PI); if ((secT -= dt) <= 0) { secT = 3; toast('Security: \u201cPlease holster your weapon before entering the airfield.\u201d'); }
+      p.teleport(p.x, p.y, 55.2, PI); if ((secT -= dt) <= 0) { secT = 3; toast('Security: \u201cHolster your weapon, please.\u201d'); }
     } else secT -= dt;
   };
 

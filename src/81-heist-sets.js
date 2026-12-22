@@ -19,7 +19,7 @@ try {
   const free = (x, z, yTop = 20, depth = 40) => {
     for (let r = 0; r < 14; r += 1.5) for (let a = 0; a < (r ? 8 : 1); a++) {
       const px = x + Math.sin(a * PI / 4) * r, pz = z + Math.cos(a * PI / 4) * r, y = AF.surfaceBelow(px, pz, yTop, depth);
-      if (Number.isFinite(y) && y > -1.1 && !AF.boxBlocked(px, y + 0.05, pz, 0.3, 1.7)) return { x: px, y, z: pz };
+      if (Number.isFinite(y) && y > Math.min(-1.1, yTop - 4) && !AF.boxBlocked(px, y + 0.05, pz, 0.3, 1.7)) return { x: px, y, z: pz };
     }
     const y = AF.surfaceBelow(x, z, yTop, depth); return { x, y: Number.isFinite(y) ? y : 0.5, z };
   };
@@ -68,7 +68,10 @@ try {
     const rng = AF.rng(4471), WP = AF.PLAN.world;
     // ---------------------------------------------------------------- Vera at the Blue Heron (her offer + the pause menu live in 81-heist)
     const bh = AF.buildings.find((b) => b.id === 'blue-heron'), d = bh && bh.doors[0];
-    const vx = d ? d.x - Math.sin(d.yaw) * 1.6 : -20, vz = d ? d.z - Math.cos(d.yaw) * 1.6 : 100, vp = free(vx, vz, (d ? d.y : 0.5) + 2, 4), vyaw = d ? d.yaw + PI : 0;
+    // on the sidewalk beside the door (under the awning, a few steps along the front), never in the gutter
+    const vyaw = d ? d.yaw + PI : 0, dy = d ? d.y : 0.5; let vp = null;
+    if (d) for (const along of [2.6, 3.4, -2.6, -3.4, 1.8, 4.4, -4.4]) { for (const out of [1.0, 0.7, 1.3]) { const x = d.x + Math.sin(vyaw) * out + Math.cos(vyaw) * along, z = d.z + Math.cos(vyaw) * out - Math.sin(vyaw) * along, y = AF.surfaceBelow(x, z, dy + 1, 3); if (Math.abs(y - dy) < 0.2 && !AF.boxBlocked(x, y + 0.05, z, 0.35, 1.8)) { vp = { x, y, z }; break; } } if (vp) break; }
+    if (!vp) vp = free(d ? d.x - Math.sin(d.yaw) * 1.6 : -20, d ? d.z - Math.cos(d.yaw) * 1.6 : 100, dy + 2, 4);
     A.vera = vp; A.veraYaw = vyaw;
     const c0 = free(vp.x + Math.sin(vyaw) * 2.2, vp.z + Math.cos(vyaw) * 2.2, vp.y + 2, 4); A.c0 = { x: c0.x, y: c0.y, z: c0.z, yaw: vyaw + PI };
     // ---------------------------------------------------------------- the tailor's (Kovac, west Old Town) after closing: a padlocked night
@@ -259,7 +262,7 @@ try {
     // ---------------------------------------------------------------- the zoo at night: watchman + lockers (+ 46-zoo-den's lions)
     const DS = (AF.den && AF.den.spots) || {}, ZOO = AF.PLAN.west.zoo;
     A.zooYard = DS.yard || free((ZOO.x0 + ZOO.x1) / 2, ZOO.z0 + 30, 6, 10);
-    A.locker = DS.locker || A.zooYard; A.hatch = DS.hatch || A.zooYard; A.server = DS.server || A.zooYard; A.manhole = DS.manhole || A.zooYard; A.street = DS.street || A.zooYard; A.denGate = DS.denGate || A.zooYard;
+    A.locker = DS.locker || A.zooYard; A.hatch = DS.hatch || A.zooYard; A.hatchTop = DS.hatchTop || A.hatch; A.server = DS.server || A.zooYard; if (DS.server) A.serverWalk = { x: DS.server.x, y: DS.server.y, z: DS.server.z - 1.4, yaw: DS.server.yaw || 0 }; A.manhole = DS.manhole || A.zooYard; A.street = DS.street || A.zooYard; A.denGate = DS.denGate || A.zooYard;
     const zb = [1e9, -20, 1e9, -1e9, 30, -1e9]; for (const p of [A.zooYard, A.locker, A.hatch, A.denGate]) { zb[0] = Math.min(zb[0], p.x); zb[2] = Math.min(zb[2], p.z); zb[3] = Math.max(zb[3], p.x); zb[5] = Math.max(zb[5], p.z); }
     // the zoo at midnight is Kestrel's: armed guards from the Treetop Trail (where the crew drops in) down the bears' walk, the
     // promenade and the east walk to the keepers' gate and the lion house; a camera over the gate. The zone runs from the banyan to the den.

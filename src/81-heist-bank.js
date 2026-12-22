@@ -84,7 +84,7 @@ try {
     HB.spots.vantage2 = { x: -16.6, y: 19.5, z: -133.5, yaw: PI / 2 };
     HB.spots.vantage3 = { x: -16.6, y: 19.5, z: -104, yaw: PI / 2 };
     HB.spots.skyDeck = { x: 26, y: 40, z: -107.2, yaw: PI / 2 };
-    HB.spots.stairTop = { x: 43.3, y: 40, z: -107.2 };
+    HB.spots.deckStair = { x: 43.3, y: 40, z: -107.2 };   // the head of the steel stair, on the deck
     // the roof checkpoint: the podium's far corner, under the deck guards' sight line (the watch the rifle dropped lies here)
     HB.spots.podium = { x: 12.8, y: 14, z: -110.5, yaw: PI / 2 };
     HB.spots.stairFoot = { x: 43.6, y: 14, z: -107.4 };
@@ -92,6 +92,7 @@ try {
     HB.spots.roof = { x: 40, y: 14, z: -107, yaw: PI / 2 };
     HB.spots.stairTop = { x: 45.7, y: 14, z: -106, yaw: PI };
     HB.spots.stairBottom = { x: 48.2, y: 0.5, z: -106 };
+    HB.spots.landing = { x: 47, y: 2.75, z: -112, yaw: 0 };   // the last landing: out of sight of the security corridor
     HB.spots.c1 = { x: 43.6, y: 0.5, z: -106.1 };
     HB.spots.hall = { x: 14.4, y: 0.5, z: -114.5 };
     HB.spots.fire = { x: 39.6, y: 0.5, z: -103.4 };
@@ -99,9 +100,13 @@ try {
     // the exit: the fire door onto Charter Street, beside the getaway car; stays locked until the hacker (or its keypad) opens it
     HB.spots.exit = HB.spots.fire;
     HB.spots.exitPad = { x: 39.6, y: 0.5, z: -105.9 };
+    HB.spots.exitIn = { x: 38.2, y: 0.5, z: -106.3, yaw: 1.2 };
     // inside the vault, past the cages: the defence locker (guns + vests) the crew holds the room with while one cracks
     HB.spots.loadout = { x: 45.2, y: 0.5, z: -121 };
     // where alarm reinforcements come in: the front lobby, the fire corridor, the stair foot
+    // the case Vera left at the foot of City Hall's ladder (81-heist shows it until the rifle is taken)
+    { const k = new AF.Model(22, 5, 7), black = c(0x1c1c20, { metal: 0.3 }), clasp = c(0xb8bcc2, { metal: 0.9, rough: 0.3 }); k.box(0, 0, 0, 22, 4, 7, black); k.box(1, 4, 1, 21, 5, 6, black); k.box(4, 2, 6, 6, 4, 7, clasp); k.box(16, 2, 6, 18, 4, 7, clasp); k.box(9, 4, 3, 13, 5, 4, clasp);
+      HB.spots.rifle = { x: lx + 1.5, y: 0.25, z: lz - 1.7 }; const o = mesh(k, 1 / 16, [0.5, 0, 0.5], HB.spots.rifle.x, HB.spots.rifle.y, HB.spots.rifle.z, 1.9); HB.rifleCase = (on) => { o.visible = !!on; }; }
     HB.spots.waves = [{ x: 12, y: 0.5, z: -125 }, { x: 39.6, y: 0.5, z: -106.4 }, { x: 47, y: 0.5, z: -106.6 }];
   };
 
@@ -148,7 +153,9 @@ try {
   };
   // the roof watch walks only while the heist is at the bank's roof (or the sniper is watching it); bodies stay down between visits
   HB.roof = (on) => { HB.roofOn = !!on; for (const p of HB.roofPaths) p.path.enabled = !!on; };
-  HB.roofGuards = (vantage) => HB.roofPaths.filter((p) => p.g && (vantage == null || !!p.g.vantage === !!vantage)).map((p) => p.g);
+  // the guards the rifle can see (true), can't (false), all of them (nothing): fixed lists once built
+  const RG = [null, null, null];
+  HB.roofGuards = (vantage) => { const k = vantage == null ? 2 : vantage ? 1 : 0; if (RG[k]) return RG[k]; const L = HB.roofPaths.filter((p) => p.g && (vantage == null || !!p.g.vantage === !!vantage)).map((p) => p.g); if (HB.ready) RG[k] = L; return L; };
 
   // ---------------------------------------------------------------- guards (path walkers; disabled until the night)
   AF.onBuild('heist-bank-guards', 600, () => {
@@ -214,6 +221,12 @@ try {
   HB.exitOpen = () => !!(HB.doors.fire && HB.doors.fire.open);
   HB.cage = (open) => { HB.cageOpen = !!open; if (HB.cageCol) HB.cageCol.y1 = open ? HB.cageCol.y0 + NOCOL : HB.cageCol.y0 + 3.25; if (HB.cageMesh) HB.cageMesh.visible = HB.on && !open; };
   HB.bagsShow = (mask) => { HB.bags.forEach((b, k) => { b.visible = !!(mask & (1 << k)); }); };
+  // the same four bags, set down together somewhere else (the hangar on Corsair Key); null puts them back in the vault, hidden
+  let lootOn = false;
+  HB.lootAt = (p) => {
+    if (!p && !lootOn) return; lootOn = !!p;
+    HB.bags.forEach((b, k) => { const h = HB.spots.bags[k]; if (p) b.position.set(p.x + (k % 2) * 0.85 - 0.4, p.y, p.z + (k >> 1) * 0.65 - 0.3); else b.position.set(h.x, h.y, h.z); b.visible = !!p; b.updateMatrixWorld(); });
+  };
   // lasersOff = the hacker killed the grid for good: no beams, no contact, no alarm, until HB.reset
   HB.lasers = (on) => { HB.laserOn = !!on && !HB.lasersOff; for (const b of HB.beams) b.mesh.visible = HB.laserOn; };
   HB.cutLasers = (s) => { HB.laserCut = s; };
