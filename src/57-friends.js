@@ -116,7 +116,7 @@ try {
     if (o.pose === 'sit' && o.visual !== false) AF.avatar.sit(P, true, o.seatH ?? 0.75);
     AF.scene.add(root);
     const n = { id: o.id || ('npc' + N.list.length), first: o.name, name: o.name, role: o.role || '', x: o.x, y: o.y, z: o.z, yaw: o.yaw || 0, yaw0: o.yaw || 0, root, parts: P,
-      st: { phase: 0, speed: 0, air: 0, t: Math.random() * 10, land: 0, typing: !!o.typing }, visual: o.visual !== false, pose: o.pose || 'stand', lines: o.lines || null, greet: o.greet || null, ti: 0, greetT: -99, hidden: false };
+      st: { phase: 0, speed: 0, air: 0, t: Math.random() * 10, land: 0, typing: !!o.typing, gesture: { id: 'talk', on: false } }, visual: o.visual !== false, pose: o.pose || 'stand', lines: o.lines || null, greet: o.greet || null, ti: 0, greetT: -99, hidden: false };
     n.interact = AF.addInteract({ x: o.x, y: o.y + 1.0, z: o.z, r: o.r || 2.6, label: 'Talk to ' + o.name, prio: 0.3, can: () => AF.mode === 'walk' && !n.hidden, act: () => N.talk(n) });
     N.list.push(n);
     return n;
@@ -127,7 +127,7 @@ try {
   };
   N.talk = (n) => {
     const L = N.linesFor(n), set = L.talk[n.ti++ % L.talk.length];
-    n.greetT = AF.clock.t;
+    n.greetT = AF.clock.t; N.cur = n;
     AF.emit('dialogue', { name: n.name, role: n.role, lines: set.map(fill), place: n.place || '' });
   };
   N.setHidden = (n, h) => { n.hidden = h; n.root.visible = !h; };
@@ -148,13 +148,16 @@ try {
           look = AF.clamp(AF.angDiff(n.yaw, want), -1.1, 1.1);
           // a greeting bubble when you come close (once in a while)
           if (d2 < 20 && AF.clock.t - n.greetT > 30 && !(AF.ui && AF.ui.dialogueOpen && AF.ui.dialogueOpen())) {
-            n.greetT = AF.clock.t; const g = N.linesFor(n).greet;
+            n.greetT = n.waveT = AF.clock.t; const g = N.linesFor(n).greet;
             AF.emit('bubble', { who: n, name: n.name, text: fill(g[Math.floor(Math.random() * g.length)]), dur: 3.6 });
           }
         } else if (n.pose === 'stand') n.yaw += AF.angDiff(n.yaw, n.yaw0) * (1 - Math.exp(-dt * 1));
       }
       n.st.lookYaw = look == null ? null : AF.lerp(n.st.lookYaw ?? 0, look, 1 - Math.exp(-dt * 5));
       n.root.rotation.y = n.yaw;
+      // hands: a wave with the greeting, open palms while they talk to you
+      const G = n.st.gesture, talking = N.cur === n && !!(AF.ui && AF.ui.dialogueOpen && AF.ui.dialogueOpen()), wave = AF.clock.t - (n.waveT ?? -9) < 2.2, id = talking ? 'talk' : 'wave';
+      if (G.id !== id && (n.st.gK || 0) < 0.05) G.id = id; G.on = (talking || wave) && G.id === id && !n.walk;
       // n.walk: a story NPC led along a path by its mission (81-heist moves n.x/z/yaw and sets the speed) walks instead of standing
       if (n.visual) AF.avatar.animate(n.parts, n.st, dt, n.walk || 0, true);
     }

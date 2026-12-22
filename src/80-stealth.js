@@ -4,8 +4,8 @@ try {
 // A ZONE (the bank at night, the smugglers' tunnel, the liner's crew deck, the zoo yard, a shop) holds GUARDS (path walkers from
 // 54 or static NPCs), security CAMERAS, LIGHT circuits and DISTRACTION points. Only the active zone simulates, at 15 Hz, and only
 // while a player is near it. Per guard and player: sight (a 110-degree cone, range, line of sight, darkness, crouch, movement,
-// disguise) and hearing (AF.player.noise footsteps, gunshots, thrown noises) raise AWARENESS 0..1, drawn as a '?' meter above the
-// head (AF.alertMark). States, after Metal Gear Solid V:
+// disguise) and hearing (AF.player.noise footsteps, gunshots, thrown noises) raise AWARENESS 0..1, drawn as a filling mark above the
+// head (AF.alertMark) and as the fill of his sight fan on the ground (both 80-stealth-view). States, after Metal Gear Solid V:
 //   patrol -> sus (stops, turns to the spot) -> search (walks there by the zone's nav graph, looks around) -> return (back onto
 //   the timetable) | alert ('!': a REFLEX window — take him down before it ends and nobody knows) -> ALARM: every guard hunts the
 //   last known position and shoots on sight (zone.mode 'fight'), or the job fails (zone.mode 'fail'). 45 s unseen = evasion over.
@@ -20,24 +20,9 @@ try {
   const mySlot = () => (online() ? Math.max(0, N.me) : 0);
   const send = (m, to) => { if (online()) N.send('stealth', m, to); };
 
-  // ---------------------------------------------------------------- alert marks: DOM '?' meters / '!' above heads, clamped to the screen edge
+  // ---------------------------------------------------------------- the reflex vignette + the phase tag (marks and sight fans: 80-stealth-view)
   const css = document.createElement('style');
-  css.textContent = `#alert-marks{position:fixed;inset:0;pointer-events:none;z-index:6;overflow:hidden}
-#alert-marks .am{position:absolute;left:0;top:0;width:34px;height:34px;margin:-17px 0 0 -17px;display:none;will-change:transform}
-#alert-marks .am i{position:absolute;inset:0;border-radius:50%;background:conic-gradient(#ffd23a calc(var(--p,0)*1turn),rgba(10,12,16,.55) 0);
- -webkit-mask:radial-gradient(circle,transparent 52%,#000 54%);mask:radial-gradient(circle,transparent 52%,#000 54%);filter:drop-shadow(0 0 3px rgba(0,0,0,.6))}
-#alert-marks .am b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:900 19px/1 system-ui,sans-serif;color:#ffd23a;text-shadow:0 1px 3px #000,0 0 6px rgba(0,0,0,.8)}
-#alert-marks .am.al i{background:#e8262b;-webkit-mask:none;mask:none;box-shadow:0 0 14px rgba(255,40,40,.9)}
-#alert-marks .am.al b{color:#fff;font-size:23px;text-shadow:0 1px 2px #600}
-#alert-marks .am.al{animation:am-pulse .5s ease-in-out infinite alternate}
-#alert-marks .am.cam i{background:conic-gradient(#ff8a2a calc(var(--p,0)*1turn),rgba(10,12,16,.55) 0)}
-#alert-marks .am.cam b{color:#ff8a2a;font-size:14px}
-#alert-marks .am.edge{width:26px;height:26px;margin:-13px 0 0 -13px;opacity:.95}
-#alert-marks .am.edge b{font-size:15px}
-#alert-marks .am.edge::after{content:'';position:absolute;left:50%;top:-9px;margin-left:-6px;border:6px solid transparent;border-bottom:9px solid #ffd23a;transform-origin:6px 22px;transform:rotate(var(--r,0rad))}
-#alert-marks .am.edge.al::after{border-bottom-color:#e8262b}
-@keyframes am-pulse{from{scale:1}to{scale:1.18}}
-#stealth-vig{position:fixed;inset:0;pointer-events:none;z-index:5;opacity:0;transition:opacity .25s;box-shadow:inset 0 0 160px 40px rgba(220,20,20,.55)}
+  css.textContent = `#stealth-vig{position:fixed;inset:0;pointer-events:none;z-index:5;opacity:0;transition:opacity .25s;box-shadow:inset 0 0 160px 40px rgba(220,20,20,.55)}
 #stealth-vig.on{opacity:1}
 #stealth-vig.reflex{animation:sv-flash .35s ease-in-out infinite alternate}
 @keyframes sv-flash{from{opacity:.55}to{opacity:1}}
@@ -45,44 +30,8 @@ try {
  text-transform:uppercase;padding:6px 16px;border-radius:3px;background:rgba(160,10,14,.82);box-shadow:0 2px 12px rgba(0,0,0,.4);opacity:0;transition:opacity .2s}
 #stealth-tag.on{opacity:1}#stealth-tag.caution{background:rgba(190,120,10,.85)}#stealth-tag.ok{background:rgba(20,110,70,.85)}`;
   document.head.appendChild(css);
-  const layer = document.createElement('div'); layer.id = 'alert-marks'; document.body.appendChild(layer);
   const vig = document.createElement('div'); vig.id = 'stealth-vig'; document.body.appendChild(vig);
   const tag = document.createElement('div'); tag.id = 'stealth-tag'; document.body.appendChild(tag);
-  const MKS = new Map(), V3 = new THREE.Vector3();
-  const AM = AF.alertMark = {
-    set(id, x, y, z, lv, st, cam) {
-      let m = MKS.get(id);
-      if (!m) { const el = document.createElement('div'); el.className = 'am'; el.innerHTML = '<i></i><b>?</b>'; layer.appendChild(el); m = { el, b: el.lastChild, x: 0, y: 0, z: 0, lv: -1, st: -1, cam: false, edge: false, t: 0, shown: false }; MKS.set(id, m); }
-      m.x = x; m.y = y; m.z = z; m.t = AF.clock.t;
-      const l = Math.round(AF.clamp(lv, 0, 1) * 40) / 40;
-      if (l !== m.lv) { m.lv = l; m.el.style.setProperty('--p', l); }
-      if (st !== m.st || !!cam !== m.cam) { m.st = st; m.cam = !!cam; m.el.classList.toggle('al', st === 2); m.el.classList.toggle('cam', !!cam && st !== 2); m.b.textContent = st === 2 ? '!' : cam ? '\u25c9' : '?'; }
-    },
-    clear(id) { const m = MKS.get(id); if (m && m.shown) { m.el.style.display = 'none'; m.shown = false; } if (m) m.st = 0; },
-    clearAll() { for (const id of MKS.keys()) AM.clear(id); },
-  };
-  AF.onTick('alert-marks', 952, () => {
-    if (!MKS.size) return;
-    const cam = AF.camera, W = innerWidth, Hh = innerHeight, now = AF.clock.t;
-    for (const m of MKS.values()) {
-      const vis = m.st > 0 && now - m.t < 0.4;
-      if (!vis) { if (m.shown) { m.el.style.display = 'none'; m.shown = false; } continue; }
-      V3.set(m.x, m.y, m.z).project(cam);
-      let sx = (V3.x * 0.5 + 0.5) * W, sy = (-V3.y * 0.5 + 0.5) * Hh;
-      const behind = V3.z > 1, off = behind || sx < 20 || sx > W - 20 || sy < 20 || sy > Hh - 20;
-      if (off) {
-        // pin to the edge, pointing at it (MGS: a marker on the border shows where the threat is)
-        let dx = sx - W / 2, dy = sy - Hh / 2; if (behind) { dx = -dx; dy = -dy; if (Math.abs(dy) < 1) dy = Hh; }
-        const k = Math.min((W / 2 - 26) / Math.max(1e-3, Math.abs(dx)), (Hh / 2 - 26) / Math.max(1e-3, Math.abs(dy)));
-        sx = W / 2 + dx * k; sy = Hh / 2 + dy * k;
-        m.el.style.setProperty('--r', Math.atan2(dx, -dy) + 'rad');
-      }
-      if (off !== m.edge) { m.edge = off; m.el.classList.toggle('edge', off); }
-      m.el.style.transform = 'translate(' + sx.toFixed(1) + 'px,' + sy.toFixed(1) + 'px)';
-      if (!m.shown) { m.el.style.display = 'block'; m.shown = true; }
-    }
-  });
-
   // ---------------------------------------------------------------- zones
   const S = AF.stealth = { zones: new Map(), zone: null, alarm: false, reflex: null, reflexT: 0, rset: [], caution: 0, evadeT: 0, auth: 0, seenAny: false, hooks: [] };
   const Z = (id) => S.zones.get(id);
@@ -101,7 +50,6 @@ try {
     g.hp0 = o.hp != null ? o.hp : g.armed ? 240 : 100; g.hp = g.hp0;
     if (g.path) g.a = g.path.actors[0];
     if (g.npc) g.a = g.npc;
-    g.sightDepth = new Float32Array(ARC + 1); g.sightSample = -1;
     if (g.a) { g.a.weapon = g.armed ? (g.weapon || 'revolver') : null; g.a.torch = g.torch || null; }
     z.guards.push(g); return g;
   };
@@ -126,17 +74,17 @@ try {
     if (best < 0) for (let i = 0; i < P.length; i++) { const p = P[i], d = (p[0] - x) ** 2 + (p[2] - zz) ** 2 + ((p[1] - y) * 3) ** 2; if (d < bd) { bd = d; best = i; } }
     return best;
   };
+  // shortest way over the zone's graph (Dijkstra by distance: a few dozen nodes), entering it past any node already behind
   const route = (z, x0, y0, z0, x1, y1, z1) => {
-    const out = [];
-    if (z.nav && !los(x0, y0 + 0.9, z0, x1, y1 + 0.9, z1)) {
-      const a = nearestNode(z, x0, y0, z0), b = nearestNode(z, x1, y1, z1);
+    const out = [], NV = AF.nav;
+    if (z.nav && !NV.way(x0, y0, z0, x1, z1)) {
+      const P = z.nav.pts, a = nearestNode(z, x0, y0, z0), b = nearestNode(z, x1, y1, z1);
       if (a >= 0 && b >= 0 && a !== b) {
-        const prev = new Int32Array(z.nav.pts.length).fill(-1), q = [a]; prev[a] = a;
-        for (let qi = 0; qi < q.length; qi++) { const u = q[qi]; if (u === b) break; for (const v of z.nav.adj[u]) if (prev[v] < 0) { prev[v] = u; q.push(v); } }
-        if (prev[b] >= 0) { const chain = []; for (let u = b; u !== a; u = prev[u]) chain.push(u); chain.push(a); chain.reverse(); for (const u of chain) { const p = z.nav.pts[u]; out.push({ x: p[0], y: p[1], z: p[2] }); } }
-        // already past the first node (between it and the next): don't walk back to it (a combat re-route every 1.5 s would oscillate)
-        while (out.length >= 2 && Math.hypot(out[1].x - x0, out[1].z - z0) <= Math.hypot(out[1].x - out[0].x, out[1].z - out[0].z) + 0.3) out.shift();
-      } else if (a >= 0) { const p = z.nav.pts[a]; out.push({ x: p[0], y: p[1], z: p[2] }); }
+        const m = P.length, dist = new Float64Array(m).fill(1e18), prev = new Int32Array(m).fill(-1), done = new Uint8Array(m); dist[a] = 0;
+        for (;;) { let u = -1, d = 1e18; for (let i = 0; i < m; i++) if (!done[i] && dist[i] < d) { d = dist[i]; u = i; } if (u < 0 || u === b) break; done[u] = 1; for (const v of z.nav.adj[u]) { const e = d + Math.hypot(P[v][0] - P[u][0], P[v][2] - P[u][2]); if (e < dist[v]) { dist[v] = e; prev[v] = u; } } }
+        if (dist[b] < 1e18) { const chain = []; for (let u = b; u >= 0; u = prev[u]) chain.push(u); chain.reverse(); for (const u of chain) out.push({ x: P[u][0], y: P[u][1], z: P[u][2] }); }
+        while (out.length >= 2 && NV.way(x0, y0, z0, out[1].x, out[1].z)) out.shift();
+      } else if (a >= 0) out.push({ x: P[a][0], y: P[a][1], z: P[a][2] });
     }
     out.push({ x: x1, y: y1, z: z1 });
     return out;
@@ -194,38 +142,43 @@ try {
   const takeCtl = (g) => {
     const a = g.a; if (!g.path || a.ctl) return;
     a.ctl = { x: a.x, y: a.y, z: a.z, yaw: a.yaw, moving: false, ph: a.ph || 0 }; g.leftW = AF.clock.w;
-    g.home = { x: a.x, y: a.y, z: a.z };
+    g.home = { x: a.x, y: a.y, z: a.z, yaw: a.yaw };
   };
   const dropCtl = (g) => {
     const a = g.a; if (!g.path || !a.ctl) return;
     a.ctl = null; a.lag = (a.lag || 0) + Math.max(0, AF.clock.w - g.leftW); a.aim = 0;
   };
-  const faceTo = (g, x, z, dt, k = 4) => {
-    const a = g.a, want = Math.atan2(x - a.x, z - a.z), d = AF.angDiff(a.yaw, want), s = Math.sign(d) * Math.min(Math.abs(d), k * dt);
-    if (a.ctl) a.ctl.yaw += s; else a.yaw += s;
-    return Math.abs(d) < 0.15;
+  const faceTo = (g, x, z, dt, k = 4) => { const c = g.a.ctl || g.a; return turn(c, Math.atan2(x - c.x, z - c.z), dt, k) < 0.15; };
+  // is any player close enough, or looking, to notice something at (x, y, z)?
+  const unseen = (x, y, z) => {
+    const c = AF.camera, e = c.matrixWorld.elements, dx = x - e[12], dz = z - e[14], d = Math.hypot(dx, dz);
+    if (d < 7 || (d < 70 && (-e[8] * dx - e[10] * dz) / (d || 1) > 0.2 && los(e[12], e[13], e[14], x, y + 1.2, z))) return false;
+    for (const q of PS) if (q.on && (Math.hypot(q.x - x, q.z - z) < 7 || (Math.hypot(q.x - x, q.z - z) < 45 && los(q.x, q.y + 1.5, q.z, x, y + 1.2, z)))) return false;
+    return true;
   };
+  // follow g.route by AF.steer. Held up: ask AF.nav for a way round; still held up: give the errand up (true) - and a guard who only wants
+  // to get back to his post is put there once nobody can see it
   const walk = (g, dt, speed) => {
-    const a = g.a, c = a.ctl; if (!c || !g.route || g.ri >= g.route.length) { if (c) c.moving = false; return true; }
-    const p = g.route[g.ri], dx = p.x - c.x, dz = p.z - c.z, d = Math.hypot(dx, dz);
-    if (d < 0.35) { g.ri++; return g.ri >= g.route.length; }
-    const st = Math.min(d, speed * dt); let nx = c.x + dx / d * st, nz = c.z + dz / d * st;
-    const y0 = AF.surfaceBelow(nx, nz, c.y + 0.7, 2.5), by = Math.max(Number.isFinite(y0) && Math.abs(y0 - c.y) < 1.2 ? y0 : c.y, c.y) + 0.55;
-    // blocked: slide along whichever axis is free (0.5 m floor steps are walked, like the player's 0.55 step), else skip ahead
-    if (AF.boxBlocked(nx, by, nz, 0.22, 1.2)) {
-      const slideX = Math.abs(nx - c.x) > st * 0.1 && !AF.boxBlocked(nx, by, c.z, 0.22, 1.2);
-      const slideZ = Math.abs(nz - c.z) > st * 0.1 && !AF.boxBlocked(c.x, by, nz, 0.22, 1.2);
-      if (slideX && (!slideZ || Math.abs(dx) > Math.abs(dz))) nz = c.z;
-      else if (slideZ) nx = c.x;
-      else { c.moving = false; g.ri++; return g.ri >= g.route.length; }
+    const a = g.a, c = a.ctl, M = g.mv || (g.mv = AF.steer.mover(g)); if (!c || !g.route || g.ri >= g.route.length) { if (c) c.moving = false; return true; }
+    let p = g.route[g.ri]; const last = g.ri === g.route.length - 1, d = Math.hypot(p.x - c.x, p.z - c.z);
+    if (d < (last ? 0.3 : 0.55)) { g.ri++; AF.steer.reset(M); return g.ri >= g.route.length; }
+    if (!last && (g.cutT = (g.cutT || 0) - dt) <= 0) { g.cutT = 0.3; const q = g.route[g.ri + 1]; if (AF.nav.way(c.x, c.y, c.z, q.x, q.z)) { g.ri++; p = q; } }
+    const o = AF.steer(M, c.x, c.y, c.z, p.x, p.z, Math.min(d, speed * dt), dt, Z(g.z).guards);
+    c.moving = o.moved > speed * dt * 0.15; c.ph += o.moved; c.x = o.x; c.y = o.y; c.z = o.z;
+    if (o.moved > 0) turn(c, o.yaw, dt, 8);
+    if (M.stuck > 1.0 && !g.asked) {
+      g.asked = true; const e = g.route[g.route.length - 1], t0 = g.route;
+      AF.nav.path(g, c, e, (r) => { if (g.route !== t0 || g.down) return; if (r.length) { g.route = r; g.ri = 0; AF.steer.reset(M); } });
     }
-    const y = nx === c.x || nz === c.z ? AF.surfaceBelow(nx, nz, c.y + 0.7, 2.5) : y0;
-    const want = Math.atan2(nx - c.x, nz - c.z); c.yaw += AF.angDiff(c.yaw, want) * (1 - Math.exp(-dt * 9));
-    c.moving = true; c.ph += Math.hypot(nx - c.x, nz - c.z) * 4.2;
-    c.x = nx; c.z = nz; if (Number.isFinite(y) && Math.abs(y - c.y) < 1.2) c.y = y;
+    if (M.stuck > (g.asked && AF.nav.pending(g) ? 6 : 2.6)) {
+      M.stuck = 0; g.asked = false; if (g.st !== 'return') { c.moving = false; return true; }
+      if ((g.lost = (g.lost || 0) + 1) > 1) { c.moving = false; const h = g.home; if (h && unseen(c.x, c.y, c.z) && unseen(h.x, h.y, h.z)) { c.x = h.x; c.y = h.y; c.z = h.z; g.lost = 0; return true; } }
+    }
     return false;
   };
-  const goTo = (g, x, y, z) => { const a = g.a, c = a.ctl || a; g.route = route(Z(g.z), c.x, c.y, c.z, x, y, z); g.ri = 0; };
+  const goTo = (g, x, y, z) => { const a = g.a, c = a.ctl || a; g.route = route(Z(g.z), c.x, c.y, c.z, x, y, z); g.ri = 0; g.asked = false; AF.nav.cancel(g); if (g.mv) AF.steer.reset(g.mv); };
+  // turning: eased, never faster than a person (k rad/s)
+  const turn = (c, want, dt, k) => { const d = AF.angDiff(c.yaw, want), s = Math.min(Math.abs(d) * (1 - Math.exp(-dt * 9)), k * dt); c.yaw += Math.sign(d) * s; return Math.abs(d); };
 
   // ---------------------------------------------------------------- state changes
   const set = (g, st) => { g.st = st; g.t = 0; };
@@ -235,7 +188,22 @@ try {
     if (g.st === 'patrol' || g.st === 'return') { takeCtl(g); set(g, 'sus'); bark(g, why === 'noise' ? 'sus3' : AF.whash(g.i, AF.clock.t | 0) < 0.5 ? 'sus1' : 'sus2'); }
     else if (g.st === 'look') { set(g, 'search'); goTo(g, x, y, z); }
   };
-  const toSearch = (g, key) => { takeCtl(g); set(g, 'search'); goTo(g, g.tgt.x, g.tgt.y, g.tgt.z); bark(g, key || (g.i & 1 ? 'check1' : 'check2')); };
+  const SP = { x: 0, y: 0, z: 0 };
+  const toSearch = (g, key) => { takeCtl(g); set(g, 'search'); g.checks = g.lv > 0.7 ? 2 : 1; const s = AF.nav.spot(g.tgt.x, g.tgt.y, g.tgt.z, SP, 1.5) || g.tgt; goTo(g, s.x, s.y, s.z); bark(g, key || (g.i & 1 ? 'check1' : 'check2')); };
+  // one more place to look: behind something near the last one, away from where he stands and from his mates
+  const nextSpot = (z, g, x, y, zz, r0, r1) => {
+    const c = g.a.ctl || g.a; let bx = 0, by = 0, bz = 0, bs = -1e9;
+    for (let i = 0; i < 9; i++) {
+      const a = (i + AF.whash(g.i, i, AF.clock.t | 0) * 0.8) * PI * 2 / 9, r = r0 + (r1 - r0) * AF.whash(g.i, i + 20, AF.clock.t | 0), px = x + Math.sin(a) * r, pz = zz + Math.cos(a) * r; if (!inBox(z.box, px, y, pz, 1)) continue;
+      const s = AF.nav.spot(px, y, pz, SP, 0.6); if (!s) continue;
+      let q = Math.min(6, Math.hypot(s.x - c.x, s.z - c.z)) + (los(c.x, c.y + 1.5, c.z, s.x, s.y + 1, s.z) ? 0 : 3);   // somewhere he can't already see
+      for (const o of z.guards) if (o !== g && !o.down && o.route && o.a.ctl) { const e = o.route[o.route.length - 1]; if (Math.hypot(e.x - s.x, e.z - s.z) < 4) q -= 5; }
+      if (z.looked) for (const v of z.looked) if (AF.clock.t - v.t < 25 && Math.hypot(v.x - s.x, v.z - s.z) < 3.5) q -= 4;
+      if (q > bs) { bs = q; bx = s.x; by = s.y; bz = s.z; }
+    }
+    if (bs < -100) return false; SP.x = bx; SP.y = by; SP.z = bz; return true;
+  };
+  const looked = (z, x, zz) => { const L = z.looked || (z.looked = []); if (L.length < 12) L.push({ x, z: zz, t: AF.clock.t }); else { let o = L[0]; for (const v of L) if (v.t < o.t) o = v; o.x = x; o.z = zz; o.t = AF.clock.t; } };
   const toReturn = (g, quiet) => {
     if (!g.path) { set(g, 'patrol'); g.lv = Math.min(g.lv, 0.1); return; }
     if (!quiet) bark(g, AF.whash(g.i, 7, AF.clock.t | 0) < 0.5 ? 'clear1' : 'clear2');
@@ -250,7 +218,7 @@ try {
     if (!S.rset.includes(g)) S.rset.push(g);
     if (z.onSpot) z.onSpot(g);
   };
-  const toCombat = (g) => { if (g.down) return; takeCtl(g); set(g, 'combat'); g.lv = 1; const z = Z(g.z); g.tgt.x = z.lastSeen.x; g.tgt.y = z.lastSeen.y; g.tgt.z = z.lastSeen.z; goTo(g, g.tgt.x, g.tgt.y, g.tgt.z); g.fireT = 0.6 + AF.whash(g.i, 3) * 0.6; };
+  const toCombat = (g) => { if (g.down || g.st === 'combat') return; takeCtl(g); set(g, 'combat'); g.tac = 'stand'; g.thinkT = 0.5; g.seek = 0; g.route = null; g.seenT = AF.clock.t; g.expo = 0; g.burst = 0; g.huntN = 0; g.lv = 1; const z = Z(g.z); g.tgt.x = z.lastSeen.x; g.tgt.y = z.lastSeen.y; g.tgt.z = z.lastSeen.z; g.fireT = 0.7 + AF.whash(g.i, 3) * 0.8; };
   const emit = (type, g, extra) => { AF.emit('stealth', Object.assign({ type, zone: g ? g.z : S.zone && S.zone.id, g }, extra)); };
   S.raiseAlarm = (why, g, remote) => {
     const z = S.zone; if (!z || z.alarm) return;
@@ -274,7 +242,7 @@ try {
     const lethal = how === 'shot' || how === 'head' || how === 'dead';
     if (g.dead || g.down && !lethal) return;
     const a = g.a, z = Z(g.z); if (!a) return;
-    takeCtl(g); g.down = true; g.dead = lethal; g.downAt = AF.clock.t; g.retired = false; g.lv = 0; g.see = false; g.net = null; set(g, 'down'); a.aim = 0; if (lethal) g.hp = 0;
+    takeCtl(g); g.down = true; g.dead = lethal; g.downAt = AF.clock.t; g.retired = false; g.lv = 0; g.see = false; g.net = null; set(g, 'down'); a.aim = 0; a.low = false; AF.nav.cancel(g); if (lethal) g.hp = 0;
     if (a.ctl) a.ctl.moving = false;
     if (g.path) {
       if (lethal) AF.walkers.kill(a, fx || 0, fz || 1); else AF.walkers.sleep(a, fx || 0, fz || 1);
@@ -346,7 +314,7 @@ try {
     }
     g.hp -= head ? (behind && !fighting ? 1e4 : dmg * 2.5) : dmg;
     if (g.hp <= 0) { knockOut(g, fx, fz, head ? 'head' : 'shot'); broadcastKO(g, fx, fz); if (!(info && info.silenced)) S.noiseAt(a.x, a.y, a.z, 40, 'shot'); seenViolence(g, from); return; }
-    AF.walkers.stagger(a, fx || 0, fz || 1);
+    AF.walkers.stagger(a, fx || 0, fz || 1); g.hurtT = 3; g.thinkT = 0; g.burst = 0; g.expo = 0;
     if (P) { const z = Z(g.z); z.lastSeen.x = P.x; z.lastSeen.y = P.y; z.lastSeen.z = P.z; z.lastSeen.t = AF.clock.t; }
     toAlert(g, from); seenViolence(g, from);
   };
@@ -462,11 +430,12 @@ try {
   const bodyIt = AF.addInteract({ x: 0, y: -999, z: 0, r: 1.7, prio: 2.7, label: 'Carry the body', can: () => AF.mode === 'walk' && (!!S.carrying || !!bodyIt.g), act: () => { if (S.carrying) drop(); else pickUp(bodyIt.g); } });
   const carryTick = (z, dt) => {
     const p = AF.player, g = S.carrying;
+    if (z) for (const o of z.guards) if (o.a && o.path) o.a.carried = o.down && o.carrier >= 0;
     if (g) {
       if (!z || !z.guards.includes(g) || !g.down || AF.mode !== 'walk') { if (z && z.guards.includes(g) && g.down) drop(); else S.carrying = null; return; }
-      // over the shoulder: the body lies across the carrier, its middle on the shoulder
-      const yaw = p.yaw + PI / 2, sx = Math.sin(yaw), sz = Math.cos(yaw);
-      bodyAt(g, p.x - sx * 0.8 - Math.sin(p.yaw) * 0.12, p.y + 1.18, p.z - sz * 0.8 - Math.cos(p.yaw) * 0.12, yaw);
+      // over the right shoulder: hips on it, head and arms down the carrier's back, legs held in front
+      const yaw = p.yaw + PI, sx = Math.sin(p.yaw), sz = Math.cos(p.yaw), lift = p.mesh ? p.mesh.scale.y : 1;
+      bodyAt(g, p.x + sx * 0.7 - sz * 0.27, p.y + 1.44 * lift - (p.crouch ? 0.32 : 0), p.z + sz * 0.7 + sx * 0.27, yaw);
       const h = hideNear(z, p.x, p.y, p.z);
       bodyIt.x = p.x; bodyIt.y = p.y + 1; bodyIt.z = p.z; bodyIt.label = h ? 'Hide the body ' + (h.label || 'here') : 'Put the body down';
       if (!S.isAuth() && (CARRY.sendT -= dt) <= 0) { CARRY.sendT = 1 / 6; send({ op: 'cpos', z: z.id, i: g.i, x: +g.a.ctl.x.toFixed(2), y: +g.a.ctl.y.toFixed(2), zz: +g.a.ctl.z.toFixed(2), yaw: +yaw.toFixed(2) }, S.auth); }
@@ -521,6 +490,7 @@ try {
     const range = (g.torch ? g.torch.range ?? 9 : g.range) * z.sight * (S.caution > 0 ? 1.35 : 1) * (z.alarm ? 1.5 : 1);
     return g.torch ? Math.min(range, g.torch.range ?? 9) : range;
   };
+  S.sightRange = sightRange;
   const sense = (z, dt) => {
     const np = gather(z); z.seen = false;
     for (const g of z.guards) {
@@ -622,14 +592,14 @@ try {
           else if (g.t > 3 && g.lv < 0.3) toReturn(g);
           break;
         case 'search':
-          if (walk(g, dt, 1.45)) { set(g, 'look'); g.look0 = a.ctl ? a.ctl.yaw : a.yaw; }
+          if (walk(g, dt, g.lv > 0.6 ? 1.9 : 1.45)) { set(g, 'look'); g.look0 = a.ctl ? a.ctl.yaw : a.yaw; }
           break;
         case 'look':
-          if (a.ctl) a.ctl.yaw = g.look0 + Math.sin(g.t * 1.4) * 1.1;
-          if (g.t > 4.5) { if (g.lv > 0.6) { g.t = 0; } else toReturn(g); }
+          if (a.ctl) turn(a.ctl, g.look0 + Math.sin(g.t * 1.3) * 1.25, dt, 2.6);
+          if (g.t > 3.6) { looked(z, a.x, a.z); if ((g.checks = (g.checks || 0) - 1) >= 0 && g.lv > 0.12 && nextSpot(z, g, a.x, a.y, a.z, 2.5, 6)) { set(g, 'search'); goTo(g, SP.x, SP.y, SP.z); } else if (g.lv > 0.6) { g.t = 0; g.checks = 1; } else toReturn(g); }
           break;
         case 'return':
-          if (walk(g, dt, 1.3)) { dropCtl(g); set(g, 'patrol'); }
+          if (walk(g, dt, 1.3)) { const h = g.home; if (h && a.ctl && Math.hypot(a.ctl.x - h.x, a.ctl.z - h.z) > 0.7) { if (g.t > 4) { g.t = 0; goTo(g, h.x, h.y, h.z); } } else if (!a.ctl || !h || turn(a.ctl, h.yaw, dt, 4) < 0.25) { dropCtl(g); set(g, 'patrol'); } }
           if (g.lv > 0.32) toSus(g, g.tgt.x, g.tgt.y, g.tgt.z, 'sight');
           break;
         case 'alert':
@@ -668,28 +638,87 @@ try {
       g.hold = best; used.add(best);
     });
   };
+  // One guard's fight. He only knows what he sees: in sight he picks a tactic every couple of seconds (hold and shoot, sidestep, get behind
+  // something and lean out, close in or swing round the side), keeps off his mates, fires in bursts and gets surer the longer he has you
+  // in view; out of sight he covers the corner a moment, then the nearest checks where you were last seen while the others spread out over
+  // the places around it, each to a different one.
+  const FC = { x: 0, y: 0, z: 0 }, CX = { x: 0, y: 0, z: 0 };
+  const BURST = { revolver: [2, 3, 0.46, 1.5], spistol: [2, 3, 0.4, 1.4], shotgun: [1, 1, 1, 1.7], tommy: [4, 7, 0.11, 1.5], ssmg: [4, 7, 0.1, 1.5], lmg: [7, 12, 0.09, 1.7], rifle: [1, 1, 1.3, 1.9] };
+  const spaced = (z, g, x, zz) => { for (const o of z.guards) if (o !== g && !o.down && o.a && Math.hypot((o.a.ctl || o.a).x - x, (o.a.ctl || o.a).z - zz) < 1.9) return false; return true; };
+  // cover: a standable spot 2-7 m off with something solid at chest height toward the target, from which a sidestep sees it
+  const coverFor = (z, g, tx, ty, tz) => {
+    const c = g.a.ctl; let best = 1e9; const a0 = AF.whash(g.i, AF.clock.t | 0) * PI * 2;
+    for (let i = 0; i < 14; i++) {
+      const a = a0 + i * 2.4, r = 1.6 + (i / 14) * 5.4, s = AF.nav.spot(c.x + Math.sin(a) * r, c.y, c.z + Math.cos(a) * r, CX, 0.5); if (!s) continue;
+      const dx = tx - s.x, dz = tz - s.z, d = Math.hypot(dx, dz); if (d < 5 || !spaced(z, g, s.x, s.z) || !inBox(z.box, s.x, s.y, s.z, 1)) continue;
+      if (AF.segClear(s.x, s.y + 0.85, s.z, s.x + dx / d * 1.6, s.y + 0.85, s.z + dz / d * 1.6)) continue;
+      const q = r + Math.abs(d - 11) * 0.35; if (q < best) { best = q; FC.x = s.x; FC.y = s.y; FC.z = s.z; }
+    }
+    return best < 1e9;
+  };
   const combat = (z, g, dt) => {
     const a = g.a, c = a.ctl; if (!c) return;
     if (z.holds && z.holds.length) dealRoles(z);
-    const q = PS[g.lastQ & 3], tx = g.see && q && q.on ? q.x : g.tgt.x, tz = g.see && q && q.on ? q.z : g.tgt.z, d = Math.hypot(tx - c.x, tz - c.z);
-    if (g.see && d < 24) {
-      c.moving = false; faceTo(g, tx, tz, dt, 7); a.aim = Math.min(1, (a.aim || 0) + dt * 4);
-      if ((g.fireT -= dt) <= 0 && a.aim > 0.8 && g.armed) { g.fireT = 0.85 + AF.whash(g.i, AF.clock.frame) * 0.6; shoot(g, q, d); }
-      g.route = null;
-    } else if (g.hold >= 0) {
+    const q = PS[g.lastQ & 3], live = g.see && q && q.on, now = AF.clock.t; if (live) { g.tgt.x = q.x; g.tgt.y = q.y; g.tgt.z = q.z; g.seenT = now; g.huntN = 0; }
+    const tx = g.tgt.x, ty = g.tgt.y, tz = g.tgt.z, dx = tx - c.x, dz = tz - c.z, d = Math.hypot(dx, dz) || 1e-3, B = BURST[g.a.weapon] || BURST.revolver;
+    g.expo = live ? Math.min(3, (g.expo || 0) + dt) : Math.max(0, (g.expo || 0) - dt * 1.2); g.hurtT = Math.max(0, (g.hurtT || 0) - dt); g.tacT = (g.tacT || 0) + dt; a.low = false;
+    a.aimP = Math.atan2(ty + (live && q.crouch ? 0.8 : 1.2) - (c.y + 1.35), d);
+    if (live && d < 26) {
+      if ((g.thinkT = (g.thinkT || 0) - dt) <= 0 || (g.hurtT > 2.7 && g.tac !== 'cover')) {
+        g.thinkT = 1.6 + Math.random() * 1.6; g.tacT = 0; const u = Math.random(), held = g.hold >= 0;
+        if ((g.hurtT > 0 || u < 0.45) && !g.torchOnly && coverFor(z, g, tx, ty, tz)) { g.tac = 'cover'; goTo(g, FC.x, FC.y, FC.z); g.cx = FC.x; g.cz = FC.z; g.peek = 0.7 + Math.random() * 0.9; }
+        else if (!held && d > 9 && u > 0.72) { g.tac = 'push'; const sg = g.i & 1 ? 1 : -1, an = Math.atan2(-dx, -dz) + sg * 0.8, s = AF.nav.spot(tx + Math.sin(an) * 6.5, ty, tz + Math.cos(an) * 6.5, SP, 2); if (s && spaced(z, g, s.x, s.z)) goTo(g, s.x, s.y, s.z); else g.tac = 'side'; }
+        else { g.tac = d < 3.2 ? 'back' : u < 0.62 ? 'side' : 'stand'; g.side = Math.random() < 0.5 ? 1 : -1; }
+      }
+      let shootNow = true; c.moving = false;
+      if (g.tac === 'cover' || g.tac === 'push') { if (g.route && !walk(g, dt, 3.1)) shootNow = d < 5; else if (g.route) { g.route = null; g.tacT = 0; } if (!g.route) { faceTo(g, tx, tz, dt, 7); if (g.tac === 'push') g.tac = 'stand'; } }
+      else {
+        const M = g.mv || (g.mv = AF.steer.mover(g)), sp = g.tac === 'back' ? 1.5 : g.tac === 'side' ? 1.15 : 0, crowded = !spaced(z, g, c.x, c.z);
+        if (sp || crowded) {
+          const s = g.side || 1, vx = g.tac === 'back' ? -dx / d : -dz / d * s, vz = g.tac === 'back' ? -dz / d : dx / d * s, o = AF.steer(M, c.x, c.y, c.z, c.x + vx * 2, c.z + vz * 2, Math.max(sp, 0.9) * dt, dt, z.guards);
+          M.tx = 1e9; if (o.moved > 0 && los(o.x, o.y + 1.4, o.z, tx, ty + 1.2, tz)) { c.x = o.x; c.y = o.y; c.z = o.z; c.moving = true; c.ph += o.moved; } else g.side = -s;
+        }
+        faceTo(g, tx, tz, dt, 7);
+      }
+      a.aim = Math.min(1, Math.max(0, (a.aim || 0) + dt * (shootNow ? 3.6 : -3)));
+      g.fireT -= dt;
+      if (shootNow && g.armed && a.aim > 0.85 && g.fireT <= 0 && Math.abs(AF.angDiff(c.yaw, Math.atan2(dx, dz))) < 0.25) {
+        if (!(g.burst > 0)) g.burst = B[0] + Math.floor(Math.random() * (B[1] - B[0] + 1));
+        shoot(g, q, d); g.burst--; g.fireT = g.burst > 0 ? B[2] * (0.9 + Math.random() * 0.25) : B[3] * (0.75 + Math.random() * 0.6);
+      }
+      return;
+    }
+    g.burst = 0; const gone = now - (g.seenT || -99);
+    if (g.tac === 'cover' && !g.route && (g.tacT < 9)) {   // behind cover: down, then a lean out to one side and back
+      a.low = g.peek > 0; g.peek -= dt; faceTo(g, tx, tz, dt, 5); c.moving = false; a.aim = Math.max(0.35, (a.aim || 0) - dt);
+      if (g.peek <= 0) { const s = g.side || 1, px = g.cx - dz / d * s * 1.15, pz = g.cz + dx / d * s * 1.15, M = g.mv || (g.mv = AF.steer.mover(g)), o = AF.steer(M, c.x, c.y, c.z, px, pz, 1.7 * dt, dt, null); if (o.moved > 0) { c.x = o.x; c.y = o.y; c.z = o.z; c.moving = true; c.ph += o.moved; } a.aim = Math.min(1, a.aim + dt * 4); if (g.peek < -1.6) { g.peek = 1 + Math.random(); g.side = -s; goTo(g, g.cx, c.y, g.cz); g.back = true; } }
+      return;
+    }
+    if (g.back && g.route) { if (walk(g, dt, 1.8)) { g.back = false; g.route = null; } a.aim = Math.max(0.3, (a.aim || 0) - dt); return; } g.back = false;
+    if (g.hold >= 0) {
       const h = z.holds[g.hold];
       if (Math.hypot(h[0] - c.x, h[2] - c.z) > 0.6) { if (!g.route || g.ri >= g.route.length) goTo(g, h[0], h[1], h[2]); walk(g, dt, 3.1); a.aim = Math.max(0.3, (a.aim || 0) - dt); }
-      else { c.moving = false; g.route = null; faceTo(g, tx, tz, dt, 3); a.aim = Math.min(1, (a.aim || 0) + dt * 2); }
-    } else {
-      a.aim = Math.max(0.3, (a.aim || 0) - dt);
-      if (!g.route || g.ri >= g.route.length || (g.t > 1.5 && (g.t = 0, true))) goTo(g, tx, g.tgt.y, tz);
-      walk(g, dt, 3.1);
+      else { c.moving = false; g.route = null; faceTo(g, tx, tz, dt, 3); a.aim = Math.min(0.9, (a.aim || 0) + dt * 2); a.low = g.i % 2 === 0; }
+      return;
     }
+    if (gone < 1.6) { c.moving = false; faceTo(g, tx, tz, dt, 6); a.aim = Math.min(1, (a.aim || 0) + dt * 2); g.route = null; g.seek = 0; return; }   // covering the corner
+    // the hunt: g.seek = seconds left looking round the spot he reached
+    a.aim = Math.max(0.35, (a.aim || 0) - dt * 0.7); a.aimP = 0;
+    if (g.seek > 0) { g.seek -= dt; c.moving = false; turn(c, g.look0 + Math.sin(now * 1.7 + g.i) * 1.2, dt, 3); if (g.seek <= 0) g.route = null; return; }
+    const L = z.lastSeen; if (g.route && Math.hypot(L.x - g.hx, L.z - g.hz) > 5) g.route = null;   // seen somewhere else since he set off
+    if (!g.route || g.ri >= g.route.length) {
+      if (now - (z.leadT || -9) > 1) {   // the nearest one checks the last sighting itself
+        z.leadT = now; z.lead = null; let bd = 1e9; for (const o of z.guards) if (!o.down && o.st === 'combat' && o.a.ctl && !(o.hold >= 0)) { const e = Math.hypot(o.a.ctl.x - L.x, o.a.ctl.z - L.z) + (z.ledOf === o && z.ledT === L.t ? 50 : 0); if (e < bd) { bd = e; z.lead = o; } } }
+      const first = z.lead === g && !(z.ledOf === g && z.ledT === L.t); if (first) { z.ledOf = g; z.ledT = L.t; }
+      g.hx = L.x; g.hz = L.z; g.huntN = (g.huntN || 0) + 1; const s = first ? AF.nav.spot(L.x, L.y, L.z, SP, 2) : nextSpot(z, g, L.x, L.y, L.z, 4, Math.min(16, 6 + g.huntN * 2)) ? SP : null;
+      if (s) goTo(g, s.x, s.y, s.z); else { g.seek = 1.2; g.look0 = c.yaw; return; }
+    }
+    if (walk(g, dt, now - z.lastSeen.t < 8 ? 3.1 : 2.1)) { looked(z, c.x, c.z); g.route = null; g.seek = 1.1 + (g.i % 3) * 0.5; g.look0 = c.yaw; }
   };
   const shoot = (g, q, d) => {
     if (!q || !q.on || g.down || !los(g.a.x, g.a.y + g.eye, g.a.z, q.x, q.y + q.eye * 0.8, q.z)) return;
     const a = g.a, yaw = a.ctl.yaw, gx = a.x + Math.sin(yaw) * 0.5, gy = a.y + 1.35, gz = a.z + Math.cos(yaw) * 0.5;
-    const hitP = AF.clamp(0.62 - d / 34 - (q.moving ? 0.18 : 0) - (q.crouch ? 0.12 : 0), 0.1, 0.7), hit = Math.random() < hitP;
+    const hitP = AF.clamp(0.1 + 0.55 * AF.smooth(0.2, 2.6, g.expo || 0) - d / 42 - (q.moving ? 0.16 : 0) - (q.crouch ? 0.1 : 0) - ((g.hurtT || 0) > 2.3 ? 0.2 : 0), 0.03, 0.6), hit = Math.random() < hitP; g.a.shotT = AF.clock.t;
     const tx = q.x + (hit ? 0 : (Math.random() - 0.5) * 2.2), ty = q.y + (hit ? 1.1 : 0.4 + Math.random() * 1.6), tz = q.z + (hit ? 0 : (Math.random() - 0.5) * 2.2);
     const CB = AF.combat;
     if (CB && CB.tracer) CB.tracer(gx, gy, gz, tx, ty, tz, false); else if (AF.fx && AF.fx.line) AF.fx.line(gx, gy, gz, tx, ty, tz);
@@ -710,7 +739,7 @@ try {
     for (const g of z.guards) {
       if (!g.a || (!g.a.ctl && g.lv < 0.02 && !g.down) || (g.reserve && !g.live)) continue;
       const a = g.a, c = a.ctl || a;
-      GS.push([g.i, ST.indexOf(g.st), +c.x.toFixed(2), +c.y.toFixed(2), +c.z.toFixed(2), +c.yaw.toFixed(2), (c.moving ? 1 : 0) | (a.rxOn && a.rx.st > 0 ? 2 : 0), +(a.aim || 0).toFixed(2), +g.lv.toFixed(2), g.down ? g.dead ? 2 : 1 : 0, g.hid ? 1 : 0, g.carrier + 1]);
+      GS.push([g.i, ST.indexOf(g.st), +c.x.toFixed(2), +c.y.toFixed(2), +c.z.toFixed(2), +c.yaw.toFixed(2), (c.moving ? 1 : 0) | (a.rxOn && a.rx.st > 0 ? 2 : 0) | (a.low ? 4 : 0), +(a.aim || 0).toFixed(2), +g.lv.toFixed(2), g.down ? g.dead ? 2 : 1 : 0, g.hid ? 1 : 0, g.carrier + 1]);
     }
     const cams = z.cams.map((c) => +c.lv.toFixed(2));
     const m = { op: 'gs', z: z.id, g: GS, c: cams, al: z.alarm ? 1 : 0 }, key = JSON.stringify(m);
@@ -728,13 +757,13 @@ try {
   const remoteStep = (g, dt) => {
     const a = g.a, n = g.net; if (!a.ctl) return;
     const k = 1 - Math.exp(-dt * 10), c = a.ctl, dx = n.x - c.x, dz = n.z - c.z;
-    if (dx * dx + dz * dz > 25) { c.x = n.x; c.z = n.z; } else { c.x += dx * k; c.z += dz * k; c.ph += Math.hypot(dx * k, dz * k) * 4.2; }
+    if (dx * dx + dz * dz > 25) { c.x = n.x; c.z = n.z; } else { c.x += dx * k; c.z += dz * k; c.ph += Math.hypot(dx * k, dz * k); }
     c.y += (n.y - c.y) * k; c.yaw += AF.angDiff(c.yaw, n.yaw) * k; c.moving = n.mv; a.aim = n.aim;
   };
   const ingest = (z, list, cams, al) => {
     const seen = new Set();
     for (const r of list) {
-      if (!Array.isArray(r) || r.length !== 12 || !r.every(Number.isFinite) || !Number.isInteger(r[0]) || r[0] < 0 || !Number.isInteger(r[1]) || r[1] < 0 || r[1] >= ST.length || ![0, 1, 2].includes(r[9]) || r[6] < 0 || r[6] > 3 || r[8] < 0 || r[8] > 1 || r[11] < 0 || r[11] > 4) continue;
+      if (!Array.isArray(r) || r.length !== 12 || !r.every(Number.isFinite) || !Number.isInteger(r[0]) || r[0] < 0 || !Number.isInteger(r[1]) || r[1] < 0 || r[1] >= ST.length || ![0, 1, 2].includes(r[9]) || r[6] < 0 || r[6] > 7 || r[8] < 0 || r[8] > 1 || r[11] < 0 || r[11] > 4) continue;
       const g = z.guards[r[0]]; if (!g || !g.a) continue; seen.add(g);
       if (g.down && !r[9] || g.dead && r[9] !== 2) continue;
       const st = ST[r[1]];
@@ -748,7 +777,7 @@ try {
       if (g.path && !g.down) {
         if (!g.a.ctl) takeCtl(g);
         const stagger = !!(r[6] & 2); if (stagger && !(g.net && g.net.stagger)) AF.walkers.stagger(g.a, 0, 0);
-        g.net = g.net || {}; Object.assign(g.net, { x: +r[2], y: +r[3], z: +r[4], yaw: +r[5], mv: !!(r[6] & 1), aim: +r[7] || 0, stagger });
+        g.net = g.net || {}; Object.assign(g.net, { x: +r[2], y: +r[3], z: +r[4], yaw: +r[5], mv: !!(r[6] & 1), aim: +r[7] || 0, stagger }); g.a.low = !!(r[6] & 4);
       }
     }
     for (const g of z.guards) if (!seen.has(g) && !g.down && g.a && g.a.ctl && g.net) { dropCtl(g); g.net = null; g.st = 'patrol'; g.lv = 0; }
@@ -794,13 +823,16 @@ try {
     const v = !z ? '' : S.reflex ? 'reflex' : z.alarm && z.seen ? 'on' : '';
     if (v !== vigOn || force) { vigOn = v; vig.className = v === 'reflex' ? 'on reflex' : v; }
   };
+  // fighting, but without you in sight (other clients read it off his lowered gun)
+  S.lostYou = (g) => g.st === 'combat' && (S.isAuth() ? AF.clock.t - (g.seenT || 0) > 1.5 : !(g.a.aim > 0.6));
   const marks = (z) => {
     const cp = AF.camera.position;
     for (const g of z.guards) {
       const id = 'g' + z.id + g.i;
       if (g.down || !g.a || (g.lv < 0.04 && g.st !== 'alert' && g.st !== 'combat') || (g.a.x - cp.x) ** 2 + (g.a.z - cp.z) ** 2 > (S.reflex === g ? 3600 : 900)) { AF.alertMark.clear(id); continue; }
-      const st = g.st === 'alert' || g.st === 'combat' ? 2 : 1;
-      AF.alertMark.set(id, g.a.x, g.a.y + 2.3, g.a.z, st === 2 ? 1 : g.lv, st);
+      // searching: back to an eye, half full, and no arrow at the edge of the screen: only those who have you get that
+      const lost = S.lostYou(g), st = !lost && (g.st === 'alert' || g.st === 'combat') ? 2 : 1;
+      AF.alertMark.set(id, g.a.x, g.a.y + 2.3, g.a.z, st === 2 ? 1 : lost ? 0.55 : g.lv, st, false, !lost);
     }
     for (const c of z.cams) { const id = 'c' + z.id + c.i; if (c.off > 0 || c.lv < 0.04) AF.alertMark.clear(id); else AF.alertMark.set(id, c.x, c.y + 0.5, c.z, c.lv, c.lv >= 1 ? 2 : 1, true); }
   };
@@ -814,61 +846,8 @@ try {
     }
   };
 
-  // World-width strokes keep the ground readable where several patrols overlap.
-  const ARC = 16, CONE = { im: null, ready: false, max: 48 * (ARC + 2) }, CM = new THREE.Matrix4();
-  const calm = new THREE.Color(0x7daca8), wary = new THREE.Color(0xf5b351), alert = new THREE.Color(0xe35e47);
-  const coneMesh = () => {
-    if (CONE.im) return CONE.im;
-    const geo = new THREE.PlaneGeometry(1, 1).rotateX(-PI / 2);
-    const mat = new THREE.MeshLambertMaterial({ depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-    const im = new THREE.InstancedMesh(geo, mat, CONE.max); im.name = 'guard-cones'; im.frustumCulled = false; im.castShadow = im.receiveShadow = false; im.count = 0; im.visible = false;
-    im.setColorAt(0, calm);
-    AF.scene.add(im); return (CONE.im = im);
-  };
-  const stroke = (im, n, x, y, z, dx, dz, width, col) => {
-    const k = width / Math.hypot(dx, dz);
-    CM.set(dz * k, 0, dx, x + dx * 0.5, 0, 1, 0, y, -dx * k, 0, dz, z + dz * 0.5, 0, 0, 0, 1);
-    im.setMatrixAt(n, CM); im.setColorAt(n, col);
-  };
-  AF.on('preloaded', () => {
-    if (!AF.stream || !AF.stream.compileAhead) { coneMesh(); CONE.ready = true; return; }
-    try { const im = coneMesh(); im.count = 1; im.visible = true; AF.stream.compileAhead(im).then(() => { im.count = 0; im.visible = false; CONE.ready = true; }); } catch (e) { AF.warnOnce('guard cones', e); }
-  });
-  const cones = (z) => {
-    const im = CONE.im; if (!CONE.ready || !im) return;
-    let n = 0;
-    if (z && !(AF.mission && AF.mission.cut && AF.mission.cut.on)) {
-      const cp = AF.camera.position, R2 = AF.combat && AF.combat.scoped ? 230 * 230 : 110 * 110;
-      for (const g of z.guards) {
-        if (n >= CONE.max) break;
-        if (g.down || !g.a || (g.path && !g.path.enabled)) continue;
-        const c = g.a.ctl || g.a; if ((c.x - cp.x) ** 2 + (c.z - cp.z) ** 2 > R2) continue;
-        const r = sightRange(g, z), half = Math.acos(AF.clamp(g.torch ? Math.max(g.fov, g.torch.cone ?? 0.8) : g.fov, -1, 1));
-        if (!(r > 0.5 && half > 0)) continue;
-        const y = c.y + 0.035, col = z.alarm || g.st === 'alert' ? alert : g.lv > 0.1 || S.caution > 0 ? wary : calm;
-        // Stagger eye-height wall tests across patrols; keep the outline moving every frame.
-        const sample = Math.floor(AF.clock.t * 8 + (g.i % 8) / 8);
-        const refresh = sample !== g.sightSample || g.sightR !== r || Math.abs(c.yaw - g.sightYaw) > 0.18;
-        if (refresh) { g.sightSample = sample; g.sightR = r; g.sightYaw = c.yaw; }
-        let x = 0, z0 = 0, prev = 0;
-        for (let i = 0; i <= ARC; i++) {
-          const a = c.yaw + half * (2 * i / ARC - 1), sx = Math.sin(a), sz = Math.cos(a);
-          if (refresh) g.sightDepth[i] = Math.min(r, AF.rayHit(c.x, c.y + (g.torch?.eye ?? g.eye), c.z, sx, 0, sz, 0, r));
-          const d = g.sightDepth[i];
-          if ((i === 0 || i === ARC) && d > 0.45) stroke(im, n++, c.x + sx * 0.45, y, c.z + sz * 0.45, sx * (d - 0.45), sz * (d - 0.45), 0.065, col);
-          const nx = c.x + sx * d, nz = c.z + sz * d;
-          if (d > 0.45 && prev > 0.45 && Math.abs(d - prev) < r * 0.25) stroke(im, n++, x, y, z0, nx - x, nz - z0, 0.085, col);
-          x = nx; z0 = nz; prev = d;
-        }
-      }
-    }
-    if (n || im.count) { im.count = n; im.instanceMatrix.needsUpdate = im.instanceColor.needsUpdate = true; }
-    const vis = n > 0; if (im.visible !== vis) im.visible = vis;
-  };
-
   AF.onTick('stealth', 430, (dt) => {
     const z = S.zone;
-    cones(z);
     if (!z) { if (S.carrying) S.carrying = null; if (bodyIt.g || bodyIt.y > -900) { bodyIt.g = null; bodyIt.y = -999; } if (tagTxt || vigOn) hud(true); return; }
     // only near the zone: everything sleeps when nobody is within its radius
     const cp = AF.camera.position, b = z.box;

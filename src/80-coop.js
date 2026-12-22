@@ -1,7 +1,7 @@
 // ================================================================ 80-coop.js
 try {
 // ===== 80-coop: co-op play over AF.net  (OWNER: net) =====
-// Everyone simulates what they own and sends it in one binary snapshot of ~45-700 bytes: their avatar (root pose + 11 joint angles,
+// Everyone simulates what they own and sends it in one binary snapshot of ~45-700 bytes: their avatar (root pose + 18 joint angles,
 // so every mode, ride, fight and fall looks right; the joints only while they change), the vehicle they drive (cars, bikes, planes,
 // jet skis), their engaged peds and police (cops, squad cars, the autogyro) and the shots they fired since the last snapshot.
 // The rate follows what is going on: 20x a second (15 on phones) while driving, flying, fighting or falling, half that on foot,
@@ -17,7 +17,7 @@ try {
   const C = AF.coop = { pvp: false, players: new Map(), ride: null, stats: { rx: 0, stale: 0, extrap: 0 } };
   const MODES = ['walk', 'drive', 'fly', 'jetski', 'carousel', 'funride', 'ride', 'ferry-ride', 'row', 'skydive', 'dead', 'passenger', 'photo', 'aerial', 'cine', 'other', 'cctv'];
   const MODE_I = new Map(MODES.map((m, i) => [m, i])), M = Object.fromEntries(MODES.map((m, i) => [m, i]));
-  const JP = ['legL', 'legR', 'armL', 'armL', 'armR', 'armR', 'armR', 'chest', 'chest', 'head', 'head'], JA = ['x', 'x', 'x', 'z', 'x', 'y', 'z', 'x', 'y', 'x', 'y'], NJ = JP.length;
+  const JP = ['legL', 'legR', 'armL', 'armL', 'armR', 'armR', 'armR', 'chest', 'chest', 'head', 'head', 'armL', 'foreL', 'foreR', 'shinL', 'shinR', 'gun', 'gun'], JA = ['x', 'x', 'x', 'z', 'x', 'y', 'z', 'x', 'y', 'x', 'y', 'y', 'x', 'x', 'x', 'x', 'x', 'y'], NJ = JP.length;
   const HELD = [null, 'keyboard', 'bag', 'dumbbell', 'mic', 'bat', 'pan', 'cutlass', 'guitar', 'revolver', 'shotgun', 'tommy', 'rifle', 'spistol', 'ssmg', 'lmg', 'bazooka', 'seeker', 'sniper', 'minigun'];
   const FRAMES = ['a', 'p', 'b', 'sit', 'work', 'phone', 'chat', 'look', 'hail', 'runA', 'runB'], WF = ['a', 'p', 'b', 'p'];
   const SND = [null, 'shot', 'shotgun', 'smg', 'rifle', 'sil', 'sil', 'lmg', 'rocket', 'rocket', 'sil', 'lmg'];
@@ -86,7 +86,7 @@ try {
     }
   }
   C.Track = Track;
-  // player: x y z yaw pitch roll | 11 joints | hips mode flags weapon vehLo vehHi seat anchorKind anchorIdx stat speed
+  // player: x y z yaw pitch roll | 18 joints | hips mode flags weapon vehLo vehHi seat anchorKind anchorIdx stat speed
   const P_HIPS = 17, P_MODE = 18, P_FLAGS = 19, P_WPN = 20, P_VLO = 21, P_VHI = 22, P_SEAT = 23, P_AK = 24, P_AI = 25, P_STAT = 26, P_SPD = 27;
   const PT = [1, 1, 1, 3, 2, 2].concat(new Array(NJ).fill(0), [0, 4, 4, 4, 4, 4, 4, 4, 4, 4, 0]);
   PT[6 + 2] = PT[6 + 4] = 2;   // armL.x / armR.x interpolate as angles: a front-crawl stroke wraps past +-pi without a one-frame flick
@@ -143,7 +143,7 @@ try {
     if (r.held) { r.held.removeFromParent(); r.held = null; }
     r.heldId = id; const CB = AF.combat; if (!id || !CB || !CB.heldGeo) return;
     const geo = CB.heldGeo(id); if (!geo) return;
-    const m = AF.modelMesh(geo); m.position.set(0, -0.52, 0.03); m.castShadow = false; m.name = 'held'; r.P.armR.add(m); r.held = m;
+    const m = AF.modelMesh(geo); m.castShadow = false; m.name = 'held'; r.P.gun.add(m); r.P.gunFree = !CB.GUNS[id]; r.held = m;
   };
 
   // ---------------------------------------------------------------- seats: indexed, 0 = the driver (VV.seatLocal). Cars, vans, trucks and the bus
@@ -480,7 +480,7 @@ try {
     r.speed = o[P_SPD]; r.noise = mode === M.walk ? (r.speed > 0.4 ? r.crouch ? 0.12 : r.speed > 4.5 ? 1 : 0.35 : 0) : 0;
     AF.avatar.sit(P, !!(fl & F_SIT), 0.6); if (AF.avatar.crouchLegs) AF.avatar.crouchLegs(P, !(fl & F_SIT) && !!(fl & F_CROUCH));
     for (let j = 0; j < NJ; j++) P[JP[j]].rotation[JA[j]] = o[6 + j];
-    P.hips.position.y = o[P_HIPS];
+    P.hips.position.y = o[P_HIPS]; AF.avatar.autoFeet(P);
     let vis = !!(fl & F_VIS);
     const v = r.veh ? vehByHash(r.veh) : null;
     if (v) {
