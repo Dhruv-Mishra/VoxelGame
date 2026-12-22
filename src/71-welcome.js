@@ -57,11 +57,17 @@ try {
     PV.cam = new THREE.PerspectiveCamera(28, 1, 0.1, 50);
   };
   const aim = (y, d) => { PV.cam.position.set(0, y + 0.12, d); PV.cam.lookAt(0, y, 0); };
+  // the voxel shader (02-shade) ignores scene lights and reads the shared world uniforms: swap in the studio's own sun and ambient, no
+  // shadows, lamps, clouds or night, for the length of a draw (harmless where those uniforms don't exist)
+  const v3 = (x, y, z) => new THREE.Vector3(x, y, z), v4 = () => new THREE.Vector4(0, 0, 0, 0), RIG = {
+    uSunW: v3(0.43, 0.58, 0.69), uSunC: new THREE.Color(1.35, 1.2, 1.02), uAmb: [v3(0.62, 0.58, 0.54), v3(0.46, 0.6, 0.78), v3(0.85, 0.84, 0.8), v3(0.24, 0.27, 0.32), v3(0.6, 0.58, 0.56), v3(0.4, 0.55, 0.74)],
+    uIndoor: v4(), uShB0: v4(), uShB1: v4(), uShBD: v4(), uLGB: v4(), uPLN: 0, uCloudK: 0, uNight: 0 }, HELD = {};
+  const rig = (on) => { const U = AF.mat.uniforms; if (!U || !U.uAmb) return false; for (const k in RIG) if (U[k]) { if (on) { HELD[k] = U[k].value; U[k].value = RIG[k]; } else U[k].value = HELD[k]; } return true; };
   // run fn with the renderer in studio state, then put everything back
   const studio = (fn) => {
     const R = AF.renderer, rt = R.getRenderTarget(), sc = R.getScissorTest(), ac = R.autoClear, tm = R.toneMapping, ex = R.toneMappingExposure, ca = R.getClearAlpha();
-    try { R.setScissorTest(false); R.autoClear = false; R.setClearAlpha(0); R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = 1.15; fn(R); }
-    finally { R.setScissorTest(sc); R.autoClear = ac; R.setClearAlpha(ca); R.toneMapping = tm; R.toneMappingExposure = ex; R.setRenderTarget(rt); }
+    try { R.setScissorTest(false); R.autoClear = false; R.setClearAlpha(0); if (rig(true)) R.toneMappingExposure = 0.85; else { R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = 1.15; } fn(R); }
+    finally { rig(false); R.setScissorTest(sc); R.autoClear = ac; R.setClearAlpha(ca); R.toneMapping = tm; R.toneMappingExposure = ex; R.setRenderTarget(rt); }
   };
 
   // ------------------------------------------------------------------ portraits + thumbnails
@@ -151,6 +157,7 @@ try {
     if (p[0] !== X0 || p[1] !== Y0 || p[3] !== X1 || p[7] !== Y1) { p[0] = p[6] = X0; p[3] = p[9] = X1; p[1] = p[4] = Y0; p[7] = p[10] = Y1; B.pos.needsUpdate = true; }
     B.fig.tMap.value = PV.rt.texture; B.veil.uC.value.set((X0 + X1) / 4 + 0.5, (Y0 + Y1) / 4 + 0.52); B.veil.uA.value = Z.x / Z.y;
     studio(() => { R.setRenderTarget(PV.rt); R.clear(true, true, false); R.render(PV.scene, PV.cam); R.setRenderTarget(null); R.render(B.sc, B.cam); });
+    if (AF.post) AF.post.valid = false;   // a generated in-between frame (61-post) would show the harbour without the character
   };
   const dismiss = () => {
     if (PV.rt) { PV.rt.dispose(); PV.rt = null; }
@@ -285,8 +292,10 @@ try {
     const extra = title.querySelectorAll('canvas').length, has = !!(PV.P && PV.P.root.parent === PV.scene);
     if (S.title && has) { measure(); AF.afterFrame(); }
     const pr = AF.renderer.getPixelRatio(), r = PV.rect, rt = PV.rt;
+    // a portrait is lit by the studio, whatever the hour outside
+    renderFace({ key: 'test', look: AF.friends.cast[0].look, crop: 'head' }); FACE.cache.delete('test'); let lum = 0, n = 0; for (let i = 0; i < FACE.px.length; i += 4) if (FACE.px[i + 3] > 200) { lum += FACE.px[i] + FACE.px[i + 1] + FACE.px[i + 2]; n++; } lum /= n * 3 || 1;
     const sized = !S.title || !has || !r || r.width < 2 || !!(rt && Math.abs(rt.width - r.width * pr) <= 1 && Math.abs(rt.height - r.height * pr) <= 1);
-    return { ok: extra === 0 && (!S.title || has) && sized, info: 'stage canvases ' + extra + ', title ' + (S.title ? 'open, avatar ' + has + ', target ' + (rt ? rt.width + 'x' + rt.height + ' @' + pr.toFixed(2) : 'none') : 'closed') };
+    return { ok: extra === 0 && (!S.title || has) && sized && lum > 60, info: 'portrait brightness ' + lum.toFixed(0) + ', stage canvases ' + extra + ', title ' + (S.title ? 'open, avatar ' + has + ', target ' + (rt ? rt.width + 'x' + rt.height + ' @' + pr.toFixed(2) : 'none') : 'closed') };
   });
   AF.test('ui: the studio saves a custom character into its slot and one quality preset drives the graphics', () => {
     const slot = free(), was = S.pick, open = S.title, q0 = store('quality'), set0 = AF.gfx.setQuality; if (!slot) return { ok: true, info: 'every slot taken' };
