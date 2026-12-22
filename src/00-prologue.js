@@ -1,4 +1,4 @@
-// ===== prologue: module scope shared by every part (only THREE + ADDONS live here) =====
+// ===== prologue: module scope shared by every part (only THREE lives here) =====
 window.AF = window.AF || {};
 // Math.hypot is called thousands of times a frame (distances everywhere). V8's builtin copies its variadic arguments into a fresh
 // array on every call (a GC source the heap sampler ranked among the top per-frame allocators) and is several times slower than a
@@ -36,23 +36,10 @@ window.AF = window.AF || {};
   addEventListener('error', (event) => window.AF.reportError(event.error || event.message));
   addEventListener('unhandledrejection', (event) => window.AF.reportError(event.reason));
 }
-const THREE = await import('three').catch((error) => { window.AF.reportError(error); throw error; });
-const ADDONS = {};
-{
-  const post = AF.MOBILE || new URLSearchParams(location.search).has('nopost') ? [] : [
-    import('three/addons/postprocessing/EffectComposer.js'),
-    import('three/addons/postprocessing/RenderPass.js'),
-    import('three/addons/postprocessing/UnrealBloomPass.js'),
-    import('three/addons/postprocessing/ShaderPass.js'),
-    import('three/addons/postprocessing/OutputPass.js'),
-  ];
-  const [BGU, ...passes] = await Promise.all([import('three/addons/utils/BufferGeometryUtils.js'), ...post])
-    .catch((error) => { window.AF.reportError(error); throw error; });
-  Object.assign(ADDONS, ...passes, { BGU });
-}
+const THREE = await import('./assets/vendor/%%THREE%%').catch((error) => { window.AF.reportError(error); throw error; });
 window.THREE = THREE;
 window.AF = window.AF || {};
-window.AF.addons = ADDONS;
+window.AF.addons = { BGU: { mergeGeometries: THREE.mergeGeometries } };
 window.AF.errors = [];
 window.AF.partError = (part, e) => {
   console.error('[af] part ' + part + ' threw at top level:', e);

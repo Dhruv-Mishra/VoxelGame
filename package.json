@@ -1,0 +1,15 @@
+{
+  "name": "port-solace",
+  "private": true,
+  "version": "3.0.0",
+  "type": "commonjs",
+  "scripts": {
+    "vendor": "node tools/vendor.mjs",
+    "build": "node tools/build.mjs --check && node tools/build.mjs --min --out=output-min.html",
+    "serve": "node tools/serve.mjs 8765"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "three": "0.187.0"
+  }
+}

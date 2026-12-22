@@ -430,564 +430,6 @@ AF.modelMesh = (m, o = {}) => {
   return mesh;
 };
 
-// ---------------------------------------------------------------- the voxel material
-// MeshStandardMaterial with palette lookup, baked AO, per-block edge + jitter, and night/always emissive.
-AF.mat = {};
-{
-  const P = AF.PAL;
-  const texA = new THREE.DataTexture(P.albedo, 128, 64, THREE.RGBAFormat, THREE.FloatType);
-  const texE = new THREE.DataTexture(P.emit, 128, 64, THREE.RGBAFormat, THREE.FloatType);
-  const texM = new THREE.DataTexture(P.mat, 128, 64, THREE.RGBAFormat, THREE.FloatType);   // R1: rough, metal, pattern, window
-  for (const t of [texA, texE, texM]) { t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true; }
-  AF.PAL.upload = () => { texA.needsUpdate = true; texE.needsUpdate = true; texM.needsUpdate = true; P.dirty = false; };
-  AF.onTick('palette', 1, () => { if (P.dirty) AF.PAL.upload(); });
-  // R1 uniforms (patterns, windows, far shadow cascade). 03-render drives them.
-  const U = AF.mat.uniforms = {
-    uPalA: { value: texA }, uPalE: { value: texE }, uPalM: { value: texM }, uNight: { value: 0 }, uEmitBoost: { value: 1 }, uEdge: { value: 1 },
-    uAO: { value: new THREE.Vector4(0.36, 0.59, 0.84, 1.0) },
-    uPatK: { value: 1 }, uWinK: { value: 1 }, uAfTime: { value: 0 }, uDayK: { value: 1 }, uEnvDiffuse: { value: 0 }, uSpecOcc: { value: 1 },
-    uFarMap: { value: null }, uFarMat: { value: new THREE.Matrix4() }, uFarOn: { value: 0 }, uFarTexel: { value: new THREE.Vector2(1 / 2048, 0.34) }, uFarBias: { value: 0.0006 },
-    uNearFade: { value: 0.06 },
-    // engine R2: fraction of fake-room windows lit at night (atmos drives it: 0.15 at dusk -> 0.62 -> 0.3 late) and the neon gate
-    // (mode 'neon' colours light up as uNeon rises 0 -> 1, each 2.5 m cell at its own threshold, with a short flicker band).
-    uLitFrac: { value: 0.62 }, uNeon: { value: 1 },
-    // engine R2: night emitters (windows, lamps, neon) brighten with distance (70 -> 260 m) so sub-pixel lights keep their energy
-    // and the city twinkles from the air instead of averaging into mud. 0 = off.
-    uFarEmit: { value: 0.5 },
-    // engine R2: drifting cloud shadows on the sun light (AF.cloudShadow in 03-render drives them; uCloudK 0 = off)
-    uCloudK: { value: 0.0 }, uCloudOff: { value: new THREE.Vector2() }, uCloudScale: { value: 1 / 210 }, uSunW: { value: new THREE.Vector3(0.5, 0.5, 0.3) },
-    // R1 night light pools: up to 24 nearest street/porch/sign/shop lights (xyz, range) + colour*intensity
-    uLP: { value: Array.from({ length: 24 }, () => new THREE.Vector4(0, -999, 0, 1)) }, uLC: { value: Array.from({ length: 24 }, () => new THREE.Vector4()) }, uLN: { value: 0 }, uPoolK: { value: 1 },
-    // LOD cross-fade progress 0..1 (AF.world.fade); only the fadeIn / fadeOut variants read it
-    uFadeK: { value: 0 },
-    // 1 = 4-fetch bilinear near shadows (Standard / Low / phones), 0 = three's PCF-soft (Balanced / High); 03-render sets it per tier
-    uShadowFast: { value: 1 },
-  };
-  const vsHead = `
-    attribute float aPal; attribute float aAN; attribute vec2 aBU;
-    uniform sampler2D uPalA; uniform sampler2D uPalE; uniform sampler2D uPalM;
-    uniform mat4 uFarMat;
-    varying vec3 vAlb; varying vec4 vEmi; varying vec2 vBU; varying float vAO; varying float vJit; varying float vNI;
-    varying vec4 vMat; varying vec3 vAfOP; varying vec3 vAfWP; varying vec4 vFarSC;
-  `;
-  const nrmCode = `
-    float nIdx = mod(aAN, 8.0);
-    vec3 objectNormal = nIdx < 0.5 ? vec3(1.,0.,0.) : nIdx < 1.5 ? vec3(-1.,0.,0.) : nIdx < 2.5 ? vec3(0.,1.,0.) : nIdx < 3.5 ? vec3(0.,-1.,0.) : nIdx < 4.5 ? vec3(0.,0.,1.) : vec3(0.,0.,-1.);
-    if (aAN >= 64.0) objectNormal = normalize(vec3(aBU.x, 1.0, aBU.y));
-    else if (afRk > 0.0) objectNormal = normalize(mix(objectNormal, vec3(0., 1., 0.), afRk));
-    #ifdef USE_TANGENT
-      vec3 objectTangent = vec3( tangent.xyz );
-    #endif
-  `;
-  const palCode = `
-    float afRk = aAN > 31.5 && aAN < 64.0 ? smoothstep(25.0, 80.0, distance((modelMatrix * vec4(position, 1.0)).xyz, cameraPosition)) : 0.0;
-    vec2 pUV = vec2((mod(aPal, 128.0) + 0.5) / 128.0, (floor(aPal / 128.0) + 0.5) / 64.0);
-    vec4 pa = texture2D(uPalA, pUV); vec4 pe = texture2D(uPalE, pUV);
-    vAlb = pa.rgb; vJit = pa.a; vEmi = pe; vBU = aAN >= 64.0 ? position.xz : aBU; vNI = mod(aAN, 8.0);
-    vAO = mix(floor(mod(aAN, 32.0) / 8.0 + 0.001), 3.0, afRk);
-    vMat = texture2D(uPalM, pUV); vAfOP = position;
-  `;
-  // world position + far-cascade shadow coordinate (after three's worldpos chunk)
-  const wpCode = `
-    {
-      vec4 afWP = vec4(transformed, 1.0);
-      #ifdef USE_INSTANCING
-        afWP = instanceMatrix * afWP;
-      #endif
-      afWP = modelMatrix * afWP;
-      vAfWP = afWP.xyz;
-      vec3 afN = normalize(mat3(modelMatrix) * objectNormal);
-      vFarSC = uFarMat * vec4(afWP.xyz + afN * 0.14, 1.0);
-    }
-  `;
-  const fsHead = `
-    uniform float uNight; uniform float uEmitBoost; uniform float uEdge; uniform vec4 uAO;
-    uniform float uPatK; uniform float uWinK; uniform float uAfTime; uniform float uDayK; uniform float uEnvDiffuse; uniform float uSpecOcc;
-    uniform sampler2D uFarMap; uniform float uFarOn; uniform vec2 uFarTexel; uniform float uFarBias; uniform float uNearFade; uniform float uShadowFast;
-    uniform vec4 uLP[24]; uniform vec4 uLC[24]; uniform float uLN; uniform float uPoolK; uniform float uLitFrac; uniform float uNeon; uniform float uFarEmit; uniform float uCloudK; uniform vec2 uCloudOff; uniform float uCloudScale; uniform vec3 uSunW;
-    varying vec3 vAlb; varying vec4 vEmi; varying vec2 vBU; varying float vAO; varying float vJit; varying float vNI;
-    varying vec4 vMat; varying vec3 vAfOP; varying vec3 vAfWP; varying vec4 vFarSC;
-    float afHash(vec3 p){ p = fract(p * 0.1031); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
-    float afH2(vec2 p){ return afHash(vec3(p, 17.0)); }
-    float afVN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-      return mix(mix(afH2(i), afH2(i + vec2(1.0, 0.0)), f.x), mix(afH2(i + vec2(0.0, 1.0)), afH2(i + vec2(1.0, 1.0)), f.x), f.y); }
-    // joint line: 1 on the joint, antialiased by fw (metres per pixel)
-    float afJoint(float d, float w, float fw){ return 1.0 - smoothstep(w - fw * 0.75 - 1e-5, w + fw * 0.75 + 1e-5, d); }
-    // running-bond cell: returns (dist to joint, cell id x, cell id y, frac along v)
-    vec4 afBond(vec2 uv, float L, float H, float stagger){
-      float row = floor(uv.y / H);
-      float u = uv.x + fract(row * stagger) * L;
-      float col = floor(u / L);
-      float fu = u - col * L, fv = uv.y - row * H;
-      return vec4(min(min(fu, L - fu), min(fv, H - fv)), col, row, fv / H);
-    }
-    // PATTERNS: id 1..18, uv metres in the face plane (x along, y up/ z), fw = metres per pixel.
-    // returns rgb multiplier on albedo (1 = unchanged) ; afRough = additive roughness tweak
-    float afRough = 0.0;
-    #ifndef AF_LEAN
-    vec3 afPattern(float id, vec2 uv, float fw, vec3 alb){
-      afRough = 0.0;
-      float kFine = 1.0 - smoothstep(0.006, 0.032, fw);    // mortar lines, grain
-      float kMid = 1.0 - smoothstep(0.03, 0.09, fw);       // per-brick tint
-      float lum = dot(alb, vec3(0.2126, 0.7152, 0.0722)) + 1e-4;
-      // far: every pattern without large-scale variation resolves to exactly 1 once fine + mid detail have faded \u2014 skip the maths
-      if (kMid < 0.001 && (id < 3.5 || (id > 4.5 && id < 7.5) || (id > 10.5 && id < 12.5) || (id > 13.5 && id < 14.5) || id > 16.5)) { afRough = id > 2.5 && id < 3.5 ? -0.1 : id > 10.5 && id < 11.5 ? -0.25 : id > 16.5 && id < 17.5 ? -0.3 : 0.0; return vec3(1.0); }
-      if (id < 1.5) {           // brick: running bond 0.25 x 0.083 (3 courses per block), light mortar, per-brick tint
-        vec4 b = afBond(uv, 0.25, 0.08333, 0.5);
-        float h = afH2(b.yz);
-        float tint = 0.84 + 0.3 * h; vec3 c = vec3(tint) * mix(vec3(1.0), vec3(0.82, 0.86, 0.95), step(0.86, h));
-        c *= 1.0 - 0.08 * smoothstep(0.55, 1.0, b.w);   // slight shading toward the top of each brick
-        c = mix(vec3(1.0), c, kMid);
-        float m = afJoint(b.x, 0.0075, fw) * kFine;
-        vec3 mortar = vec3(0.30, 0.28, 0.25) / max(alb, vec3(0.02));
-        return mix(c, min(mortar, vec3(6.0)), m * 0.8);
-      } else if (id < 2.5) {    // stone ashlar: 0.5 m courses, stones 0.7-1.3 m, fine joints + speckle
-        float row = floor(uv.y / 0.5);
-        float L = 0.7 + 0.6 * afH2(vec2(row, 3.1));
-        vec4 b = afBond(uv, L, 0.5, 0.37);
-        float h = afH2(b.yz + 11.0);
-        vec3 c = vec3(0.94 + 0.12 * h);
-        float sp = afH2(floor(uv * 36.0)) - 0.5;
-        c *= 1.0 + sp * 0.07 * kFine + (afVN(uv * 3.0) - 0.5) * 0.06;
-        c = mix(vec3(1.0), c, kMid);
-        float j = afJoint(b.x, 0.004, fw) * kFine;
-        return c * (1.0 - 0.28 * j);
-      } else if (id < 3.5) {    // tile 0.125 m, grout
-        vec2 cell = floor(uv / 0.125); vec2 f = uv - cell * 0.125;
-        float d = min(min(f.x, 0.125 - f.x), min(f.y, 0.125 - f.y));
-        float h = afH2(cell);
-        vec3 c = mix(vec3(1.0), vec3(0.96 + 0.08 * h), kMid);
-        float g = afJoint(d, 0.0035, fw) * kFine;
-        afRough = -0.1 * (1.0 - g);
-        return mix(c, vec3(lum > 0.2 ? 0.7 : 1.9), g * 0.75);
-      } else if (id < 4.5) {    // checker 0.25 m
-        vec2 cell = floor(uv / 0.25);
-        float k = mod(cell.x + cell.y, 2.0);
-        vec3 c = mix(vec3(1.0), vec3(0.14), k);
-        return mix(vec3(1.0 - 0.43), c, kMid);
-      } else if (id < 5.5) {    // plank: boards 0.125 wide along x, 1.2-2.4 m long, dark seams, grain
-        float row = floor(uv.y / 0.125);
-        float L = 1.2 + 1.2 * afH2(vec2(row, 5.0));
-        vec4 b = afBond(uv, L, 0.125, 0.618);
-        float h = afH2(b.yz + 3.0);
-        float grain = afVN(vec2(uv.x * 2.0, uv.y * 60.0 + h * 30.0));
-        vec3 c = vec3(0.82 + 0.34 * h) * (1.0 + (grain - 0.5) * 0.16 * kFine);
-        c = mix(vec3(1.0), c, kMid);
-        float s = afJoint(b.x, 0.0035, fw) * kFine;
-        return c * (1.0 - 0.5 * s);
-      } else if (id < 6.5) {    // shingle: 0.0625 rows, staggered 0.1 m, shaded bottom edges
-        vec4 b = afBond(uv, 0.1, 0.0625, 0.5);
-        float h = afH2(b.yz + 7.0);
-        vec3 c = vec3(0.86 + 0.26 * h) * (0.78 + 0.22 * smoothstep(0.0, 0.7, b.w));
-        c = mix(vec3(1.0), c, kMid);
-        float s = afJoint(b.x, 0.004, fw) * kFine;
-        return c * (1.0 - 0.35 * s);
-      } else if (id < 7.5) {    // setts / cobbles: 0.14 x 0.1 stones, dark gaps, domed
-        vec4 b = afBond(uv, 0.14, 0.1, 0.5);
-        float h = afH2(b.yz + 9.0);
-        float dome = smoothstep(0.0, 0.035, b.x);
-        vec3 c = vec3(0.8 + 0.4 * h) * (0.8 + 0.2 * dome);
-        c = mix(vec3(1.0), c, kMid);
-        float g = afJoint(b.x, 0.009, fw) * kFine;
-        afRough = 0.05 * g;
-        return c * (1.0 - 0.55 * g);
-      } else if (id < 8.5) {    // terracotta panels 0.5 x 0.375 with a pressed chevron
-        vec4 b = afBond(uv, 0.5, 0.375, 0.0);
-        vec2 cellF = vec2(fract((uv.x) / 0.5), b.w);
-        float chev = abs(fract(cellF.y * 3.0 + abs(cellF.x - 0.5) * 2.0) - 0.5);
-        float h = afH2(b.yz + 13.0);
-        vec3 c = vec3(0.95 + 0.1 * h) * (1.0 + (chev - 0.25) * 0.14 * kMid);
-        float j = afJoint(b.x, 0.004, fw) * kFine;
-        afRough = -0.2;
-        return c * (1.0 - 0.3 * j);
-      } else if (id < 9.5) {    // asphalt: fine aggregate + wear patches + large repairs (large scale stays at distance)
-        float sp = afH2(floor(uv * 60.0)) - 0.5;
-        float mid = afVN(uv * 1.6) - 0.5;
-        float big = afVN(uv * 0.12 + 7.0) - 0.5;
-        float rep = smoothstep(0.62, 0.66, afVN(uv * 0.25 + 3.0));
-        vec3 c = vec3(1.0 + sp * 0.2 * kFine + mid * 0.1 + big * 0.16) * (1.0 - 0.14 * rep);
-        afRough = 0.05 - 0.4 * uNight * (1.0 - smoothstep(0.35, 0.6, afVN(uv * 0.35)));   // damp patches at night
-        return c;
-      } else if (id < 10.5) {   // grass: blades + clumps + dry patches, lush / yellow meadow tones at range, pebbles and flowers up close
-        float bl = afH2(floor(vec2(uv.x * 55.0, uv.y * 55.0)));
-        float cl = afVN(uv * 2.2);
-        float dry = smoothstep(0.35, 0.8, afVN(uv * 0.15 + 5.0));
-        float mead = afVN(uv * 0.04 + 2.0) * 0.6 + afVN(uv * 0.11 + 9.0) * 0.4;
-        float mot = afVN(uv * 0.35 + 4.0) + (afVN(uv * 1.1 + 8.0) - 0.5) * 0.4;
-        vec3 c = vec3(0.78 + 0.5 * bl * kFine + (cl - 0.5) * 0.35);
-        c *= mix(vec3(0.9, 0.97, 0.86), vec3(1.08, 1.04, 0.88), smoothstep(0.3, 0.7, mead));
-        c *= mix(vec3(0.84, 0.93, 0.86), vec3(1.07, 1.05, 0.86), smoothstep(0.32, 0.68, mot));
-        c *= mix(vec3(1.0), vec3(1.22, 1.08, 0.6), dry * 0.5);
-        vec2 pc = floor(uv * 8.0); float ph = afH2(pc + 31.0);
-        if (kFine > 0.01 && ph > 0.965) {
-          float pr = length(fract(uv * 8.0) - 0.5 + (vec2(afH2(pc + 3.0), afH2(pc + 7.0)) - 0.5) * 0.3);
-          float dot1 = (1.0 - smoothstep(0.14, 0.2, pr)) * kFine;
-          vec3 tint = ph > 0.992 ? (afH2(pc + 5.0) > 0.5 ? vec3(0.95, 0.93, 0.85) : vec3(0.95, 0.8, 0.25)) : vec3(0.5 + 0.25 * afH2(pc + 9.0));
-          c = mix(c, min(tint / max(alb, vec3(0.03)), vec3(5.0)), dot1);
-        }
-        return c;
-      } else if (id < 11.5) {   // wood panelling: 0.5 x 0.75 panels with darker frames, vertical grain
-        vec2 cell = floor(uv / vec2(0.5, 0.75)); vec2 f = uv - cell * vec2(0.5, 0.75);
-        float d = min(min(f.x, 0.5 - f.x), min(f.y, 0.75 - f.y));
-        float frame = 1.0 - smoothstep(0.04, 0.045 + fw, d);
-        float grain = afVN(vec2(uv.x * 50.0, uv.y * 2.0));
-        vec3 c = vec3(1.0 + (grain - 0.5) * 0.14 * kFine) * mix(1.0, 0.82, frame * kMid);
-        float ln = afJoint(abs(d - 0.042), 0.004, fw) * kFine;
-        afRough = -0.25;
-        return c * (1.0 - 0.3 * ln);
-      } else if (id < 12.5) {   // slab: 1 m concrete / stone flags, joints, speckle
-        vec4 b = afBond(uv, 1.0, 1.0, 0.0);
-        float h = afH2(b.yz + 21.0);
-        float sp = afH2(floor(uv * 45.0)) - 0.5;
-        vec3 c = vec3(0.95 + 0.1 * h + sp * 0.08 * kFine) * (1.0 + (afVN(uv * 0.5) - 0.5) * 0.08);
-        c = mix(vec3(1.0), c, kMid);
-        float j = afJoint(b.x, 0.006, fw) * kFine;
-        return c * (1.0 - 0.35 * j);
-      } else if (id < 13.5) {   // marble: veins + 0.5 m slabs
-        float n = afVN(uv * 2.3) + 0.5 * afVN(uv * 5.1);
-        float v = abs(sin((uv.x * 0.8 + uv.y * 1.3) * 3.0 + n * 5.0));
-        float vein = 1.0 - smoothstep(0.0, 0.08, v);
-        vec4 b = afBond(uv, 0.5, 0.5, 0.0);
-        float j = afJoint(b.x, 0.002, fw) * kFine;
-        vec3 c = vec3(1.0 - 0.22 * vein * kMid + (n - 0.75) * 0.08);
-        return c * (1.0 - 0.25 * j);
-      } else if (id < 14.5) {   // brushed metal
-        float s = afH2(vec2(floor(uv.y * 300.0), 2.0)) - 0.5;
-        afRough = s * 0.1;
-        return vec3(1.0 + s * 0.06 * kFine);
-      } else if (id < 15.5) {   // tar roof / gravel
-        float sp = afH2(floor(uv * 50.0)) - 0.5;
-        float big = afVN(uv * 0.4) - 0.5;
-        return vec3(1.0 + sp * 0.18 * kFine + big * 0.12);
-      } else if (id < 16.5) {   // stucco
-        return vec3(1.0 + (afVN(uv * 18.0) - 0.5) * 0.08 * kMid + (afVN(uv * 1.3) - 0.5) * 0.06);
-      } else if (id < 17.5) {   // parquet basket weave (0.25 cells of 4 strips)
-        vec2 cell = floor(uv / 0.25); float par = mod(cell.x + cell.y, 2.0);
-        vec2 f = (uv - cell * 0.25); float a = par > 0.5 ? f.x : f.y;
-        float strip = floor(a / 0.0625); float d = min(fract(a / 0.0625), 1.0 - fract(a / 0.0625)) * 0.0625;
-        float h = afH2(vec2(strip, cell.x * 7.0 + cell.y));
-        vec3 c = mix(vec3(1.0), vec3(0.86 + 0.26 * h), kMid);
-        float cd = min(min(f.x, 0.25 - f.x), min(f.y, 0.25 - f.y));
-        float s = max(afJoint(d, 0.002, fw), afJoint(cd, 0.003, fw)) * kFine;
-        afRough = -0.3;
-        return c * (1.0 - 0.45 * s);
-      } else {                  // carpet: fine nap + faint border band every 2 m
-        float sp = afH2(floor(uv * 80.0)) - 0.5;
-        vec2 fb = abs(fract(uv / 2.0) - 0.5);
-        float band = smoothstep(0.40, 0.41, max(fb.x, fb.y)) * (1.0 - smoothstep(0.45, 0.46, max(fb.x, fb.y)));
-        return vec3(1.0 + sp * 0.1 * kFine) * mix(1.0, 1.35, band * kMid);
-      }
-    }
-    #endif
-  `;
-  const colCode = `
-    float afSpecAO = 1.0; float afRoughAdd = 0.0; float afWinMask = 0.0; vec3 afWinEmit = vec3(0.0); float afPatOn = 0.0;
-    {
-      // engine v2: piecewise-linear baked AO (soft creases at wall/floor joins instead of hard bands)
-      float aoT = clamp(vAO, 0.0, 3.0);
-      float ao = aoT < 1.0 ? mix(uAO.x, uAO.y, aoT) : aoT < 2.0 ? mix(uAO.y, uAO.z, aoT - 1.0) : mix(uAO.z, uAO.w, aoT - 2.0);
-      vec2 cell = floor(vBU + 0.0005);
-      vec2 f = vBU - cell;
-      vec2 fw = fwidth(vBU);
-      float fwm = max(fw.x, fw.y);
-      float near = 1.0 - smoothstep(0.08, 0.45, fwm);
-      float edgeK = fract(vEmi.a) * 2.0 * uEdge;
-      // R1: sub-block surface patterns (world-scale blocks only: props meshed finer than ~0.18 m never pattern)
-      vec3 patMul = vec3(1.0);
-      float pv = floor(vMat.z + 0.5);
-      bool side = vNI < 1.5 || vNI > 3.5;
-      #ifndef AF_LEAN
-      float pid = side ? mod(pv, 32.0) : floor(pv / 32.0);
-      if (pid > 0.5 && uPatK > 0.0) {
-        vec3 fp = fwidth(vAfOP);
-        float bsz = length(fp) / max(length(fw), 1e-5);
-        if (bsz > 0.18) {
-          vec2 puv = vNI < 1.5 ? vec2(vAfOP.z, vAfOP.y) : vNI < 3.5 ? vec2(vAfOP.x, vAfOP.z) : vec2(vAfOP.x, vAfOP.y);
-          float pfw = max(max(fp.x, fp.y), fp.z);
-          patMul = mix(vec3(1.0), afPattern(pid, puv, pfw, vAlb), uPatK);
-          afRoughAdd = afRough * uPatK;
-          afPatOn = uPatK;
-          edgeK *= 1.0 - 0.6 * uPatK;
-        }
-      }
-      #endif
-      vec2 e2 = min(f, 1.0 - f) / max(fw, vec2(1e-4));
-      float edge = 1.0 - smoothstep(0.6, 1.8, min(e2.x, e2.y));
-      float hl = (1.0 - smoothstep(0.5, 1.6, f.x / max(fw.x,1e-4))) * 0.5 + (1.0 - smoothstep(0.5, 1.6, (1.0 - f.y) / max(fw.y,1e-4))) * 0.5;
-      float j = (afHash(vec3(cell, vNI * 7.0 + 3.0)) - 0.5) * 2.0;
-      float shade = 1.0 + j * vJit * 0.09 * near * near * (1.0 - 0.5 * afPatOn);   // owner 09-28 'grainy': per-block jitter off once blocks are ~2 px (it read as speckle)
-      shade *= 1.0 - edge * 0.22 * edgeK * near;
-      shade *= 1.0 + hl * 0.05 * edgeK * near;
-      vec3 skyFill = vec3(1.0) + vec3(-0.09, 0.015, 0.16) * ((1.0 - ao) * uDayK);
-      diffuseColor.rgb *= vAlb * ao * skyFill * shade * patMul;
-      afSpecAO = mix(1.0, ao * ao, uSpecOcc);
-      // R1: facade-only windows -> fake rooms behind the glass (interior mapping in world space)
-      #ifndef AF_LEAN
-      if (vMat.w > 0.5 && uWinK > 0.0 && side) {
-        vec3 N = vNI < 0.5 ? vec3(1.,0.,0.) : vNI < 1.5 ? vec3(-1.,0.,0.) : vNI < 4.5 ? vec3(0.,0.,1.) : vec3(0.,0.,-1.);
-        vec3 T = abs(N.x) > 0.5 ? vec3(0.0, 0.0, N.x) : vec3(-N.z, 0.0, 0.0);
-        vec3 V = normalize(vAfWP - cameraPosition);
-        float kind = floor(vMat.w + 0.5);
-        vec3 RS = kind > 2.5 && kind < 3.5 ? vec3(6.0, 4.2, 6.0) : kind > 1.5 && kind < 2.5 ? vec3(3.6, 3.2, 4.0) : vec3(4.2, 3.6, 5.0);
-        vec3 q = vec3(dot(vAfWP, T), vAfWP.y - 0.25, 0.0) / RS;
-        vec3 rd = vec3(dot(V, T), V.y, -dot(V, N)) / RS;
-        vec3 rc = floor(q); vec3 s0 = vec3(fract(q.xy), 0.0);
-        // faces sit on the voxel grid: sample 3 cm behind the face so floor() never lands on the plane (per-pixel noise on D3D)
-        float plane = floor((dot(vAfWP, N) - 0.03) * 2.0);
-        float rh = afHash(vec3(rc.xy, plane + kind * 13.0));
-        float rh2 = afHash(vec3(rc.yx + 3.7, plane * 1.3));
-        // night: slowly changing lit / dark / TV rooms
-        float slot = floor(uAfTime / 90.0 + rh * 7.0);
-        float litR = afHash(vec3(rc.xy + slot * 0.37, plane));
-        float lit = step(1.0 - uLitFrac, litR);
-        float tv = step(0.93, litR) * (0.6 + 0.4 * sin(uAfTime * 7.0 + rh * 40.0) * sin(uAfTime * 2.3));
-        float wsel = floor(rh * 4.0);
-        vec3 wall = wsel < 0.5 ? vec3(0.66, 0.58, 0.46) : wsel < 1.5 ? vec3(0.45, 0.52, 0.47) : wsel < 2.5 ? vec3(0.62, 0.47, 0.42) : vec3(0.5, 0.57, 0.6);
-        if (kind < 1.5) wall = mix(vec3(0.6, 0.58, 0.52), vec3(0.42, 0.46, 0.44), step(0.5, rh));
-        wall *= 0.8 + 0.3 * rh2;
-        vec3 rc0 = wall * 0.9; float lk = 1.05, depthShade = 0.62;
-        // beyond 140 m a room is a few pixels: same lit / dark / TV state and wall colour, no ray march through the furniture
-        if (dot(vAfWP - cameraPosition, vAfWP - cameraPosition) < 19600.0) {
-        vec3 rdd = rd; rdd.z = max(rdd.z, 1e-3);
-        float tx = ((rdd.x > 0.0 ? 1.0 : 0.0) - s0.x) / (abs(rdd.x) > 1e-5 ? rdd.x : 1e-5);
-        float ty = ((rdd.y > 0.0 ? 1.0 : 0.0) - s0.y) / (abs(rdd.y) > 1e-5 ? rdd.y : 1e-5);
-        float tz = 1.0 / rdd.z;
-        float t = min(min(tx, ty), tz);
-        vec3 hp = s0 + rdd * t;
-        // engine R2: richer fake rooms — wall colours, wallpaper stripes, dado panelling, pictures, bookcases, doors, rugs,
-        // a ceiling fixture, a wardrobe, and midground cards (a resident who moves every ~90 s, a sofa or a desk) + lamp falloff
-        vec3 hm = hp * RS;
-        float rh3 = afHash(vec3(rc.xy + 11.3, plane + 2.0));
-        float rh4 = afHash(vec3(rc.yx + 5.1, plane + 9.0));
-        vec3 woodC = vec3(0.26, 0.16, 0.1) * (0.8 + 0.4 * rh3);
-        vec3 hitM = hm;
-        if (t == tz) {           // back wall
-          rc0 = wall * (1.0 - 0.1 * step(rh3, 0.45) * step(1.5, kind) * step(0.5, fract(hm.x * 2.2)));
-          if (rh4 > 0.45 && kind > 1.5) rc0 = hm.y < 0.95 ? woodC * (0.9 + 0.1 * step(0.5, fract(hm.x * 1.6))) : hm.y < 1.02 ? woodC * 1.3 : rc0;
-          float pcx = RS.x * (0.3 + 0.4 * rh2), pw = 0.3 + 0.25 * rh3;
-          vec2 pq = abs(hm.xy - vec2(pcx, 1.65)) - vec2(pw, pw * 0.7);
-          float pm = max(pq.x, pq.y);
-          if (pm < 0.0 && rh2 > 0.3) rc0 = pm > -0.05 ? vec3(0.55, 0.4, 0.15) : mix(vec3(0.25, 0.32, 0.22), vec3(0.5, 0.3, 0.2), rh) * (0.75 + 0.5 * afVN(hm.xy * 7.0));
-          float bx0 = RS.x * (0.05 + 0.55 * rh4);
-          if ((kind < 1.5 || rh3 > 0.6) && hm.x > bx0 && hm.x < bx0 + 1.1 && hm.y < 2.0) {
-            float shelf = fract(hm.y / 0.4);
-            vec2 bk = vec2(floor(hm.x / 0.07), floor(hm.y / 0.4));
-            vec3 book = mix(vec3(0.45, 0.12, 0.08), vec3(0.12, 0.2, 0.35), afH2(bk)) * (0.6 + 0.7 * afH2(bk + 3.0));
-            rc0 = (shelf < 0.12 || hm.x < bx0 + 0.05 || hm.x > bx0 + 1.05) ? woodC : shelf > 0.82 ? woodC * 0.5 : book;
-          }
-          float ddx = abs(hm.x - RS.x * 0.86);
-          if (rh > 0.7 && ddx < 0.45 && hm.y < 2.1) rc0 = woodC * ((ddx > 0.38 || hm.y > 2.03) ? 1.4 : 1.0);
-        } else if (t == ty) {
-          if (rdd.y < 0.0) {     // floor: boards or lino + a rug
-            rc0 = mix(vec3(0.34, 0.24, 0.16), vec3(0.4, 0.38, 0.36), step(0.5, rh2)) * (0.8 + 0.2 * fract(hm.z * 1.3 + floor(hm.x * 5.0) * 0.37));
-            vec2 rq = abs(hm.xz - RS.xz * 0.5) - RS.xz * vec2(0.28, 0.25);
-            float rm = max(rq.x, rq.y);
-            if (rm < 0.0 && rh3 > 0.3) rc0 = rm > -0.16 ? vec3(0.55, 0.42, 0.2) : mix(vec3(0.45, 0.12, 0.1), vec3(0.14, 0.2, 0.4), step(0.6, rh4));
-          } else {               // ceiling + fixture
-            rc0 = vec3(0.85, 0.83, 0.78);
-            float dl = length(hm.xz - RS.xz * 0.5);
-            rc0 = mix(rc0, vec3(0.95, 0.88, 0.7) * mix(0.35, 3.5, uNight * lit), 1.0 - smoothstep(0.2, 0.26, dl));
-          }
-        } else {                 // side walls: a wardrobe / cabinet toward the back
-          rc0 = wall * 0.85;
-          if (hp.z > 0.55 && hm.y < 1.9 && rh2 > 0.4) rc0 = woodC * (0.9 + 0.2 * step(0.5, fract(hp.z * RS.z * 1.2)));
-        }
-        // midground cards (nearest wins): a resident, then a sofa / desk
-        float tcP = (0.28 + 0.3 * rh4) / rdd.z;
-        if (step(0.7, afHash(vec3(rc.xy + slot * 0.61, plane + 21.0))) > 0.5 && tcP < t) {
-          vec3 hcm = (s0 + rdd * tcP) * RS;
-          float px = RS.x * (0.2 + 0.6 * afHash(vec3(rc.xy + slot, plane + 4.0)));
-          float dx = abs(hcm.x - px);
-          float body = step(dx, mix(0.17, 0.23, smoothstep(0.85, 1.3, hcm.y))) * step(hcm.y, 1.45);
-          float head = step(length(vec2(dx, hcm.y - 1.6)), 0.12);
-          if (body + head > 0.5) { rc0 = head > 0.5 ? vec3(0.55, 0.4, 0.3) : mix(vec3(0.12, 0.12, 0.16), vec3(0.42, 0.16, 0.12), step(0.5, rh3)); hitM = hcm; t = tcP; }
-        }
-        float tcF = (0.5 + 0.15 * rh) / rdd.z;
-        if (rh2 > 0.25 && tcF < t) {
-          vec3 hcm = (s0 + rdd * tcF) * RS;
-          float fx0 = RS.x * (0.1 + 0.4 * rh3), fwid = kind < 1.5 ? 1.4 : 1.9, fh = kind < 1.5 ? 0.78 : 0.85;
-          if (hcm.x > fx0 && hcm.x < fx0 + fwid && hcm.y < fh) {
-            bool under = kind < 1.5 && hcm.y < 0.72 && hcm.x > fx0 + 0.08 && hcm.x < fx0 + fwid - 0.08;
-            if (!under) { rc0 = kind < 1.5 ? woodC * (hcm.y > 0.72 ? 1.5 : 1.0) : mix(vec3(0.35, 0.12, 0.1), vec3(0.2, 0.3, 0.25), step(0.5, rh4)) * (hcm.y < 0.45 ? 0.8 : 1.0); hitM = hcm; t = tcF; }
-          }
-        }
-        // lamp falloff: a ceiling pendant, or a table lamp low at the back (30 %)
-        vec3 lp = rh4 < 0.3 ? vec3(RS.x * (0.15 + 0.7 * rh3), 1.0, RS.z * 0.8) : vec3(RS.x * 0.5, RS.y - 0.35, RS.z * 0.5);
-        vec3 dL = hitM - lp;
-        lk = 0.3 + 1.6 / (1.0 + 0.35 * dot(dL, dL));
-        depthShade = 1.0 / (1.0 + t * rd.z * 0.9);
-        }
-        // blinds / curtains at the glass
-        float blind = step(1.0 - (0.08 + 0.45 * afHash(vec3(rc.xy, plane + 5.0))) * step(0.45, rh2), s0.y);
-        vec3 blindC = mix(vec3(0.82, 0.76, 0.62), vec3(0.6, 0.25, 0.2), step(0.8, rh)) * (0.9 + 0.1 * step(0.5, fract(s0.y * RS.y * 12.0)));
-        vec3 lampC = mix(vec3(1.0, 0.72, 0.42), vec3(1.0, 0.86, 0.66), rh2);
-        vec3 nightRoom = rc0 * lampC * 1.6 * lk * lit * depthShade + vec3(0.25, 0.45, 1.0) * tv * 0.9 * (1.0 - lit * 0.6);
-        vec3 dayRoom = rc0 * 0.22 * depthShade;
-        vec3 room = mix(dayRoom * uDayK, nightRoom, uNight);
-        vec3 blindLit = blindC * mix(0.16 * uDayK, 1.4 * lit + 0.05, uNight);
-        room = mix(room, blindLit, blind);
-        afWinMask = uWinK;
-        afWinEmit = room * (vEmi.a >= 1.0 ? 1.0 : 0.75);
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.25, uWinK);
-        afRoughAdd -= 0.3 * uWinK;
-      }
-      #else
-      // A sky gradient and stable groups of lit windows without tracing rooms on phones.
-      if (vMat.w > 0.5 && side) {
-        vec3 viewRay = normalize(vAfWP - cameraPosition);
-        float sky = smoothstep(-0.22, 0.45, viewRay.y);
-        vec2 pane = floor(vec2(vNI < 1.5 ? vAfWP.z : vAfWP.x, vAfWP.y - 0.25) / vec2(3.8, 3.4));
-        float lit = step(1.0 - uLitFrac, afHash(vec3(pane, vNI)));
-        afWinMask = 1.0;
-        afWinEmit = mix(vec3(0.10, 0.19, 0.29) * (0.18 + sky) * uDayK, vEmi.rgb * (0.08 + 0.8 * lit), uNight);
-      }
-      #endif
-    }
-  `;
-  const emiCode = `
-    {
-      float mode = floor(vEmi.a);
-      float on = mode > 1.5 ? 1.0 : mode > 0.5 ? uNight : 0.0;
-      if (mode > 2.5 && uNeon < 1.0) {                 // neon: per-cell switch-on sequence with a brief flicker
-        vec3 Nn = vNI < 0.5 ? vec3(1.,0.,0.) : vNI < 1.5 ? vec3(-1.,0.,0.) : vNI < 2.5 ? vec3(0.,1.,0.) : vNI < 3.5 ? vec3(0.,-1.,0.) : vNI < 4.5 ? vec3(0.,0.,1.) : vec3(0.,0.,-1.);
-        float th = afHash(floor((vAfWP - Nn * 0.03) / 2.5) + 0.5) * 0.85; float nd = uNeon - th;
-        on = nd < 0.0 ? 0.0 : nd > 0.06 ? 1.0 : step(0.45, fract(sin(uAfTime * 37.0 + th * 91.0) * 43758.5));
-      }
-      vec3 em = vEmi.rgb * on * uEmitBoost;
-      if (afWinMask > 0.0) em = mix(em, afWinEmit * uEmitBoost * mix(0.85, 1.25, clamp(length(vEmi.rgb) * 0.5, 0.0, 1.0)), afWinMask);
-      em *= 1.0 + uFarEmit * uNight * smoothstep(70.0, 260.0, length(vAfWP - cameraPosition));
-      totalEmissiveRadiance += em;
-      // night light pools (cheap, unshadowed): warm light on the ground/walls around street lamps and lit signs
-      if (uLN > 0.5 && uNight * uPoolK > 0.01) {
-        vec3 Nw = vNI < 0.5 ? vec3(1.,0.,0.) : vNI < 1.5 ? vec3(-1.,0.,0.) : vNI < 2.5 ? vec3(0.,1.,0.) : vNI < 3.5 ? vec3(0.,-1.,0.) : vNI < 4.5 ? vec3(0.,0.,1.) : vec3(0.,0.,-1.);
-        vec3 pool = vec3(0.0);
-        for (int i = 0; i < 24; i++) {
-          if (float(i) >= uLN) break;
-          vec3 L = uLP[i].xyz - vAfWP; float d2 = dot(L, L), rr = uLP[i].w;
-          if (d2 >= rr * rr) continue;
-          float dl = sqrt(d2);
-          float a = 1.0 - dl / rr;
-          float ndl = max(dot(Nw, L / max(dl, 1e-3)), 0.0);
-          pool += uLC[i].rgb * a * a * (0.15 + 0.85 * ndl);
-        }
-        totalEmissiveRadiance += diffuseColor.rgb * pool * uNight * uPoolK;
-      }
-    }
-  `;
-  const roughCode = `
-    if (vMat.x >= 0.0) roughnessFactor = vMat.x;
-    roughnessFactor = clamp(roughnessFactor + afRoughAdd, 0.04, 1.0);
-  `;
-  const metalCode = `
-    metalnessFactor = max(metalnessFactor, vMat.y);
-  `;
-  // sun shadow: near (three's map) blended into R1's far cascade map
-  const shadowFns = `
-    #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
-    float afFarShadow() {
-      #ifdef AF_LEAN
-      return 1.0;
-      #else
-      if (uFarOn < 0.5) return 1.0;
-      vec3 c = vFarSC.xyz / vFarSC.w;
-      float e = min(min(c.x, 1.0 - c.x), min(c.y, 1.0 - c.y));
-      if (e <= 0.0 || c.z > 1.0) return 1.0;
-      c.z -= uFarBias;
-      vec2 ts = uFarTexel.xx;
-      vec2 uv = c.xy; vec2 f = fract(uv / ts + 0.5); uv -= f * ts;
-      float s00 = step(c.z, unpackRGBAToDepth(texture2D(uFarMap, uv)));
-      float s10 = step(c.z, unpackRGBAToDepth(texture2D(uFarMap, uv + vec2(ts.x, 0.0))));
-      float s01 = step(c.z, unpackRGBAToDepth(texture2D(uFarMap, uv + vec2(0.0, ts.y))));
-      float s11 = step(c.z, unpackRGBAToDepth(texture2D(uFarMap, uv + ts)));
-      float s = mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
-      return mix(1.0, s, smoothstep(0.0, 0.04, e));
-      #endif
-    }
-    float afSunShadow( sampler2D map, vec2 size, float bias, float radius, vec4 sc ) {
-      vec3 c = sc.xyz / sc.w;
-      float e = min(min(c.x, 1.0 - c.x), min(c.y, 1.0 - c.y));
-      float wN = (c.z + bias <= 1.0) ? smoothstep(0.0, uNearFade, e) : 0.0;
-      float sN = 1.0, sF = 1.0;
-      if (wN > 0.001) {
-        if (uShadowFast > 0.5) {
-          // one bilinear 2x2 compare (4 fetches) instead of PCF-soft's 36: the near map is ~3 cm per texel at street level
-          float z = c.z + bias; vec2 ts = 1.0 / size, uv = c.xy, f = fract(uv / ts + 0.5); uv -= f * ts;
-          float s00 = step(z, unpackRGBAToDepth(texture2D(map, uv))), s10 = step(z, unpackRGBAToDepth(texture2D(map, uv + vec2(ts.x, 0.0))));
-          float s01 = step(z, unpackRGBAToDepth(texture2D(map, uv + vec2(0.0, ts.y)))), s11 = step(z, unpackRGBAToDepth(texture2D(map, uv + ts)));
-          sN = mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
-        } else sN = getShadow(map, size, bias, radius, sc);
-      }
-      if (wN < 0.999) sF = afFarShadow();
-      float sh = mix(sF, sN, wN);
-      #ifndef AF_LEAN
-      if (uCloudK > 0.001) {     // cloud layer at y 420, projected along the sun
-        vec3 sd = normalize(uSunW);
-        vec2 cp = (vAfWP.xz + sd.xz * ((420.0 - vAfWP.y) / max(sd.y, 0.08))) * uCloudScale + uCloudOff;
-        float cn = afVN(cp) * 0.65 + afVN(cp * 2.3 + 7.1) * 0.35;
-        sh *= 1.0 - uCloudK * smoothstep(0.5, 0.72, cn);
-      }
-      #endif
-      return sh;
-    }
-    #endif
-  `;
-  AF.voxelShader = { vsHead, nrmCode, palCode, fsHead, colCode, emiCode, wpCode, shadowFns };
-  // phones: patterns, fake-room windows, the far cascade and cloud shadows are off for good (tier 'low' is fixed there), so they are
-  // compiled out instead of branched over: smaller programs link much faster (ANGLE-Metal on iOS) and hold fewer registers.
-  const LEAN = AF.MOBILE && !AF.Q.has('fullshader') ? '#define AF_LEAN\n' : '';
-  // point lights: three runs the full GGX for every light on every pixel; out of a light's range its colour is exactly 0
-  const LFB = THREE.ShaderChunk.lights_fragment_begin.split('getShadow( directionalShadowMap[ i ]').join('afSunShadow( directionalShadowMap[ i ]');
-  const lfbAt = LFB.indexOf('getPointLightInfo( pointLight'), lfbRe = lfbAt < 0 ? -1 : LFB.indexOf('RE_Direct( directLight', lfbAt);
-  const LIGHTS_BEGIN = lfbRe < 0 ? LFB : LFB.slice(0, lfbRe) + 'if ( directLight.visible ) ' + LFB.slice(lfbRe);
-  const patch = (mat, key) => {
-    mat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, U);
-      sh.vertexShader = vsHead + sh.vertexShader
-        .replace('#include <beginnormal_vertex>', nrmCode)
-        .replace('#include <color_vertex>', '#include <color_vertex>\n' + palCode)
-        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n' + wpCode);
-      sh.fragmentShader = LEAN + fsHead + sh.fragmentShader
-        .replace('#include <color_fragment>', '#include <color_fragment>\n' + colCode)
-        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + roughCode)
-        .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n' + metalCode)
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + emiCode)
-        .replace('#include <shadowmap_pars_fragment>', '#include <shadowmap_pars_fragment>\n' + shadowFns)
-        .replace('#include <lights_fragment_begin>', LIGHTS_BEGIN)
-        .replace('#include <lights_fragment_maps>', THREE.ShaderChunk.lights_fragment_maps
-          .replace('iblIrradiance += getIBLIrradiance( geometryNormal );', 'iblIrradiance += getIBLIrradiance( geometryNormal ) * uEnvDiffuse;')
-          + '\n radiance *= afSpecAO * mix(1.0, 0.3, smoothstep(0.45, 0.9, material.roughness));\n');
-      if (key === 'glass') {
-        sh.fragmentShader = sh.fragmentShader
-          .replace('float shade = 1.0 + j * vJit * 0.09 * near * near * (1.0 - 0.5 * afPatOn);', 'float shade = 1.0;')
-          .replace('shade *= 1.0 - edge * 0.22 * edgeK * near;', '')
-          .replace('shade *= 1.0 + hl * 0.05 * edgeK * near;', '');
-      }
-      if (key === 'fadeIn' || key === 'fadeOut') {
-        // screen-door cross-fade: the two variants discard complementary pixels, so in + out always cover the surface once
-        sh.fragmentShader = 'uniform float uFadeK;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n{ float afD = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))); if (afD ' + (key === 'fadeIn' ? '>=' : '<') + ' uFadeK) discard; }');
-      }
-      if (AF.mat.extraPatch) AF.mat.extraPatch(sh, key);
-    };
-    mat.customProgramCacheKey = () => 'afvox2-' + key;
-    return mat;
-  };
-  AF.mat.patchVoxel = patch;
-  AF.mat.voxel = patch(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0.0 }), 'solid');
-  AF.mat.glass = patch(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.12, metalness: 0.0, transparent: true, opacity: 0.38, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1.0, polygonOffsetUnits: -4.0 }), 'glass');
-  AF.mat.water = new THREE.MeshStandardMaterial({ color: 0x3b6f8f, roughness: 0.08, metalness: 0.0, transparent: true, opacity: 0.82 });
-  // PERF.md §2b: three re-derives the program (getParameters) every time one material alternates between instanced and plain
-  // meshes in a pass. Instanced voxel users get their own material object (same program cache key = no extra compiles) and a
-  // shared depth material, so each pass switches programs once per kind instead of ~75 times.
-  AF.mat.voxelInst = patch(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0.0 }), 'solid');
-  AF.mat.voxelInstC = patch(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0.0 }), 'solid');
-  AF.mat.depthInst = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
-  AF.mat.splitInstanced = (o) => {
-    if (!o.isInstancedMesh) return;
-    if (o.material === AF.mat.voxel) o.material = o.instanceColor ? AF.mat.voxelInstC : AF.mat.voxelInst;
-    if (o.customDepthMaterial === undefined && (o.material === AF.mat.voxelInst || o.material === AF.mat.voxelInstC)) o.customDepthMaterial = AF.mat.depthInst;
-  };
-}
-
 // ---------------------------------------------------------------- world meshing (runs as build stage 500)
 // Regions of 128x128 columns (32 m). Each region -> 1 opaque mesh (terrain + voxels + static props) + 1 glass mesh.
 Object.assign(AF.world, { group: null, regions: new Map(), props: [], water: [] });   // AF.world also holds the shared clock + seed (01-core)
@@ -1014,8 +456,8 @@ AF.removeStatic = (pr) => {
   if (list) { const j = list.indexOf(pr); if (j >= 0) list.splice(j, 1); }
   const reg = AF.world.lod.get(k); if (!reg) return;
   const wasNear = reg.nearBuilt; FADE.cancel(reg); freeNear(reg); dropMesh(reg.far); reg.far = null;
-  const fg = mergeProps(reg.props, farPick); reg.farBytes = fg ? geoBytes(fg) : 0;
-  if (fg) { reg.far = regMesh(fg, AF.mat.voxel, true); reg.far.visible = !!reg.farSeen; }
+  const mf = mergeProps(reg.props, farPick), fg = mf && pack(srcOf(mf), { k }); reg.farBytes = fg ? geoBytes(fg) : 0;
+  if (fg) { reg.far = regMesh(fg, AF.mat.world, true); reg.far.visible = !!reg.farSeen; }
   if (wasNear) { buildNear(reg); if (reg.showNear) { if (reg.near) reg.near.visible = true; if (reg.nearGlass) reg.nearGlass.visible = true; } }
 };
 AF.addWater = (geo, mat) => { AF.world.water.push({ geo, mat }); };
@@ -1471,10 +913,95 @@ AF.test('voxel: resumable model and prop buffers match synchronous meshing', () 
   for (const geo of [sync, asyncGeo, merged, resumed]) geo.dispose();
   return { ok, info: 'model attributes, four rotations, indices and bounds' };
 });
+// ---- PACKED STATIC GEOMETRY (PERF.md §5b). Every world mesh (regions, clusters, merged props) is stored as one interleaved buffer of
+// 16 bytes a vertex: position 3 x int16 (1/512 m steps around the mesh's own origin, exact for every voxel size in use), aBU 2 x int16,
+// aPA = palette index + aAN. All attribute offsets and the stride are multiples of 4 (Metal and D3D take them as they are; tightly
+// packed 1- and 2-byte attributes made iOS keep a converted second copy), and every mesh shares one index buffer (0 1 2 0 2 3 …; a
+// flipped AO diagonal is stored as a rotated quad). Quads are sorted by the way they face, so a draw is a few index ranges and the
+// directions that cannot face the camera (or the sun, in the shadow maps) are never submitted: 03-cull picks them per frame.
+// userData: quads, bytes, box (world AABB), segs [{ k, s: [first quad per direction], n: [count], lo: [plane bound], box, far, off }].
+const PACK = { index: null, quads: 0 };
+const sharedIndex = (quads) => {
+  if (PACK.quads < quads) {
+    let n = Math.max(65536, PACK.quads); while (n < quads) n *= 2;
+    const a = new Uint32Array(n * 6); for (let q = 0, i = 0, v = 0; q < n; q++, v += 4) { a[i++] = v; a[i++] = v + 1; a[i++] = v + 2; a[i++] = v; a[i++] = v + 2; a[i++] = v + 3; }
+    PACK.index = new THREE.BufferAttribute(a, 1); PACK.index.onUpload(afDisposeArray); PACK.quads = n;
+  }
+  return PACK.index;
+};
+// highest opaque voxel of every column of a region (block index, -1 = none): a cell below it, inside a building's box, is indoors
+const roofTops = new Map(), DEC_R = new Uint16Array(4096);
+const roofTop = (k) => {
+  let t = roofTops.get(k); if (t) { roofTops.delete(k); roofTops.set(k, t); return t; }
+  t = new Int16Array(REG * REG).fill(-1); const OP = AF.PAL.opaque, c0 = (k >> 6) * 8, d0 = (k & 63) * 8;
+  for (let a = 0; a < 8; a++) for (let b = 0; b < 8; b++) {
+    const cx = c0 + a, cz = d0 + b; if (cx >= CX || cz >= CZ) continue; let left = 256;
+    for (let cy = CY - 1; cy >= 0 && left; cy--) {
+      const ch = W.chunks[(cx * CY + cy) * CZ + cz]; if (!ch) continue; const D = denseOf(ch, DEC_R);
+      for (let x = 0; x < 16; x++) for (let z = 0; z < 16; z++) { const o = (a * 16 + x) * REG + b * 16 + z; if (t[o] >= 0) continue; for (let y = 15; y >= 0; y--) { const c = D[(x * 16 + y) * 16 + z]; if (c && OP[c]) { t[o] = cy * 16 + y; left--; break; } } }
+    }
+  }
+  roofTops.set(k, t); if (roofTops.size > 12) roofTops.delete(roofTops.keys().next().value); return t;
+};
+const housesIn = (k) => { const x0 = X0 + (k >> 6) * REG * VS - 2, z0 = Z0 + (k & 63) * REG * VS - 2, x1 = x0 + REG * VS + 4, z1 = z0 + REG * VS + 4; return AF.buildings.filter((b) => b.box[0] < x1 && b.box[3] > x0 && b.box[2] < z1 && b.box[5] > z0); };
+const NX3 = [1, -1, 0, 0, 0, 0], NY3 = [0, 0, 1, -1, 0, 0], NZ3 = [0, 0, 0, 0, 1, -1];
+// src: { n, p, uv, pal, an, idx } (GeoBuf or merged arrays). o: k = region (bakes the indoor flag), segs = [{ k, q }] consecutive quad
+// counts (clusters), split = interior quads go to their own segment with a draw distance (props), glass = flag panes with a room behind
+function* packG(src, o = {}) {
+  const n = src.n / 4, p = src.p, uv = src.uv, pal = src.pal, an = src.an, ix = src.idx; if (!n) return null;
+  let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9;
+  for (let i = 0, e = src.n * 3; i < e; i += 3) { const x = p[i], y = p[i + 1], z = p[i + 2]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; if ((i & 65535) === 0) yield; }
+  const cx = Math.round((x0 + x1) * 2) / 4, cy = Math.round((y0 + y1) * 2) / 4, cz = Math.round((z0 + z1) * 2) / 4, half = Math.max(x1 - cx, cx - x0, y1 - cy, cy - y0, z1 - cz, cz - z0);
+  let inv = 512; while (half * inv > 32766) inv /= 2;
+  const segs = [], segOf = o.split || o.segs ? new Uint8Array(n) : null;
+  const seg = (k, far) => { const g = { k, far: far || 0, off: false, s: [0, 0, 0, 0, 0, 0], n: [0, 0, 0, 0, 0, 0], lo: [1e9, -1e9, 1e9, -1e9, 1e9, -1e9], x0: 1e9, y0: 1e9, z0: 1e9, x1: -1e9, y1: -1e9, z1: -1e9 }; segs.push(g); return g; };
+  if (o.segs) { let q = 0; for (let i = 0; i < o.segs.length; i++) { seg(o.segs[i].k); segOf.fill(i, q, q += o.segs[i].q); } } else { seg(o.k ?? -1); if (o.split) seg(o.k ?? -1, 1); }
+  // indoor flag per quad: the cell in front of the face (behind it, for a pane of glass) sits under a roof inside a building
+  const houses = o.k !== undefined ? housesIn(o.k) : null, top = houses && houses.length ? roofTop(o.k) : null, inside = top ? new Uint8Array(n) : null;
+  if (top) { const bx0 = (o.k >> 6) * REG, bz0 = (o.k & 63) * REG, sg = o.glass ? -0.2 : 0.13;
+    for (let q = 0, i = 0; q < n; q++, i += 12) {
+      const d = an[q * 4] & 7, x = (p[i] + p[i + 6]) / 2 + NX3[d] * sg, y = (p[i + 1] + p[i + 7]) / 2 + NY3[d] * sg, z = (p[i + 2] + p[i + 8]) / 2 + NZ3[d] * sg;
+      const a = Math.floor((x - X0) * INV) - bx0, b = Math.floor((z - Z0) * INV) - bz0; if (a < 0 || b < 0 || a >= REG || b >= REG || Math.floor((y - Y0) * INV) >= top[a * REG + b]) continue;
+      for (const h of houses) { const B = h.box; if (x > B[0] && x < B[3] && y > B[1] - 0.5 && y < B[4] && z > B[2] && z < B[5]) { inside[q] = 1; if (o.split) segOf[q] = 1; break; } }
+      if ((q & 4095) === 4095) yield;
+    } }
+  for (let q = 0, i = 0; q < n; q++, i += 12) {
+    const a = an[q * 4], d = a & 64 ? 2 : a & 7, g = segs[segOf ? segOf[q] : 0]; g.n[d]++;
+    for (let v = 0; v < 12; v += 3) { const x = p[i + v], y = p[i + v + 1], z = p[i + v + 2]; if (x < g.x0) g.x0 = x; if (x > g.x1) g.x1 = x; if (y < g.y0) g.y0 = y; if (y > g.y1) g.y1 = y; if (z < g.z0) g.z0 = z; if (z > g.z1) g.z1 = z; const c = d < 2 ? x : d < 4 ? y : z; if (d & 1 ? c > g.lo[d] : c < g.lo[d]) g.lo[d] = c; }
+    if ((q & 4095) === 4095) yield;
+  }
+  let at = 0; const put = []; for (const g of segs) { const w = []; for (let d = 0; d < 6; d++) { g.s[d] = w[d] = at; at += g.n[d]; } put.push(w); }
+  const D = new Int16Array(n * 32); yield;
+  for (let q = 0; q < n; q++) {
+    const b = q * 4, a = an[b], d = a & 64 ? 2 : a & 7, w = put[segOf ? segOf[q] : 0], fl = inside && inside[q] ? 128 : 0; let o2 = w[d]++ * 32;
+    const r = ix[q * 6] - b;      // 1 when the mesher flipped the diagonal: start the quad one corner later
+    for (let k = 0; k < 4; k++, o2 += 8) { const v = b + ((k + r) & 3), i = v * 3; D[o2] = Math.round((p[i] - cx) * inv); D[o2 + 1] = Math.round((p[i + 1] - cy) * inv); D[o2 + 2] = Math.round((p[i + 2] - cz) * inv); D[o2 + 4] = uv[v * 2]; D[o2 + 5] = uv[v * 2 + 1]; D[o2 + 6] = pal[v]; D[o2 + 7] = an[v] | fl; }
+    if ((q & 2047) === 2047) yield;
+  }
+  const geo = new THREE.BufferGeometry(), ib = new THREE.InterleavedBuffer(D, 8), S = 32767 / inv;
+  geo.setAttribute('position', new THREE.InterleavedBufferAttribute(ib, 3, 0, true)); geo.setAttribute('aBU', new THREE.InterleavedBufferAttribute(ib, 2, 4)); geo.setAttribute('aPA', new THREE.InterleavedBufferAttribute(ib, 2, 6));
+  geo.setIndex(sharedIndex(n)); geo.setDrawRange(0, n * 6);
+  const ex = (x1 - x0) / 2, ey = (y1 - y0) / 2, ez = (z1 - z0) / 2; geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(((x0 + x1) / 2 - cx) / S, ((y0 + y1) / 2 - cy) / S, ((z0 + z1) / 2 - cz) / S), Math.sqrt(ex * ex + ey * ey + ez * ez) / S);
+  Object.assign(geo.userData, { packed: true, quads: n, bytes: D.byteLength, S, cx, cy, cz, segs: segs.filter((g) => g.n[0] + g.n[1] + g.n[2] + g.n[3] + g.n[4] + g.n[5] > 0), box: new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1)) });
+  return geo;
+}
+const pack = (src, o) => runSync(packG(src, o));
+// merged prop arrays as a packG source
+const srcOf = (g) => {
+  const p = g.attributes.position.array, uv = g.attributes.aBU.array, pal = g.attributes.aPal.array, an = g.attributes.aAN.array, ix = g.index.array, n = p.length / 3; let quads = n % 4 === 0 && ix.length === n * 1.5;
+  for (let q = 0; quads && q < n / 4; q++) { const r = ix[q * 6] - q * 4; if (r !== 0 && r !== 1 || ix[q * 6 + 1] !== q * 4 + r + 1) quads = false; }
+  if (quads) return { n, p, uv, pal, an, idx: ix };
+  // a prop that is not built from voxel quads: every triangle becomes a quad with a doubled corner
+  const t = ix.length / 3, o = { n: t * 4, p: new Float32Array(t * 12), uv: new Float32Array(t * 8), pal: new Uint16Array(t * 4), an: new Uint8Array(t * 4), idx: new Uint32Array(t * 6) };
+  for (let i = 0; i < t; i++) { for (let k = 0; k < 4; k++) { const v = ix[i * 3 + Math.min(k, 2)], d = i * 4 + k; o.p[d * 3] = p[v * 3]; o.p[d * 3 + 1] = p[v * 3 + 1]; o.p[d * 3 + 2] = p[v * 3 + 2]; o.uv[d * 2] = uv[v * 2]; o.uv[d * 2 + 1] = uv[v * 2 + 1]; o.pal[d] = pal[v]; o.an[d] = an[v]; } o.idx[i * 6] = i * 4; }
+  AF.stats.oddProps = (AF.stats.oddProps || 0) + 1; return o;
+};
+AF.world.pack = pack;
 function afDisposeRegionArray() { if (this.array) AF.regionArrayBytesFreed = (AF.regionArrayBytesFreed || 0) + this.array.byteLength; this.array = null; }
 AF.staticUploadQueue = [];
 AF.releaseStaticGeometry = (geo) => {
   if (geo.userData.releaseStatic) return;
+  if (geo.userData.packed) { geo.userData.releaseStatic = true; geo.attributes.position.data.onUpload(afDisposeRegionArray); AF.staticUploadQueue.push(geo); return; }
   if (!geo.boundingBox) geo.computeBoundingBox();
   if (!geo.boundingSphere) geo.computeBoundingSphere();
   geo.userData.releaseStatic = true;
@@ -1484,17 +1011,26 @@ AF.releaseStaticGeometry = (geo) => {
 };
 const regMesh = (geo, mat, cast) => {
   AF.releaseStaticGeometry(geo);
-  const m = new THREE.Mesh(geo, mat); m.castShadow = cast; m.receiveShadow = true; m.matrixAutoUpdate = false; m.updateMatrix(); if (mat === AF.mat.glass) m.renderOrder = 2; AF.world.group.add(m); return m; };
+  const m = new THREE.Mesh(geo, mat), D = geo.userData, n = D.segs.length * 6; m.castShadow = cast; m.receiveShadow = true; m.matrixAutoUpdate = false; m.position.set(D.cx, D.cy, D.cz); m.scale.setScalar(D.S); m.updateMatrix(); if (mat === AF.mat.worldGlass) m.renderOrder = 2;
+  m._multiDrawStarts = new Int32Array(n); m._multiDrawCounts = new Int32Array(n); m._multiDrawCount = 0; m.userData.dirs = D.segs; AF.world.allRanges(m);
+  AF.world.group.add(m); if (AF.shadow) AF.shadow.touch(); return m; };
+// draw ranges of a packed mesh: neighbouring directions merge into one range (index offsets in bytes)
+const addRange = (m, s, n) => { const i = m._multiDrawCount; if (i && m._multiDrawStarts[i - 1] + m._multiDrawCounts[i - 1] * 4 === s * 24) { m._multiDrawCounts[i - 1] += n * 6; return; } m._multiDrawStarts[i] = s * 24; m._multiDrawCounts[i] = n * 6; m._multiDrawCount = i + 1; };
+AF.world.addRange = addRange;
+AF.world.allRanges = (m) => { m._multiDrawCount = 0; for (const g of m.userData.dirs) if (!g.off) for (let d = 0; d < 6; d++) if (g.n[d]) addRange(m, g.s[d], g.n[d]); };
+// shadow maps draw the faces turned away from the light (their front sides receive the shadow): half of the quads. Returns the triangles.
+AF.world.dirRanges = (m, L) => { m._multiDrawCount = 0; let t = 0; for (const g of m.userData.dirs) { if (g.off || g.far) continue; for (let d = 0; d < 6; d++) { const f = NX3[d] * L.x + NY3[d] * L.y + NZ3[d] * L.z; if (g.n[d] && f < 0.02) { addRange(m, g.s[d], g.n[d]); t += g.n[d] * 2; } } } return t; };
+AF.world.dirRestore = AF.world.allRanges;
 AF.test('voxel: uploaded region arrays are released', () => {
   let bad = 0;
   for (const mesh of AF.world.group.children) {
     const geo = mesh.geometry, position = geo && geo.attributes.position;
-    if (!position || position.onUploadCallback !== afDisposeRegionArray || position.array !== null) continue;
-    if (!geo.boundingSphere || !geo.boundingBox || (geo.index && geo.index.array !== null)) bad++;
+    if (!position || !geo.userData.packed || position.data.array !== null) continue;
+    if (!geo.boundingSphere || !geo.userData.box || geo.attributes.aPA.data !== position.data) bad++;
   }
   return { ok: !bad && AF.regionArrayBytesFreed > 0, info: ((AF.regionArrayBytesFreed || 0) / 1048576).toFixed(1) + ' MiB position/index arrays released; invalid bounds/index ' + bad };
 });
-const dropMesh = (m) => { if (!m) return; AF.world.group.remove(m); m.geometry.userData.memDisposed = true; m.geometry.dispose(); };
+const dropMesh = (m) => { if (!m) return; AF.world.group.remove(m); const g = m.geometry; g.userData.memDisposed = true; if (g.userData.packed) g.index = null; g.dispose(); };   // the index buffer is shared: three would delete it with the geometry
 AF.world.lod = new Map();   // key -> {cx, cz, far, near, nearGlass, props}
 AF.world.coarse = new Map(); // key -> [coarse region meshes] (shown instead of the full region beyond AF.REGION_LOD)
 AF.LOD_DIST = 110;
@@ -1505,10 +1041,8 @@ AF.FAR_LOD = 1e9;
 // while a ramp runs start together with the next ramp (shared uFadeK; at most FADE.dur late). Owners must not write .visible
 // on their LOD meshes while owner.fadeE is set. Non-voxel meshes (glass) switch when the ramp starts. ?nofade disables.
 const FADE = AF.world.fade = { on: !AF.Q.has('nofade') && !AF.SHOT && !AF.TEST, dur: 0.3, k: 1, act: [], pend: [], mats: null, swaps: 0, warmKey: '' };
-const fadeMats = () => FADE.mats || (FADE.mats = {
-  in: AF.mat.patchVoxel(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0.0 }), 'fadeIn'),
-  out: AF.mat.patchVoxel(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0.0 }), 'fadeOut'),
-});
+const fadeMats = () => FADE.mats || (FADE.mats = { in: AF.mat.patchVoxel(new AF.VoxelMaterial(), 'fadeIn'), out: AF.mat.patchVoxel(new AF.VoxelMaterial(), 'fadeOut'), inW: AF.mat.patchVoxel(new AF.VoxelMaterial(), 'world-fadeIn'), outW: AF.mat.patchVoxel(new AF.VoxelMaterial(), 'world-fadeOut') });
+const isV = (m) => m.material === AF.mat.voxel || m.material === AF.mat.world;
 const seenByCam = (m) => m.visible && (m.layers.mask & 1) !== 0 && !!m.parent;
 FADE.swap = (owner, outs, ins, done) => {
   const live = AF.ready && FADE.on && !AF.stream.loading;
@@ -1517,25 +1051,25 @@ FADE.swap = (owner, outs, ins, done) => {
   for (const m of ins) {
     if (!m) continue;
     if (!live) { m.layers.set(0); m.visible = true; continue; }
-    if (seenByCam(m) && m.material === AF.mat.voxel) continue;     // already on screen: nothing to fade in
+    if (seenByCam(m) && isV(m)) continue;     // already on screen: nothing to fade in
     m.visible = false; e.ins.push(m);                                // shown when the ramp starts
   }
   if (!live) { for (const m of e.outs) m.visible = false; if (done) done(); return; }
   owner.fadeE = e; FADE.pend.push(e); FADE.swaps++;
 };
 const fadeStart = () => {
-  const M = fadeMats(), V = AF.mat.voxel;
-  for (const m of [M.in, M.out]) { if (!!m.envMap !== !!V.envMap) m.needsUpdate = true; m.envMap = V.envMap; m.envMapIntensity = V.envMapIntensity; }
+  const M = fadeMats(), V = AF.mat.voxel, VW2 = AF.mat.world;
   const t = FADE.act; FADE.act = FADE.pend; FADE.pend = t; FADE.pend.length = 0; FADE.k = 0;
   for (const e of FADE.act) {
-    for (const m of e.outs) if (m.material === V) m.material = M.out;
-    for (const m of e.ins) { m.layers.set(0); m.visible = true; if (m.material === V) m.material = M.in; }
+    for (const m of e.outs) if (m.material === V) m.material = M.out; else if (m.material === VW2) m.material = M.outW;
+    for (const m of e.ins) { m.layers.set(0); m.visible = true; if (m.material === V) m.material = M.in; else if (m.material === VW2) m.material = M.inW; }
   }
 };
 const fadeFinish = (e) => {
   const M = fadeMats(), V = AF.mat.voxel;
-  for (const m of e.outs) { m.visible = false; if (m.material === M.out) m.material = V; }
-  for (const m of e.ins) if (m.material === M.in) m.material = V;
+  for (const m of e.outs) { m.visible = false; if (m.material === M.out) m.material = V; else if (m.material === M.outW) m.material = AF.mat.world; }
+  for (const m of e.ins) if (m.material === M.in) m.material = V; else if (m.material === M.inW) m.material = AF.mat.world;
+  if (AF.shadow) AF.shadow.touch();
   if (e.owner.fadeE === e) e.owner.fadeE = null;
   if (e.done) e.done();
 };
@@ -1556,17 +1090,12 @@ AF.onTick('lod-fade', 881, (dt) => {
   // a program variant (tier, light / shadow state, env map) compile both fade variants for receive-shadow on and off with
   // compileAsync (KHR_parallel_shader_compile: the driver compiles off the main thread) against the scene's lights
   if (!AF.ready || !FADE.on || FADE.compiling) return;
-  const vp = AF.renderer.properties.get(AF.mat.voxel).programs;
-  const key = AF.GFX.name + (AF.mat.voxel.envMap ? 'e' : '') + (vp ? vp.size : 0);
-  if (key !== FADE.warmKey) {
-    FADE.warmKey = key; const M = fadeMats(), V = AF.mat.voxel;
-    for (const m of [M.in, M.out]) { if (!!m.envMap !== !!V.envMap) m.needsUpdate = true; m.envMap = V.envMap; }
-    // the real fade meshes' vertex formats (ANGLE / D3D11 builds a variant per program and integer layout on the first draw: 01-stream
-    // first draws proxy-draw this layout ahead)
-    const g = FADE.warmGeo || (FADE.warmGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3))
-      .setAttribute('aBU', new THREE.BufferAttribute(new Int16Array(6), 2)).setAttribute('aPal', new THREE.BufferAttribute(new Uint16Array(3), 1)).setAttribute('aAN', new THREE.BufferAttribute(new Uint8Array(3), 1)));
-    const group = FADE.warmGroup || (FADE.warmGroup = []);
-    if (!group.length) for (const mat of [M.in, M.out]) for (const recv of [true, false]) { const w = new THREE.Mesh(g, mat); w.frustumCulled = false; w.receiveShadow = recv; w.castShadow = recv; group.push(w); }
+  if (FADE.warmKey !== 'done') {
+    FADE.warmKey = 'done'; const M = fadeMats(), group = FADE.warmGroup || (FADE.warmGroup = []);
+    // the real fade meshes' vertex formats (ANGLE / D3D11 builds a variant per program and integer layout on the first draw)
+    const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3)).setAttribute('aBU', new THREE.BufferAttribute(new Int16Array(6), 2)).setAttribute('aPal', new THREE.BufferAttribute(new Uint16Array(3), 1)).setAttribute('aAN', new THREE.BufferAttribute(new Uint8Array(3), 1));
+    const ib = new THREE.InterleavedBuffer(new Int16Array(24), 8), gw = new THREE.BufferGeometry().setAttribute('position', new THREE.InterleavedBufferAttribute(ib, 3, 0, true)).setAttribute('aBU', new THREE.InterleavedBufferAttribute(ib, 2, 4)).setAttribute('aPA', new THREE.InterleavedBufferAttribute(ib, 2, 6));
+    for (const [geo, mat] of [[g, M.in], [g, M.out], [gw, M.inW], [gw, M.outW]]) { const w = new THREE.Mesh(geo, mat); w.frustumCulled = false; group.push(w); }
     FADE.compiling = true;
     Promise.all(group.map((w) => AF.stream.compileAhead(w))).finally(() => { FADE.compiling = false; });
   }
@@ -1596,7 +1125,7 @@ function farStep(c) {
   const o0 = c.out.opaque.n, g0 = c.out.glass.n;
   meshTerrainRegionFar(k >> 6, k & 63, c.out.opaque, 4);
   meshVoxelRegionCoarse(k >> 6, k & 63, c.out, 4);
-  (c.ranges || (c.ranges = [])).push({ k, os: o0 * 1.5, oc: (c.out.opaque.n - o0) * 1.5, gs: g0 * 1.5, gc: (c.out.glass.n - g0) * 1.5 });
+  (c.ranges || (c.ranges = [])).push({ k, oq: (c.out.opaque.n - o0) / 4, gq: (c.out.glass.n - g0) / 4 });
   coarseCache.clear(); farCache.clear();
   if (c.i >= c.regs.length) farFinish(c);
   FS.ms += performance.now() - t;
@@ -1604,8 +1133,9 @@ function farStep(c) {
 }
 function farFinish(c) {
   const o = c.out; c.out = null; c.built = true; FS.built++;
-  if (o.opaque.n) { const m = regMesh(o.opaque.geometry(), AF.mat.voxel, true); m.userData.far = true; m.userData.cluster = c.ck; m.visible = false; c.far.push(m); c.farO = m; FS.kept++; }
-  if (o.glass.n) { const g = regMesh(o.glass.geometry(), AF.mat.glass, false); g.userData.far = true; g.visible = false; c.far.push(g); c.farG = g; }
+  const segs = (f) => c.ranges.map((r) => ({ k: r.k, q: r[f] }));
+  if (o.opaque.n) { const m = regMesh(pack(o.opaque, { segs: segs('oq') }), AF.mat.world, true); m.userData.far = true; m.userData.cluster = c.ck; m.visible = false; c.far.push(m); c.farO = m; FS.kept++; }
+  if (o.glass.n) { const g = regMesh(pack(o.glass, { segs: segs('gq') }), AF.mat.worldGlass, false); g.userData.far = true; g.visible = false; c.far.push(g); c.farG = g; }
 }
 // boot: the same build with the cells meshed on the workers (meshWorld runs several clusters at once)
 function* buildFarG(c) {
@@ -1615,7 +1145,7 @@ function* buildFarG(c) {
     const k = c.regs[c.i++], o0 = c.out.opaque.n, g0 = c.out.glass.n;
     meshTerrainRegionFar(k >> 6, k & 63, c.out.opaque, 4);
     yield* meshVoxelRegionCoarseG(k >> 6, k & 63, c.out, 4, true);
-    (c.ranges || (c.ranges = [])).push({ k, os: o0 * 1.5, oc: (c.out.opaque.n - o0) * 1.5, gs: g0 * 1.5, gc: (c.out.glass.n - g0) * 1.5 });
+    (c.ranges || (c.ranges = [])).push({ k, oq: (c.out.opaque.n - o0) / 4, gq: (c.out.glass.n - g0) / 4 });
     coarseCache.clear(); farCache.clear();
   }
   farFinish(c);
@@ -1629,8 +1159,8 @@ AF.test('voxel: far clusters (1 m, 4x4 regions) replace their regions', () => {
   if (!c) for (const x of CLS.values()) if (!x.built) { buildFar(x); if (x.far.length) { c = x; break; } }
   const f = c && c.far[0];
   const fullQ = c ? c.regs.reduce((s, k) => { const r = AF.world.regLod.get(k); return s + (r ? r.q / 4 : 0); }, 0) : 0;
-  const ok = !!f && f.material === AF.mat.voxel && f.userData.far && AF.FAR_LOD > AF.REGION_LOD && f.geometry.index.count / 6 < fullQ;
-  return { ok, info: 'cluster ' + (f ? f.geometry.index.count / 6 + ' quads vs ' + Math.round(fullQ) + ' for ' + c.regs.length + ' regions' : 'none') + ', FAR_LOD ' + AF.FAR_LOD + ', clusters ' + CLS.size + ' built ' + FS.built };
+  const ok = !!f && f.material === AF.mat.world && f.userData.far && AF.FAR_LOD > AF.REGION_LOD && f.geometry.userData.quads < fullQ;
+  return { ok, info: 'cluster ' + (f ? f.geometry.userData.quads + ' quads vs ' + Math.round(fullQ) + ' for ' + c.regs.length + ' regions' : 'none') + ', FAR_LOD ' + AF.FAR_LOD + ', clusters ' + CLS.size + ' built ' + FS.built };
 });
 AF.onTick('far-lod-build', 879, () => {
   if (!AF.ready || !AF.world.regLod) return;
@@ -1656,12 +1186,12 @@ function farSkipOf(pr) {
 }
 function farPick(pr) { return farSkipOf(pr) ? null : (AF.lodOf(pr.geo) || pr.geo); }
 function* buildNearG(reg) {
-  const g = yield* mergePropsG(reg.props, (pr) => pr.geo);
-  const gg = yield* mergePropsG(reg.props, (pr) => pr.geo.userData.glass || null);
+  const mg = yield* mergePropsG(reg.props, (pr) => pr.geo), mgg = yield* mergePropsG(reg.props, (pr) => pr.geo.userData.glass || null);
+  const g = mg ? yield* packG(srcOf(mg), { k: reg.k, split: true }) : null, gg = mgg ? yield* packG(srcOf(mgg), { k: reg.k, split: true }) : null;
   // freed / rebuilt while this ran (streamed job): drop the result
   if (reg.nearBuilt || AF.world.lod.get(reg.k) !== reg) { if (g) g.dispose(); if (gg) gg.dispose(); return; }
-  reg.near = g ? regMesh(g, AF.mat.voxel, true) : null;
-  reg.nearGlass = gg ? regMesh(gg, AF.mat.glass, false) : null;
+  reg.near = g ? regMesh(g, AF.mat.world, true) : null;
+  reg.nearGlass = gg ? regMesh(gg, AF.mat.worldGlass, false) : null;
   reg.nearBytes = (g ? geoBytes(g) : 0) + (gg ? geoBytes(gg) : 0);
   // hidden until prop-lod shows (or fades) them in
   if (reg.near) reg.near.visible = false;
@@ -1684,7 +1214,7 @@ const dropRegion = (k) => {
 };
 // full -> 0.5 m only (streaming budget): the region keeps showing its coarse copy, the full mesh is rebuilt on approach
 const demote = (k, r) => { for (const m of r.full) dropMesh(m); r.full = []; r.fullOk = false; r.bF = 0; AF.world.regions.delete(k); };
-const geoBytes = (g) => { let b = g.index.array.byteLength; for (const n in g.attributes) b += g.attributes[n].array.byteLength; return b; };
+const geoBytes = (g) => g.userData.bytes;
 AF.meshRegion = (rx, rz) => runSync(meshRegionG(rx, rz, 'both'));
 const COARSE_ON = !AF.Q.has('nocoarse');
 // mode 'both' (boot, edits): full 0.25 m + 0.5 m copy from scratch. Streaming builds only what the distance asks for: 'full' near the
@@ -1719,10 +1249,10 @@ function* meshRegionG(rx, rz, mode = 'both', par = false) {
   const keepC = wantC && (vq < 0 || (vq > 400 && nC < qF * 0.8));
   // typed-array conversion happens here: one geometry per step so a dense block never costs a streamed frame much
   STR.phase = 'convert';
-  const gO = nO ? yield* out.opaque.geometryG() : null; yield;
-  const gG = wantF && out.glass.n ? yield* out.glass.geometryG() : null; yield;
-  const gCO = keepC && nC ? yield* cout.opaque.geometryG() : null; yield;
-  const gCG = keepC && cout.glass.n ? yield* cout.glass.geometryG() : null;
+  const gO = nO ? yield* packG(out.opaque, { k }) : null; yield;
+  const gG = wantF && out.glass.n ? yield* packG(out.glass, { k, glass: true }) : null; yield;
+  const gCO = keepC && nC ? yield* packG(cout.opaque, { k }) : null; yield;
+  const gCG = keepC && cout.glass.n ? yield* packG(cout.glass, { k, glass: true }) : null;
   const props = AF.world.propsByRegion.get(k) || [];
   const mkReg = props.length && !AF.world.lod.has(k);
   let farQ = 0, fg = null;
@@ -1734,7 +1264,7 @@ function* meshRegionG(rx, rz, mode = 'both', par = false) {
       if (performance.now() - tw > 2) { yield; tw = performance.now(); }
     }
     const tf = performance.now();
-    fg = yield* mergePropsG(props, farPick);
+    const mf = yield* mergePropsG(props, farPick); fg = mf ? yield* packG(srcOf(mf), { k }) : null;
     T.far += performance.now() - tf;
   }
   // attach (no yields below)
@@ -1747,22 +1277,22 @@ function* meshRegionG(rx, rz, mode = 'both', par = false) {
   const addF = wantF && !r.fullOk, addC = wantC && !r.coarseOk;
   for (const g of [addF ? null : gO, addF ? null : gG, addC ? null : gCO, addC ? null : gCG]) if (g) g.dispose();
   if (addF) {
-    if (gO) { r.bF += geoBytes(gO); const m = regMesh(gO, AF.mat.voxel, true); m.userData.region = k; m.visible = false; r.full.push(m); }
-    if (gG) { r.bF += geoBytes(gG); const m = regMesh(gG, AF.mat.glass, false); m.visible = false; r.full.push(m); }
+    if (gO) { r.bF += geoBytes(gO); const m = regMesh(gO, AF.mat.world, true); m.userData.region = k; m.visible = false; r.full.push(m); }
+    if (gG) { r.bF += geoBytes(gG); const m = regMesh(gG, AF.mat.worldGlass, false); m.visible = false; r.full.push(m); }
     r.fullOk = true; r.vq = vq; r.qF = qF; AF.world.regions.set(k, r.full);
     if (!r.coarse.length) r.q = nO;
     if (vq <= 400) r.coarseOk = true;   // the keep rule would drop a 0.5 m copy of this region anyway
   }
   if (addC) {
-    if (gCO) { r.bC += geoBytes(gCO); const m = regMesh(gCO, AF.mat.voxel, true); m.userData.region = k; m.userData.coarse = true; m.visible = false; r.coarse.push(m); }
-    if (gCG) { r.bC += geoBytes(gCG); const m = regMesh(gCG, AF.mat.glass, false); m.userData.coarse = true; m.visible = false; r.coarse.push(m); }
+    if (gCO) { r.bC += geoBytes(gCO); const m = regMesh(gCO, AF.mat.world, true); m.userData.region = k; m.userData.coarse = true; m.visible = false; r.coarse.push(m); }
+    if (gCG) { r.bC += geoBytes(gCG); const m = regMesh(gCG, AF.mat.worldGlass, false); m.userData.coarse = true; m.visible = false; r.coarse.push(m); }
     r.coarseOk = true; r.sh = undefined;
     if (r.coarse.length) { AF.world.coarse.set(k, r.coarse); r.q = nC; } else AF.world.coarse.delete(k);
   }
   if (mkReg && AF.world.lod.has(k)) { if (fg) fg.dispose(); }
   else if (mkReg) {
-    AF.world.lod.set(k, { k, cx: r.cx, cz: r.cz, props, far: fg ? regMesh(fg, AF.mat.voxel, true) : null, farBytes: fg ? geoBytes(fg) : 0, near: null, nearGlass: null, nearBuilt: false, nearBytes: 0 });
-    if (fg) farQ = fg.attributes.position.count / 4;
+    AF.world.lod.set(k, { k, cx: r.cx, cz: r.cz, props, far: fg ? regMesh(fg, AF.mat.world, true) : null, farBytes: fg ? geoBytes(fg) : 0, near: null, nearGlass: null, nearBuilt: false, nearBytes: 0 });
+    if (fg) farQ = fg.userData.quads;
   } else if (!props.length) AF.world.lod.delete(k);
   return nO / 4 + farQ;
 }
@@ -1900,17 +1430,11 @@ AF.onTick('region-stream', 878, (dt) => {
   streamWork(AF.mode === 'cine' ? 9 : urgent ? (idle ? 3 : AF.MOBILE ? 3.5 : 5) : idle ? 0.5 : AF.MOBILE ? 2 : 3);
   if (STR.on && (STR.t += dt) > 1) { STR.t = 0; evict(); }
 });
-const HIDDEN_MAT = new THREE.MeshBasicMaterial({ visible: false });
+const segOff = (m, k, off) => { if (m) for (const g of m.userData.dirs) if (g.k === k || k < 0) g.off = off; };
 function setPartial(cl, on, RL, keepRegions) {
   cl.part = on; cl.partN = -1;
-  const O = cl.farO, G = cl.farG;
-  O.geometry.clearGroups(); if (G) G.geometry.clearGroups();
-  if (on) {
-    for (const r of cl.ranges) { if (r.oc) O.geometry.addGroup(r.os, r.oc, 0); if (G && r.gc) G.geometry.addGroup(r.gs, r.gc, 0); }
-    O.material = [AF.mat.voxel, HIDDEN_MAT]; if (G) G.material = [AF.mat.glass, HIDDEN_MAT];
-    return;
-  }
-  O.material = AF.mat.voxel; if (G) G.material = AF.mat.glass;
+  if (on) return;
+  segOff(cl.farO, -1, false); segOff(cl.farG, -1, false);
   if (keepRegions) return;
   for (const k of cl.regs) {
     const r = RL.get(k); if (!r || r.hid) continue;
@@ -1921,11 +1445,9 @@ function setPartial(cl, on, RL, keepRegions) {
 }
 function updatePartial(cl, RL) {
   cl.partN = cl.pending;
-  const O = cl.farO, G = cl.farG; let oi = 0, gi = 0;
   for (const rg of cl.ranges) {
     const r = RL.get(rg.k), ready = !!r;
-    if (rg.oc) O.geometry.groups[oi++].materialIndex = ready ? 1 : 0;
-    if (G && rg.gc) G.geometry.groups[gi++].materialIndex = ready ? 1 : 0;
+    segOff(cl.farO, rg.k, ready); segOff(cl.farG, rg.k, ready);
     if (ready && r.hid) { r.hid = false; r.lvl = -1; }
   }
 }
@@ -2023,7 +1545,7 @@ AF.onTick('prop-lod', 880, () => {
         for (const k of cl.regs) {
           const r = RL.get(k); if (!r) continue;
           r.hid = false; r.lvl = -1; r.lvl = regWant(r, c, RD, vy); r.sh = false;
-          for (const m of r.full) { if (m.material === AF.mat.voxel) m.castShadow = true; if (r.lvl === 0) INS_BUF.push(m); else m.visible = false; }
+          for (const m of r.full) { if (m.material === AF.mat.world) m.castShadow = true; if (r.lvl === 0) INS_BUF.push(m); else m.visible = false; }
           for (const m of r.coarse) { if (r.lvl === 1) INS_BUF.push(m); else { m.visible = false; m.layers.set(0); } }
         }
         FADE.swap(cl, cl.far, INS_BUF);
@@ -2036,30 +1558,17 @@ AF.onTick('prop-lod', 880, () => {
         const prev = r.lvl; r.lvl = want; r.sh = false;
         if ((prev === 0 || prev === 1) && want < 2) {
           // full <-> 0.5 m: fade the copy on screen out, the other in (the coarse copy may be a shadow stand-in on layer 1)
-          for (const m of r.full) if (m.material === AF.mat.voxel) m.castShadow = true;
+          for (const m of r.full) if (m.material === AF.mat.world) m.castShadow = true;
           FADE.swap(r, prev === 0 ? r.full : r.coarse, want === 0 ? r.full : r.coarse, () => { for (const m of r.coarse) if (!m.visible) m.layers.set(0); });
         } else {
-          for (const m of r.full) { m.visible = want === 0; if (m.material === AF.mat.voxel) m.castShadow = true; }
+          for (const m of r.full) { m.visible = want === 0; if (m.material === AF.mat.world) m.castShadow = true; }
           for (const m of r.coarse) { m.visible = want === 1; m.layers.set(0); }
-        }
-      }
-      if (r.fadeE) continue;
-      // full-detail regions away from the near shadow cascade cast through their 0.5 m copy (layer 1 = shadow pass only):
-      // a tower 60 m up the sun line still shadows the street, at a fraction of the depth-pass triangles
-      // (phones keep no 0.5 m copy: their far regions simply stop casting)
-      if (want === 0 && (r.coarse.length || AF.MOBILE)) {
-        const SN = AF.shadowNear, dx = Math.max(Math.abs(r.cx - SN.cx) - 16, 0), dz = Math.max(Math.abs(r.cz - SN.cz) - 16, 0);
-        const sh = dx * dx + dz * dz > (SN.r + 6) * (SN.r + 6);
-        if (sh !== r.sh) {
-          r.sh = sh;
-          for (const m of r.full) if (m.material === AF.mat.voxel) m.castShadow = !sh;
-          for (const m of r.coarse) { m.visible = sh && m.castShadow; m.layers.set(sh ? 1 : 0); }
         }
       }
     }
   }
   // near props are built by the stream scheduler (streamWork, 'props' jobs); ?shot / ?test build them on the spot
-  const sync = AF.SHOT || AF.TEST, SN = AF.shadowNear, PC = AF.PROP_CULL || 900;
+  const sync = AF.SHOT || AF.TEST, PC = AF.PROP_CULL || 900;
   const LODM = AF.world.lod;
   for (const k of LODM.keys()) {   // keys(), not entries(): destructuring [k, r] allocated an array per region per frame
     const r = LODM.get(k);
@@ -2083,11 +1592,7 @@ AF.onTick('prop-lod', 880, () => {
     if (r.fadeE) continue;
     if (r.near) r.near.visible = showNear;
     if (r.nearGlass) r.nearGlass.visible = showNear;
-    // full-detail props cast only right around the shadow focus; further out their LOD copy casts instead (shadow pass only, layer 1)
-    const proxy = AF.shadowQ !== 'off' && showNear && !!r.far && (r.cx - SN.cx) * (r.cx - SN.cx) + (r.cz - SN.cz) * (r.cz - SN.cz) > 26 * 26;
-    if (r.near && r.near.castShadow === proxy) r.near.castShadow = !proxy;
-    if (r.far) { r.far.visible = showNear ? proxy : farSeen; r.far.layers.set(showNear ? 1 : 0); }
-    if (AF.MOBILE && r.far) r.far.castShadow = Math.hypot(r.cx - SN.cx, r.cz - SN.cz) < SN.r + 24;
+    if (r.far) r.far.visible = farSeen;
   }
 });
 // PERF.md §4/§5 guard: whatever the camera does, each region shows exactly one copy (full, 0.5 m or its cluster's 1 m slice)
@@ -2095,7 +1600,7 @@ AF.test('voxel: one LOD copy per region on screen', () => {
   const RL = AF.world.regLod; if (!RL) return { ok: false, info: 'no region LOD table' };
   const prev = AF.mode, P = { x: 0, y: 0, z: 0 };
   AF.modes._lodtest = { enter() {}, exit() {}, update() { AF.camera.position.set(P.x, P.y, P.z); AF.camTarget.set(P.x + 40, 0, P.z - 40); AF.camera.lookAt(AF.camTarget); } };
-  const on = (m) => m.visible && (m.layers.mask & 1) && m.material !== AF.mat.glass && !!m.parent;
+  const on = (m) => m.visible && (m.layers.mask & 1) && m.material !== AF.mat.worldGlass && !!m.parent;
   let bad = 0, checked = 0;
   try {
     AF.setMode('_lodtest');

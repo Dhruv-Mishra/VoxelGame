@@ -60,14 +60,7 @@ try {
     return Promise.resolve();
   };
   const compileScene = () => {
-    const pool = AF.atmos?.pool;
-    const jobs = [compile()];
-    if (pool?.length) {
-      const v = pool[0].visible;
-      for (const l of pool) l.visible = !v;
-      try { jobs.push(compile()); } finally { for (const l of pool) l.visible = v; }
-    }
-    return jobs;
+    return [compile()];
   };
   ST.warm = async () => {
     const R = AF.renderer, t0 = performance.now(), P = AF.post;
@@ -113,7 +106,7 @@ try {
   // Both light variants (the night pool shown / hidden changes every program) are compiled: a fade or a park mesh first drawn
   // after dusk otherwise linked its program synchronously (100-200 ms on ANGLE / D3D11).
   ST.compileAhead = (root) => {
-    const R = AF.renderer, P = AF.post, prev = R.getRenderTarget(), pool = (AF.atmos && AF.atmos.pool) || [], jobs = [];
+    const R = AF.renderer, P = AF.post, prev = R.getRenderTarget(), jobs = [];
     const once = () => {
       if (R.compileAsync) { jobs.push(R.compileAsync(root, AF.camera, AF.scene).catch((e) => AF.warnOnce('compile ahead', e))); return; }
       R.compile(root, AF.camera, AF.scene);
@@ -121,7 +114,6 @@ try {
     try {
       R.setRenderTarget(P && P.enabled && P.sceneRT ? P.sceneRT : null);
       once();
-      if (pool.length) { const v = pool[0].visible; for (const l of pool) l.visible = !v; try { once(); } finally { for (const l of pool) l.visible = v; } }
     } catch (e) { AF.warnOnce('compile ahead', e); }
     finally { R.setRenderTarget(prev); }
     let fd = []; try { fd = collect(root, fd); } catch (e) { AF.warnOnce('first draws', e); }
@@ -153,7 +145,7 @@ try {
     for (const k in g.attributes) {
       const a = g.attributes[k], arr = a && (a.isInterleavedBufferAttribute ? a.data.array : a.array); if (!arr) return null;
       const t = arr.constructor.name; if (INTS.test(t)) int = true;
-      s += k + ':' + t + a.itemSize + (a.normalized ? 'n' : '') + ','; d.push([k, arr.constructor, a.itemSize, a.normalized]);
+      const st = a.isInterleavedBufferAttribute ? a.data.stride : 0, of = st ? a.offset : 0; s += k + ':' + t + a.itemSize + (a.normalized ? 'n' : '') + (st ? '@' + of + '/' + st : '') + ','; d.push([k, arr.constructor, a.itemSize, a.normalized, st, of]);
     }
     L = { n: g.attributes, s, int, d }; layouts.set(g, L); return L;
   };
@@ -180,14 +172,14 @@ try {
   const WHITE = new THREE.Color(1, 1, 1);
   const firstUse = () => { for (const pr of AF.renderer.info.programs) if (pr.isReady()) pr.getUniforms(); };
   const drawProxies = (fd, which = 0) => {
-    const R = AF.renderer, S = AF.scene, cam = AF.camera, P = AF.post, pool = (AF.atmos && AF.atmos.pool) || [], np = R.info.programs.length;
+    const R = AF.renderer, S = AF.scene, cam = AF.camera, P = AF.post, np = R.info.programs.length;
     firstUse();
-    if (which === 2 && !pool.length) return;
+    if (which === 2) return;
     const geos = new Map(), made = [], lights = [], mask = cam.layers.mask, prevRT = R.getRenderTarget(), SM = R.shadowMap, su = SM.needsUpdate, sa = SM.autoUpdate, ac = R.autoClear;
     try {
       for (const e of fd) {
         let pg = geos.get(e.L.s);
-        if (!pg) { pg = new THREE.BufferGeometry(); for (const [k, C, n, nm] of e.L.d) pg.setAttribute(k, new THREE.BufferAttribute(new C(3 * n), n, nm)); geos.set(e.L.s, pg); }
+        if (!pg) { pg = new THREE.BufferGeometry(); let ib = null; for (const [k, C, n, nm, st, of] of e.L.d) pg.setAttribute(k, st ? new THREE.InterleavedBufferAttribute(ib || (ib = new THREE.InterleavedBuffer(new C(3 * st), st)), n, of, nm) : new THREE.BufferAttribute(new C(3 * n), n, nm)); geos.set(e.L.s, pg); }
         const p = e.kind === 'p' ? new THREE.Points(pg, e.m) : e.kind === 'm' ? new THREE.Mesh(pg, e.m) : new THREE.InstancedMesh(pg, e.m, 1);
         if (e.kind === 'c') p.setColorAt(0, WHITE);
         p.frustumCulled = false; p.receiveShadow = e.recv; p.castShadow = false; p.layers.set(FD.layer); p.name = 'af-first-draw';
@@ -196,8 +188,7 @@ try {
       S.traverse((o) => { if (o.isLight && o.layers.test(cam.layers) && !o.layers.isEnabled(FD.layer)) { o.layers.enable(FD.layer); lights.push(o); } });
       cam.layers.set(FD.layer); R.autoClear = false; SM.needsUpdate = false; SM.autoUpdate = false;
       R.setRenderTarget(P && P.enabled && P.sceneRT ? P.sceneRT : null);
-      if (which !== 2) R.render(S, cam);
-      if (which !== 1 && pool.length) { const v = pool[0].visible; for (const l of pool) l.visible = !v; try { R.render(S, cam); } finally { for (const l of pool) l.visible = v; } }
+      R.render(S, cam);
     } finally {
       cam.layers.mask = mask; R.autoClear = ac; SM.needsUpdate = su; SM.autoUpdate = sa; R.setRenderTarget(prevRT);
       for (const l of lights) l.layers.disable(FD.layer);
@@ -233,12 +224,11 @@ try {
     if (!gpuDone()) return;
     const job = FD.queue[0];
     if (!job.fd.length) { FD.queue.shift(); runJob(job, true); return; }
-    const pool = (AF.atmos && AF.atmos.pool) || [];
     try {
-      drawProxies([job.fd[job.i]], job.alt ? 2 : 1);
+      drawProxies([job.fd[job.i]], 1);
       const gl = AF.renderer.getContext(); if (gl.fenceSync) fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     } catch (e) { AF.warnOnce('first draws', e); }
-    if (!job.alt && pool.length) job.alt = true; else { job.alt = false; job.i++; }
+    job.i++;
     if (job.i >= job.fd.length) { FD.queue.shift(); job.done = true; job.resolve(); }
   });
   // boot: the 'preloaded' listeners compile late objects (FX, tracers, jets, fades, markers); their first draws finish behind the loader
