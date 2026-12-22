@@ -69,14 +69,15 @@ const COUNT = process.argv.includes('--four') ? 4 : 2;
         await guest.evaluate(() => AF.heist.dbg.grip(1));
         await until(async () => await host.evaluate(() => !!AF.heist.got.gate), 5000, 'gate');
         out.keys = one;
-      } else if (h.id === 'wheels') await host.evaluate(() => { AF.heist.dbg.wheels(); AF.heist.dbg.skip(); });
+      } else if (h.id === 'park') await host.evaluate(() => AF.heist.dbg.wheels());
       else if (h.id === 'cash') await host.evaluate(() => { for (let k = 0; k < 4; k++) AF.heist.dbg.bag(k); });
       else if (h.id === 'hack') await guest.evaluate(() => AF.heist.dbg.setGot('hacked'));
       else if (h.id === 'escape') await host.evaluate(() => { AF.heist.dbg.openExit(); AF.heist.dbg.skip(); });
       else if (n % 2 && !HOSTONLY[i]) await guest.evaluate((k) => AF.net.send('heist', { op: 'done', i: k }, 0), i);
       else await host.evaluate(() => AF.heist.dbg.skip());
       await skipCuts();
-      await until(async () => { const a = await st(host), c = await st(guest); return (!a.on && !c.on) || (a.i === c.i && a.i !== i); }, 15000, 'advance from ' + i);
+      // a scene may start late (a client far away joins it behind the travel veil): keep skipping until the whole crew has moved on
+      await until(async () => { const a = await st(host), c = await st(guest); if ((!a.on && !c.on) || (a.i === c.i && a.i !== i)) return true; await skipCuts(); return false; }, 30000, 'advance from ' + i);
       await skipCuts();
     }
     const states = await Promise.all(crew.map(st));
