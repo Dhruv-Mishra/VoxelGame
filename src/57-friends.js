@@ -147,7 +147,7 @@ try {
           if (n.pose === 'stand' && d2 < 12) n.yaw += AF.angDiff(n.yaw, want) * (1 - Math.exp(-dt * 3));
           look = AF.clamp(AF.angDiff(n.yaw, want), -1.1, 1.1);
           // a greeting bubble when you come close (once in a while)
-          if (d2 < 20 && AF.clock.t - n.greetT > 30 && !(AF.ui && AF.ui.dialogueOpen && AF.ui.dialogueOpen())) {
+          if (d2 < 20 && AF.mode !== 'cutscene' && AF.clock.t - n.greetT > 30 && !(AF.ui && AF.ui.dialogueOpen && AF.ui.dialogueOpen())) {
             n.greetT = n.waveT = AF.clock.t; const g = N.linesFor(n).greet;
             AF.emit('bubble', { who: n, name: n.name, text: fill(g[Math.floor(Math.random() * g.length)]), dur: 3.6 });
           }
@@ -156,7 +156,7 @@ try {
       n.st.lookYaw = look == null ? null : AF.lerp(n.st.lookYaw ?? 0, look, 1 - Math.exp(-dt * 5));
       n.root.rotation.y = n.yaw;
       // hands: a wave with the greeting, open palms while they talk to you
-      const G = n.st.gesture, talking = N.cur === n && !!(AF.ui && AF.ui.dialogueOpen && AF.ui.dialogueOpen()), wave = AF.clock.t - (n.waveT ?? -9) < 2.2, id = talking ? 'talk' : 'wave';
+      const G = n.st.gesture, cut = AF.mode === 'cutscene', talking = cut ? AF.mission.cut.speaker === n : N.cur === n && !!(AF.ui && AF.ui.dialogueOpen && AF.ui.dialogueOpen()), wave = !cut && AF.clock.t - (n.waveT ?? -9) < 2.2, id = talking ? (cut ? 'tell' : 'talk') : 'wave';
       if (G.id !== id && (n.st.gK || 0) < 0.05) G.id = id; G.on = (talking || wave) && G.id === id && !n.walk;
       // n.walk: a story NPC led along a path by its mission (81-heist moves n.x/z/yaw and sets the speed) walks instead of standing
       if (n.visual) AF.avatar.animate(n.parts, n.st, dt, n.walk || 0, true);

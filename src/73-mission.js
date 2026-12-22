@@ -326,14 +326,10 @@ try {
       sh.fx = { cam: C1.slice(), cam2: to }; CUT.fixed++; return;
     }
   };
-  // speech: a small nod and a talking hand, over whatever pose the body has (runs after the NPCs' own animation)
-  const gesture = () => {
+  const pose = () => {
     // an unarmed scene: hands empty and down, whatever stance the fists or a gun had (77 poses the arms after the mode's update)
     if (CUT.bare) { const h = AF.combat && AF.combat.held, q = AF.player.parts; if (h) h.visible = false; if (q && q.armL) { q.armL.rotation.set(0.03, 0, -0.08); q.armR.rotation.set(0.03, 0, 0.08); if (q.chest) q.chest.rotation.set(0, 0, 0); } }
-    const sh = CUT.on && CUT.shots && CUT.shots[CUT.i], w = sh && (sh.who || (sh.cont && CUT.who)); if (!w || !w.parts || !LINE.on) return;
-    const P = w.parts, t = LINE.t, k = Math.min(1, t * 3) * Math.min(1, Math.max(0, LINE.len - t) * 3);
-    if (P.head) { P.head.rotation.x += Math.sin(t * 5.3) * 0.045 * k; P.head.rotation.z = Math.sin(t * 1.7) * 0.035 * k; }
-    if (P.armR && !P.sitting) { P.armR.rotation.x -= (0.5 + 0.3 * Math.sin(t * 2.3)) * k * Math.max(0, Math.sin(t * 0.9 + 0.6)); P.armR.rotation.z += 0.12 * k; }
+    const sh = CUT.shots[CUT.i]; CUT.speaker = LINE.on && sh ? sh.who || (sh.cont && CUT.who) || null : null;   // 57 poses whoever it is
   };
   CUT.play = (o) => {
     if (AF.TEST || !o || !o.shots || !o.shots.length || !AF.player) { if (o && o.onEnd && !AF.TEST) o.onEnd(false); return false; }
@@ -371,7 +367,7 @@ try {
       if (CUT.bare && AF.combat && AF.combat.held) AF.combat.held.visible = true; CUT.bare = false;
       if (CUT.focus && AF.stream && AF.stream.focus === CUT.focus) AF.stream.focus = null; CUT.focus = null;
       if (AF.audio && AF.audio.stopVoice) AF.audio.stopVoice();
-      CUT.o = CUT.shots = CUT.who = null;
+      CUT.o = CUT.shots = CUT.who = CUT.speaker = null;
       const cam = AF.camera;
       if (cam.fov !== 50) { cam.fov = 50; cam.updateProjectionMatrix(); }
       if (AF.input.requestLock) setTimeout(() => { if (AF.mode === 'walk' && !AF.ui.modalOpen()) AF.input.requestLock(); }, 0);
@@ -509,7 +505,7 @@ try {
   let mapT = 0;
   AF.onTick('mission', 948, (dt, t) => {
     if (shardT > 0 && (shardT -= dt) <= 0) shardEl.classList.remove('on');
-    if (CUT.on) gesture(); else if (fadeOutT > 0) { fadeOutT -= dt; fadeTo(fadeOutT / (CUT.fadeS || 0.3)); }
+    if (CUT.on) pose(); else if (fadeOutT > 0) { fadeOutT -= dt; fadeTo(fadeOutT / (CUT.fadeS || 0.3)); }
     if (!M.blips.size) { gpsTick(dt); if (MK.mesh && MK.mesh.visible) { MK.mesh.visible = false; MK.mesh.count = 0; MK.n = 0; } if (edgeEl.style.display !== 'none' || distEl.style.display !== 'none') indicator(); return; }
     markers(t); indicator(); gpsTick(dt);
     // moving blips (a crewmate's plane, a pet store guide) redraw the minimap at 4 Hz once they've moved a metre

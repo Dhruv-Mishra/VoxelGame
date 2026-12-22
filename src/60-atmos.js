@@ -315,6 +315,7 @@ try {
         U.uAmb.value[i < 2 ? i : i + 2].set((sr * 0.34 + tmpC2.r * k * 0.8 + br + ar) * ip, (sg * 0.34 + tmpC2.g * k * 0.8 + bg + ag) * ip, (sb * 0.34 + tmpC2.b * k * 0.8 + bb + ab) * ip);
       }
       U.uAmbIn.value.set(lerp(0.235, 0.19, n) + 0.05 * day * sr, lerp(0.21, 0.145, n) + 0.05 * day * sg, lerp(0.18, 0.1, n) + 0.05 * day * sb);
+      if (A.roomK !== 1) U.uAmbIn.value.multiplyScalar(lerp(1, A.roomK, ind));
       const B = A.indoorBox; U.uIndoor.value.set(B ? ind : 0, B ? B[1] - 0.5 : 0, B ? B[4] : 0, 0); if (B) U.uIndoorBox.value.set(B[0], B[2], B[3], B[5]);
       if (AF.skyMaps) AF.skyMaps.ground.setRGB(U.uAmb.value[2].x * 0.3 + sun.color.r * b0 * 0.35, U.uAmb.value[2].y * 0.29 + sun.color.g * b0 * 0.33, U.uAmb.value[2].z * 0.27 + sun.color.b * b0 * 0.3);
     }
@@ -804,6 +805,9 @@ try {
   let frameN = 0;
   // interior detection: inside a registered building box with a roof overhead, or boxed in by solid voxels
   const solidVox = (x, y, z) => { const c = W.getM(x, y, z); return c && AF.PAL.solid[c] && AF.PAL.opaque[c]; };
+  // rooms that are not city voxels (the liner, the desert depot, the smugglers' tunnels): fn(x, y, z) -> [x0, y0, z0, x1, y1, z1, level] | null, pushed to AF.rooms
+  A.roomK = 1;
+  A.roomAt = (x, y, z) => { for (const f of AF.rooms || []) { const b = f(x, y, z); if (b) return b; } return null; };
   A.probeIndoor = (x, y, z) => {
     let roof = false;
     for (let yy = y + 0.6; yy < y + 14; yy += 0.5) if (solidVox(x, yy, z)) { roof = true; break; }
@@ -829,7 +833,7 @@ try {
     lPM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); lFr.setFromProjectionMatrix(lPM);
     for (let i = 0; i < L.length; i++) {
       const l = L[i];
-      if (l.enabled === false || (grid && grid.has(l.kind))) continue;
+      if (l.enabled === false || (grid && l.night !== false && grid.has(l.kind))) continue;   // lamps that burn day and night (tunnels) stay per pixel
       const interior = l.kind === 'interior';
       let k = interior ? Math.max(nightK, ind) : nightK;
       if (l.night === false && !interior) k = 1;
@@ -1011,7 +1015,7 @@ try {
     frameN++;
     const cam = AF.camera; camP.copy(cam.position);
     // interior probe
-    if (frameN % 6 === 1) { A.indoorTarget = A.probeIndoor(camP.x, camP.y, camP.z); if (A.indoorTarget) { const b = AF.buildingAt(camP.x, camP.y, camP.z); A.indoorBox = b ? b.box : null; } }
+    if (frameN % 6 === 1) { const q = A.roomAt(camP.x, camP.y, camP.z); A.indoorTarget = q ? 1 : A.probeIndoor(camP.x, camP.y, camP.z); if (A.indoorTarget) { const b = q ? null : AF.buildingAt(camP.x, camP.y, camP.z); A.indoorBox = q || (b ? b.box : null); A.roomK = q ? q[6] || 1 : 1; } }
     const rate = dt > 0 ? 1 - Math.exp(-dt * 3.0) : 0;
     A.indoor += (A.indoorTarget - A.indoor) * (AF.SHOT && dt > 0 ? Math.max(rate, 0.5) : rate);
     if (Math.abs(A.indoor - A.indoorTarget) < 0.002) A.indoor = A.indoorTarget;

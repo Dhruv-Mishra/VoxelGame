@@ -92,7 +92,7 @@ try {
     if (night <= 0.02 && LG.n) return;
     const cp = AF.camera.position, sync = AF.SHOT || AF.TEST || AF.stream.loading > 0;
     if (!LG.job && (!LG.n || Math.max(Math.abs(cp.x - LG.x), Math.abs(cp.z - LG.z)) > SIZE / 8)) {
-      if (!cand || cand.src !== AF.lights.length) { cand = AF.lights.filter((l) => KINDS.has(l.kind)); cand.src = AF.lights.length; }
+      if (!cand || cand.src !== AF.lights.length) { cand = AF.lights.filter((l) => l.night !== false && KINDS.has(l.kind)); cand.src = AF.lights.length; }
       LG.x = cp.x; LG.z = cp.z; const x0 = Math.round((cp.x - SIZE / 2) / CELL) * CELL, z0 = Math.round((cp.z - SIZE / 2) / CELL) * CELL;
       sum.fill(0); LG.job = { x0, z0, i: 0, row: 0, list: cand.filter((l) => l.enabled !== false && l.x > x0 - 21 && l.x < x0 + SIZE + 21 && l.z > z0 - 21 && l.z < z0 + SIZE + 21) };
     }

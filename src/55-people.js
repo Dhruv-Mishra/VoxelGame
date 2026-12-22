@@ -299,7 +299,7 @@ try {
   }
   // what a figure in this look wears (cached: everybody in the same clothes shares one batch)
   const OUTFITS = new Map();
-  K.outfit = (L, keep) => { const key = JSON.stringify(L, (k, v) => noKey.has(k) ? undefined : v); let o = OUTFITS.get(key); if (!o) OUTFITS.set(key, o = RG.outfit(L, PM[L.plan], RG.look(key, () => kitGeo(L), { keep }))); return o; };
+  K.outfit = (L, keep) => { if (!PLANS[L.plan]) { AF.warnOnce('look without a body plan', JSON.stringify(L).slice(0, 120)); L = Object.assign(makeLook('traveler', 'm', 'adult', AF.rng(7)), L, { plan: 'man' }); } const key = JSON.stringify(L, (k, v) => noKey.has(k) ? undefined : v); let o = OUTFITS.get(key); if (!o) OUTFITS.set(key, o = RG.outfit(L, PM[L.plan], RG.look(key, () => kitGeo(L), { keep }))); return o; };
   K.figure = (L) => new RG.Fig(K.outfit(L));
   // hands to points of torso space (x = to the left, y from the shoulders, z forward; metres): the one way every pose below places them
   const hR = (f, x, y, z) => RG.arm(f.P, f.M, true, x, f.M.sh + y, z, -0.65, -0.75, -0.15), hL = (f, x, y, z) => RG.arm(f.P, f.M, false, x, f.M.sh + y, z, 0.65, -0.75, -0.15);
