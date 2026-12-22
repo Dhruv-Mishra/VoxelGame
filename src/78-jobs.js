@@ -149,10 +149,10 @@ try {
   // food: eaten on the spot while you're hurt, otherwise it goes in the bag (76-inventory) for later
   const eat = (name, price, heal) => {
     const hurt = AF.health.v < AF.health.max, INV = AF.inv, full = !!INV && INV.count(INV.slug(name)) >= 9;
-    return { name, desc: '+' + heal + ' health \u00b7 ' + (hurt || !INV ? 'eat it now' : full ? 'your bag is full of these' : 'into your bag'), price, off: !hurt && (!INV || full),
+    return { name, icon: heal >= 100 ? 'aid' : /coffee|lemon/i.test(name) ? 'drink' : 'food', desc: '+' + heal + ' health \u00b7 ' + (hurt || !INV ? 'eat it now' : full ? 'your bag is full of these' : 'into your bag'), price, off: !hurt && (!INV || full),
       act: () => AF.shop.buy(price, name, () => {
         if (hurt || !INV) { AF.health.heal(heal); toast('Mm \u2014 ' + name.toLowerCase() + '. +' + heal + ' health.'); }
-        else { INV.add({ name, heal }); toast({ text: name + ' is in your bag \u2014 ' + (AF.touch ? 'open it under •••' : 'press I') + ' to eat it later.', kind: 'inv', icon: 'inv' }); }
+        else { INV.add({ name, heal }); toast({ text: name + ' is in your bag \u2014 ' + (AF.touch ? 'open it from the dots' : 'press I') + ' to eat it later.', kind: 'inv', icon: 'inv' }); }
       }) };
   };
   const foodShop = (title, menu) => () => sheet(title, 'Food & first aid', () => menu.map((f) => eat(...f)));
@@ -160,8 +160,8 @@ try {
   const gunShop = (title) => () => sheet(title, 'Firearms & ammunition \u2014 keep it legal, friend', (tab) => {
     const GN = AF.GUNS; return Object.keys(GN).map((id) => {
       const g = GN[id];
-      if (!tab) return { name: g.name, desc: S.guns[id] ? 'Owned' : g.rocket ? (g.rocket[5] ? 'Rocket launcher \u2014 locks onto jets, the autogyro and cars' : 'Rocket launcher \u2014 straight shots, big blast') + ' \u00b7 includes ' + g.pack + ' rockets' : g.mag + '-round, ' + (g.auto ? 'automatic' : g.pellets > 1 ? 'buckshot' : 'single shot') + (g.scope ? ', silenced, scoped' : '') + ' \u00b7 includes ' + g.pack + ' rounds', price: g.price, tag: S.guns[id] ? 'Owned' : null, off: !!S.guns[id], act: () => AF.shop.buy(g.price, g.name, () => { AF.combat.give(id); toast('The ' + g.name + ' is yours. Wheel or 1\u20135 to draw it.'); }) };
-      return { name: g.name + (g.rocket ? ' rockets \u00d7' : ' ammo \u00d7') + g.pack, desc: S.guns[id] ? (S.ammo[id] || 0) + ' spare' : 'Buy the ' + (g.rocket ? 'launcher' : 'gun') + ' first', price: g.packPrice, off: !S.guns[id], act: () => AF.shop.buy(g.packPrice, 'ammo', () => { S.ammo[id] = (S.ammo[id] || 0) + g.pack; }) };
+      if (!tab) return { name: g.name, icon: 'gun', desc: S.guns[id] ? 'Owned' : g.rocket ? (g.rocket[5] ? 'Rocket launcher \u2014 locks onto jets, the autogyro and cars' : 'Rocket launcher \u2014 straight shots, big blast') + ' \u00b7 includes ' + g.pack + ' rockets' : g.mag + '-round, ' + (g.auto ? 'automatic' : g.pellets > 1 ? 'buckshot' : 'single shot') + (g.scope ? ', silenced, scoped' : '') + ' \u00b7 includes ' + g.pack + ' rounds', price: g.price, tag: S.guns[id] ? 'Owned' : null, off: !!S.guns[id], act: () => AF.shop.buy(g.price, g.name, () => { AF.combat.give(id); toast('The ' + g.name + ' is yours. Wheel or 1\u20135 to draw it.'); }) };
+      return { icon: 'fire', name: g.name + (g.rocket ? ' rockets \u00d7' : ' ammo \u00d7') + g.pack, desc: S.guns[id] ? (S.ammo[id] || 0) + ' spare' : 'Buy the ' + (g.rocket ? 'launcher' : 'gun') + ' first', price: g.packPrice, off: !S.guns[id], act: () => AF.shop.buy(g.packPrice, 'ammo', () => { S.ammo[id] = (S.ammo[id] || 0) + g.pack; }) };
     });
   }, ['Firearms', 'Ammunition']);
   // clothes: styles are bought at an outfitter (AF.save.wear) and worn free at the home wardrobe; colours are always free
@@ -185,26 +185,27 @@ try {
     else if (slot === 'glasses') { if (id === 'on') L.glasses = base().glasses ?? 0x2a2a2e; else delete L.glasses; }
     else if (id === 'none') delete L[slot]; else { L[slot] = id; if (slot === 'hat' && L.hatCol == null) L.hatCol = 0x2d4270; }
   });
+  const ICONS = { top: 'shirt', bottom: 'trousers', hat: 'hat', extra: 'star', glasses: 'view' };
   const TABS = [['top', 'Tops'], ['bottom', 'Bottoms'], ['hat', 'Hats'], ['extra', 'Extras'], ['glasses', 'Glasses']];
   const outfitter = (title) => () => sheet(title, 'New styles \u2014 wear them any time at your wardrobe', (tab) => {
     const slot = TABS[tab][0], L = myLook();
     return WEAR[slot].filter(([id]) => id !== 'none').map(([id, name, price]) => {
       const have = owns(slot, id), on = cur(slot, L) === id;
-      return { name, desc: on ? 'Wearing' : have ? 'Owned \u2014 tap to wear' : 'Buy and wear', price, tag: on ? 'Wearing' : have ? 'Owned' : null,
+      return { name, icon: ICONS[slot], desc: on || have ? '' : 'Buy and wear', price, tag: on ? 'Wearing' : have ? 'Owned' : null,
         act: () => { if (have) putOn(slot, id); else AF.shop.buy(price, name, () => { S.wear.push(slot + ':' + id); putOn(slot, id); }); } };
     });
-  }, TABS.map((t) => t[1]));
+  }, TABS.map((t) => ({ name: t[1], icon: ICONS[t[0]] })));
   const PAINT = [['top', 'Top'], ['top2', 'Top trim'], ['bottom', 'Bottoms'], ['hatCol', 'Hat'], ['shoe', 'Shoes']];
   const wardrobe = () => sheet('Wardrobe', 'Your clothes \u2014 colours are free', (tab) => {
     const L = myLook();
     if (tab === TABS.length) return PAINT.flatMap(([k, name]) => COLS.map((col, i) => ({ name: i ? '' : name, sw: hex(col), tag: ' ', act: () => wear((Q) => { if (k === 'top') Q.top.col = col; else if (k === 'top2') { Q.top.col2 = col; if (Q.top.print != null) Q.top.print = col; } else if (k === 'bottom') Q.bottom.col = col; else Q[k] = col; }) })));
     const slot = TABS[tab][0];
     // the pilot's uniform kept from the Harbour Trust Job: Westgate's crew gate opens for it (47 AF.airside)
-    const pilot = tab === 0 && S.wear.includes('uniform:pilot') && AF.heistSets && AF.heistSets.uniform ? [{ name: 'Pilot\u2019s uniform', desc: 'Opens Westgate\u2019s crew gate', tag: L.uniform === 'pilot' ? 'Wearing' : 'Wear', off: L.uniform === 'pilot',
+    const pilot = tab === 0 && S.wear.includes('uniform:pilot') && AF.heistSets && AF.heistSets.uniform ? [{ name: 'Pilot\u2019s uniform', icon: 'plane', desc: 'Opens Westgate\u2019s crew gate', tag: L.uniform === 'pilot' ? 'Wearing' : 'Wear', off: L.uniform === 'pilot',
       act: () => wear((Q) => { const U = AF.heistSets.uniform(Q, 'pilot'); for (const k of Object.keys(Q)) delete Q[k]; Object.assign(Q, U); }) }] : [];
-    return pilot.concat(WEAR[slot].map(([id, name]) => { const on = cur(slot, L) === id, have = owns(slot, id); return { name, desc: have ? '' : 'Buy it at an outfitter', tag: on ? 'Wearing' : have ? 'Wear' : 'Locked', off: !have || on, act: () => putOn(slot, id) }; }))
-      .concat(tab === 0 ? [{ name: 'Original outfit', desc: 'Back to your usual look', tag: 'Reset', act: () => { delete S.looks[AF.friends.current.id]; AF.player.setLook(base()); AF.saveSoon(); } }] : []);
-  }, TABS.map((t) => t[1]).concat('Colours'));
+    return pilot.concat(WEAR[slot].map(([id, name]) => { const on = cur(slot, L) === id, have = owns(slot, id); return { name, icon: ICONS[slot], desc: have ? '' : 'Buy it at an outfitter', tag: on ? 'Wearing' : have ? 'Wear' : 'Locked', off: !have || on, act: () => putOn(slot, id) }; }))
+      .concat(tab === 0 ? [{ name: 'Original outfit', icon: 'reload', desc: 'Back to your usual look', tag: 'Reset', act: () => { delete S.looks[AF.friends.current.id]; AF.player.setLook(base()); AF.saveSoon(); } }] : []);
+  }, TABS.map((t) => ({ name: t[1], icon: ICONS[t[0]] })).concat({ name: 'Colours', icon: 'paint' }));
 
   // ---------------------------------------------------------------- garages: Body Works (+ fuel stations) and the Motor Exchange
   const VALUE = (T) => T.lux ? 4200 : T.cab ? 1100 : T.kind === 'van' ? 1600 : T.kind === 'bike' ? 800 : T.kind === 'car' && T.id !== 'police' ? 1400 : 0;
@@ -212,8 +213,8 @@ try {
   const bodyWorks = (name) => (car) => sheet(name, car.name + ' \u00b7 condition ' + Math.round(Math.max(0, car.hp ?? G.vehHp)) + '%', () => {
     const hp = car.hp ?? G.vehHp, fix = Math.round(G.price.repairBase + (G.vehHp - hp) * G.price.repairK), paints = car.type.paints.length;
     return [
-      { name: 'Repair', desc: hp >= G.vehHp ? 'Running like new' : 'Panels, glass and engine', price: fix, off: hp >= G.vehHp, act: () => AF.shop.buy(fix, 'the repair', () => { car.hp = G.vehHp; car.dmg = 0; AF.emit('toast', 'Good as new.'); }) },
-      { name: paints > 1 ? 'Respray' : 'Respray (factory colour)', desc: AF.combat.stars ? 'A new look loses the police \u2014 if none of them is watching' : 'Fresh paint', price: G.price.repaint, act: () => AF.shop.buy(G.price.repaint, 'a respray', () => {
+      { name: 'Repair', icon: 'wrench', desc: hp >= G.vehHp ? 'Running like new' : 'Panels, glass and engine', price: fix, off: hp >= G.vehHp, act: () => AF.shop.buy(fix, 'the repair', () => { car.hp = G.vehHp; car.dmg = 0; AF.emit('toast', 'Good as new.'); }) },
+      { icon: 'dice', name: paints > 1 ? 'Respray' : 'Respray (factory colour)', desc: AF.combat.stars ? 'A new look loses the police \u2014 if none of them is watching' : 'Fresh paint', price: G.price.repaint, act: () => AF.shop.buy(G.price.repaint, 'a respray', () => {
         const T = car.type, pi = ((+String(car.key).split(':')[1] || 0) + 1) % T.paints.length; car.key = VV.getGeo(T, pi).key; car.hp = Math.max(car.hp ?? G.vehHp, G.vehHp * 0.6); car.dmg = AF.clamp(1 - car.hp / G.vehHp, 0, 1) * 0.8;
         if (AF.combat.stars && AF.combat.seenT > 0.5) AF.combat.clearWanted('Fresh paint \u2014 the police are looking for a different car now.'); else if (AF.combat.stars) toast('The police watched you drive in. That won\u2019t fool them.');
       }) },
@@ -222,7 +223,7 @@ try {
   const exchange = (car) => sheet('Solace Motor Exchange', 'Cash for cars \u2014 one deal every few minutes', () => {
     const v = VALUE(car.type), hp = Math.max(0, car.hp ?? G.vehHp), offer = Math.round(v * G.price.sellK * (0.35 + 0.65 * hp / G.vehHp) / 10) * 10, wait = soldT + G.price.sellCooldown - AF.clock.t;
     const why = car.owner ? 'That\u2019s ' + (AF.friends.byId[car.owner] || {}).name + '\u2019s car!' : !v ? 'We don\u2019t touch those.' : wait > 0 ? 'Lot\u2019s full \u2014 come back in ' + Math.ceil(wait / 60) + ' min' : 'Cash on the spot';
-    return [{ name: 'Sell the ' + car.name, desc: why, tag: car.owner || !v || wait > 0 ? 'No deal' : '+' + cash(offer), off: !!car.owner || !v || wait > 0,
+    return [{ name: 'Sell the ' + car.name, icon: 'cash', desc: why, tag: car.owner || !v || wait > 0 ? 'No deal' : '+' + cash(offer), off: !!car.owner || !v || wait > 0,
       act: () => { soldT = AF.clock.t; AF.shop.close(); VV.exitCar(); VV.removeCar(car); AF.money.add(offer); toast('Sold! The ' + car.name + ' went for ' + cash(offer) + '.'); } }];
   });
   // a drive-in zone: open the sheet when the player car stops inside, once per visit
@@ -281,7 +282,7 @@ try {
         const GAL = AF.combat.gallery = { shots: 10, hits: 0, t: 25,
           targets: () => { for (const d of T) { d.x = d.m.position.x; d.y = d.m.position.y + 0.15; d.z = d.m.position.z; } return T.filter((d) => d.down <= 0); },
           hit: (d) => { d.down = 1.2; d.m.rotation.x = -PI / 2; GAL.hits++; SFX.play('ding'); } };
-        toast(AF.touch ? 'Drag to aim, HIT to shoot \u2014 10 shots, 25 seconds!' : 'Aim with the mouse, click to shoot \u2014 10 shots, 25 seconds!');
+        toast(AF.touch ? 'Drag to aim, ten shots, 25 seconds!' : 'Aim with the mouse, click to shoot \u2014 10 shots, 25 seconds!');
         J.gallery = T;
       } });
     }
@@ -304,7 +305,7 @@ try {
   const CAR = { t: 0, h: null, p: new THREE.Vector3(), q: new THREE.Quaternion(), e: new THREE.Euler(), look: new THREE.Vector3() };
   J.carousel = CAR;
   AF.modes.carousel = {
-    enter() { const H = L.carousel.horses; CAR.h = H[(Math.random() * 12) | 0]; CAR.t = 0; AF.player.setVisible(true); toast('Round and round! ' + (AF.touch ? 'EXIT' : 'E') + ' to hop off.'); },
+    enter() { const H = L.carousel.horses; CAR.h = H[(Math.random() * 12) | 0]; CAR.t = 0; AF.player.setVisible(true); toast(AF.touch ? 'Round and round!' : 'Round and round! E to hop off.'); },
     exit() { AF.PL.seat = null; },
     update(dt) {
       CAR.t += dt; const m = CAR.h.m; m.updateMatrixWorld(); m.getWorldPosition(CAR.p); m.getWorldQuaternion(CAR.q); CAR.e.setFromQuaternion(CAR.q, 'YXZ');
@@ -336,17 +337,14 @@ try {
     // the wardrobe in every friend's front room
     for (const c of AF.friends.cast) { const h = AF.friends.homeOf(c.id); if (h && c.id === c.home) counter(h.spawn.x + Math.cos(h.spawn.yaw) * 1.4, h.spawn.y, h.spawn.z - Math.sin(h.spawn.yaw) * 1.4, 'Wardrobe', wardrobe, { kind: 'home', can: () => AF.friends.current?.home === c.home, prio: 0.6 }); }
     counter(-534, 0.5, 47.6, 'Westgate check-in', () => AF.emit('dialogue', { name: 'Mabel', role: 'Check-in agent', lines: ['Travelling light? You are all set, dear.', 'The planes on the apron are for crew only. A pilot in uniform can use the crew gate beside the hangars.'] }), { kind: 'ticket' });
-    if (AF.ui.map) {
-      const map = AF.ui.map, ICON = { food: '#e9a35a', guns: '#e05a4a', wear: '#b68ae0', game: '#f3c84b', ticket: '#7ab8e8', paint: '#f2c24a', sell: '#7cd6a8' };
-      const draw = (g, to, mini) => {
-        g.save();
-        for (const s of J.shops) { if (!ICON[s.kind] || (mini && s.kind === 'game')) continue; const p = to(s.x, s.z); g.fillStyle = ICON[s.kind]; g.beginPath(); g.arc(p.x, p.y, mini ? 4 : 3.5, 0, PI * 2); g.fill(); }
-        for (const Z of J.zones) { const p = to(Z.x, Z.z); g.fillStyle = ICON[Z.kind]; g.fillRect(p.x - 4, p.y - 4, 8, 8); }
-        g.restore();
-      };
-      (map.overlays || (map.overlays = [])).push((g) => draw(g, map.worldToScreen, false));
-      (map.miniOverlays || (map.miniOverlays = [])).push((g, to) => draw(g, to, true));
-    }
+  });
+  // every counter + garage is a place on the map (74); a building with both food and a counter keeps one pin per kind
+  const SPOT = { food: ['shops', 'food', 'Food that heals, now or later'], guns: ['guns', 'gun', 'Guns and ammunition'], wear: ['shops', 'shirt', 'New clothes for your wardrobe'], game: ['fun', 'game', 'A carnival game with a prize'], ticket: ['transport', 'ticket', 'Check in for a flight'], paint: ['shops', 'wrench', 'Drive in for repairs and a respray'], sell: ['shops', 'cash', 'Sells your car for cash'] };
+  AF.ui.map.places(() => {
+    const L = [], put = (kind, name, x, z) => { const s = SPOT[kind]; if (s && !L.some((p) => p.icon === s[1] && Math.hypot(p.x - x, p.z - z) < 6)) L.push({ cat: s[0], icon: s[1], name, what: s[2], x, z }); };
+    for (const s of J.shops) { const p = s.it.label.split(' \u00b7 '); put(s.kind, /^\$/.test(p[1] || '$') ? p[0] : p[1], s.x, s.z); }
+    for (const Z of J.zones) put(Z.kind, Z.name === Z.name.toUpperCase() ? Z.name.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) : Z.name, Z.x, Z.z);
+    return L;
   });
   let secT = 0;
   const airport = (dt) => {

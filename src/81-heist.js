@@ -1748,17 +1748,16 @@ try {
         if (m) { g.position.copy(m.position); g.rotation.copy(m.rotation); } else { g.position.set(c.x, c.y, c.z); g.rotation.set(c.pitch || 0, c.yaw, c.roll || 0); }
       };
       const HPB = document.createElement('div'); HPB.id = 'heist-armor';
-      HPB.style.cssText = 'position:fixed;left:50%;top:max(10px,env(safe-area-inset-top));transform:translateX(-50%);width:min(320px,56vw);pointer-events:none;z-index:4;display:none;font:700 11px var(--font,system-ui);letter-spacing:2px;color:#fff;text-shadow:0 1px 2px #000;text-align:center';
-      HPB.innerHTML = '<div>ARMOURED CAR</div><div style="height:8px;margin-top:4px;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.35);border-radius:3px;overflow:hidden"><i style="display:block;height:100%;width:100%;background:#5fd36a;transition:width .2s"></i></div>';
-      (document.getElementById('ui') || document.body).appendChild(HPB);
-      const HPBI = HPB.querySelector('i'); let hpShown = -1;
+      HPB.className = 'hud'; HPB.innerHTML = UI.icon('car') + '<b><i></i></b>';
+  (document.getElementById('ui') || document.body).appendChild(HPB);
+  const HPBI = HPB.querySelector('i'); let hpShown = -1;
       const carHp = () => { const c = H.car; if (!c) return 0; return c.net == null || H.carHp == null ? Math.max(0, c.hp ?? ARMOR_HP) : H.carHp; };
       const hpBar = () => {
         const on = H.on && isAny(HPSTEPS) && !!H.car && !(MI.cut && MI.cut.on);
         const v = on ? Math.round(AF.clamp(carHp() / ARMOR_HP, 0, 1) * 100) : -1;
         if (v === hpShown) return; hpShown = v;
-        HPB.style.display = on ? '' : 'none'; if (!on) return;
-        HPBI.style.width = v + '%'; HPBI.style.background = v > 55 ? '#5fd36a' : v > 28 ? '#e8b440' : '#e4483a';
+        HPB.style.display = on ? 'flex' : 'none'; if (!on) return;
+        HPBI.style.transform = 'scaleX(' + v / 100 + ')'; HPBI.style.background = v > 55 ? 'var(--ok)' : v > 28 ? 'var(--accent)' : 'var(--bad)';
       };
       let hpSendT = 0, hpSent = -1, lent = false, warned = false;
       const act4Tick = (dt) => {
@@ -2012,28 +2011,27 @@ try {
     { name: 'Skip this step', desc: 'Move the crew on to the next objective', tag: ' ', act: () => { AF.shop.close(); skipStep(); } },
     { name: 'Call off the job', desc: 'Everyone goes home empty-handed', tag: ' ', act: () => { AF.shop.close(); H.quit(); } },
   ] });
-  const MENU = document.createElement('div'); MENU.className = 'coop-m heist-m'; MENU.style.display = 'none';
-  MENU.innerHTML = '<div class="row"><label>Heist</label><div class="acts"><button class="btn" data-h="retry">Retry checkpoint</button><button class="btn" data-h="skip">Skip step</button><button class="btn" data-h="quit">Call it off</button></div></div>';
-  { const menuEl = document.querySelector('#m-menu .panel'), stack = menuEl && menuEl.querySelector('.stack'); if (stack) menuEl.insertBefore(MENU, stack); }
-  MENU.addEventListener('click', (e) => { e.stopPropagation(); const b = e.target.closest('[data-h]'); if (!b) return; if (UI.resume) UI.resume(); if (b.dataset.h === 'retry') retry(); else if (b.dataset.h === 'skip') skipStep(); else H.quit(); });
-  // the Kestrel tablet button (solo inside man; also T)
-  const TB = document.createElement('button'); TB.id = 'heist-tablet'; TB.textContent = '\u25a3 TABLET (T)';
-  TB.style.cssText = 'position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:6;display:none;font:700 12px/1 system-ui,sans-serif;letter-spacing:.1em;color:#cfe9d4;background:rgba(8,30,18,.78);border:1px solid rgba(160,230,180,.5);border-radius:4px;padding:8px 14px;cursor:pointer';
+  const MENU = UI.el('div', 'tiles hmenu', [['reload', 'Retry', () => retry()], ['skip', 'Skip step', () => skipStep()], ['close', 'Call it off', () => H.quit()]].map(([icon, word, fn]) => { const b = UI.button('', icon, '', UI.el('span', '', word)); b.addEventListener('click', () => { UI.resume(); fn(); }); return b; }));
+  MENU.style.display = 'none'; UI.slots.heist.append(MENU);
+  document.head.append(UI.el('style', '', '#ui .hmenu{padding:4px 0 8px} #ui #heist-tablet{display:none} #ui.touch #heist-tablet{position:absolute;top:var(--st);right:calc(var(--sr) + 54px)} #ui #heist-tablet kbd{margin-left:2px}'
+    + '#ui #heist-armor{position:absolute;left:50%;top:var(--st);transform:translateX(-50%);display:none;align-items:center;gap:10px;height:34px;padding:0 14px;border-radius:17px;background:var(--glass)} #ui #heist-armor b{display:block;width:min(200px,30vw);height:6px;border-radius:3px;background:var(--fill2);overflow:hidden} #ui #heist-armor i{display:block;height:100%;transform-origin:0 50%;transition:transform .2s} @media(orientation:portrait){#ui.touch #heist-armor{top:auto;bottom:calc(var(--sb) + 220px)}}'));
+  // the Kestrel tablet button (also T)
+  const TB = UI.button('btn glass pe hud', 'tablet', 'Kestrel tablet', AF.touch ? null : UI.el('kbd', '', 'T')); TB.id = 'heist-tablet';
   TB.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (tabletOk()) openCams(true); });
-  document.body.appendChild(TB);
+  (AF.touch ? document.getElementById('ui') : UI.slots.status).append(TB);
 
   // ---------------------------------------------------------------- the flight south under the coast radar
   // Between Westgate and Serena Isle the pilot keeps the plane inside a height band that keeps drifting (the gauge on the right).
   // Outside it the lock builds: 5 s outside in all (it bleeds off slowly inside the band) and Westgate has them — the job fails.
   // The band opens round the plane's height and drifts onto its course over the first 12 s.
   const RD = document.createElement('div'); RD.id = 'heist-radar';
-  RD.innerHTML = '<i></i><b></b><span></span><small>RADAR</small>';
-  RD.style.cssText = 'position:fixed;right:max(24px,env(safe-area-inset-right));top:50%;width:26px;height:min(220px,38vh);transform:translateY(-50%);z-index:5;display:none;pointer-events:none;background:rgba(8,12,18,.6);border:1px solid rgba(255,255,255,.3);border-radius:3px;font:700 12px/1 system-ui,sans-serif;color:#fff;text-shadow:0 1px 2px #000';
+  RD.innerHTML = '<i></i><b></b><span></span><small>Radar</small>';
+  RD.style.cssText = 'position:fixed;right:' + (AF.touch ? 'calc(var(--sr) + 156px)' : 'calc(var(--sr) + 8px)') + ';top:50%;width:26px;height:min(220px,38vh);transform:translateY(-50%);z-index:5;display:none;pointer-events:none;background:var(--glass);border-radius:13px;font:700 13px/1 var(--font);color:var(--ink);text-shadow:var(--shade)';
   const [rdBand, rdMark, rdAlt, rdTag] = RD.children;
-  rdBand.style.cssText = 'position:absolute;left:0;right:0;border-radius:2px;transition:background .2s';
+  rdBand.style.cssText = 'position:absolute;left:0;right:0;border-radius:13px;transition:background .2s';
   rdMark.style.cssText = 'position:absolute;left:-7px;right:-7px;height:3px;margin-top:-1px;background:#fff;box-shadow:0 0 4px #000';
   rdAlt.style.cssText = 'position:absolute;right:34px;margin-top:-7px;white-space:nowrap';
-  rdTag.style.cssText = 'position:absolute;left:50%;top:calc(100% + 6px);transform:translateX(-50%);font-size:9px;letter-spacing:.12em;opacity:.8';
+  rdTag.style.cssText = 'position:absolute;left:50%;top:calc(100% + 6px);transform:translateX(-50%);font-size:12px;font-weight:600';
   document.body.appendChild(RD);
   const RADAR = { on: false, k: 0, t: 0, b: 0, lo: 0, hi: 0, off: 0, ping: 0, grace: 18 }, RTOP = 100, RLOCK = 12;
   // everyone aboard sees the gauge of the plane they're in: the band is a function of the distance flown from Westgate, so the pilot
@@ -2246,7 +2244,7 @@ try {
     voiceNow();
     if (H.after) { H.afterT -= dt; if (H.afterT <= 0 && !(UI.dialogueOpen && UI.dialogueOpen())) { const f = H.after; H.after = null; f(); } }
     const mn = H.on ? '' : 'none'; if (MENU.style.display !== mn) MENU.style.display = mn;
-    const tb = tabletOk() ? '' : 'none'; if (TB.style.display !== tb) TB.style.display = tb;
+    const tb = tabletOk() ? 'flex' : 'none'; if (TB.style.display !== tb) TB.style.display = tb;
     if (AF.quiet !== H.on) quiet(H.on);
     radarTick(dt); caveView(); driveTick(dt); kitTick(dt);
     if (!H.on) { if (muCur) music(); return; }

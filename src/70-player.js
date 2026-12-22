@@ -570,7 +570,7 @@ try {
       // AF.view near / far; aiming (PL.aim, 77-combat) pulls in over the shoulder
       const tele = PL.aim ? AF.clamp((44 - (PL.aimFov || 40)) / 22, 0, 1) : 0, zoom = PL.aim ? 0.45 + 0.13 * tele : AF.view.dist[AF.view.i];   // a longer lens stands further back and further out
       const maxBoom = AF.lerp(5.4 * zoom, 2.8 * Math.min(1.2, zoom), WK.indoor);
-      WK.shK = AF.lerp(WK.shK ?? 0, PL.aim ? 1 : 0, 1 - Math.exp(-dt * 9)); let shoulder = AF.lerp(AF.lerp(0.6, 0.46, WK.indoor), AF.lerp(0.74, 0.6, WK.indoor) + 0.22 * tele, WK.shK);
+      WK.shK = AF.lerp(WK.shK ?? 0, PL.aim ? 1 : 0, 1 - Math.exp(-dt * 9)); let shoulder = AF.lerp(AF.lerp(0.6, 0.46, WK.indoor), AF.lerp(0.74, 0.6, WK.indoor) + 0.22 * tele, WK.shK) * Math.min(1, c.aspect);   // an upright phone keeps you in the middle
       for (let s = 0.1; s <= shoulder; s += 0.1) if (solid(hx + rx * (s + 0.12), hy, hz + rz * (s + 0.12))) { shoulder = Math.max(0, s - 0.2); break; }
       shoulder = WK.sh = Math.min(shoulder + 0.1, AF.lerp(WK.sh ?? shoulder, shoulder, 1 - Math.exp(-dt * 12)));   // a doorpost slides the view over, it doesn't jerk it
       const px = hx + rx * shoulder, py = hy, pz = hz + rz * shoulder;
@@ -610,7 +610,7 @@ try {
       PL.fpBody = false; PL.hideMesh = WK.near < 0.62; showBody();
     }
     // a running stride widens the view a touch (eased, outdoors only); aiming narrows it (a rifle scope further, and quicker)
-    const fov = PL.aim ? PL.aimFov || 40 : WK.fp ? 62 : 50 + (WK.running ? 4 * (1 - WK.indoor) : 0);
+    const fov = PL.aim ? PL.aimFov || 40 : WK.fp ? 62 : (c.aspect < 1 ? 62 : 50) + (WK.running ? 4 * (1 - WK.indoor) : 0);
     WK.fov = AF.lerp(WK.fov || 50, fov, 1 - Math.exp(-dt * (PL.scope || (WK.fov || 50) < 24 ? 14 : 4)));
     if (Math.abs(c.fov - WK.fov) > 0.02) { c.fov = WK.fov; c.updateProjectionMatrix(); }
     AF.camTarget.set(hx, hy, hz);

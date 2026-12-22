@@ -61,10 +61,10 @@ try {
         const n = FW.gonds.length; let best = 1, bd = 1e9;
         for (let i = 1; i < n; i += 2) { const a = FW.wheel.rotation.x + i / n * TAU, d = Math.abs(AF.angDiff(a, -PI / 2)); if (d < bd) { bd = d; best = i; } }
         R.gi = best; R.last = FW.wheel.rotation.x; RD.yaw = PI;
-        AF.emit('toast', 'All aboard the Big Wheel! ' + (AF.touch ? 'Drag to look around, EXIT to get off.' : 'Move the mouse to look around, E to get off.'));
+        AF.emit('toast', 'All aboard the Big Wheel!');
       } else {
         R.wait = !(CO.st.dwell > 0.6); R.last = CO.st.s;
-        AF.emit('toast', R.wait ? 'The Sea Serpent is out on the track — you board when it pulls in.' : 'Front seat on the Sea Serpent — hold on! ' + (AF.touch ? 'EXIT' : 'E') + ' to get off at the station.');
+        AF.emit('toast', R.wait ? 'The Sea Serpent is out on the track — you board when it pulls in.' : 'Front seat on the Sea Serpent — hold on!');
       }
       if (AF.player) AF.player.setVisible(false);
       AF.emit('hint', AF.touch ? '' : 'Mouse look \u00b7 E get off');
@@ -108,7 +108,7 @@ try {
       cam.position.copy(eye); cam.up.copy(up);
       e.set(RD.pitch, RD.yaw + PI, 0, 'YXZ'); cam.quaternion.setFromEuler(e);
       const FW = L.ferris;
-      AF.emit('hud', { mode: 'fly', speed: FW.WR * FW.SPIN * 2.237, alt: Math.max(0, eye.y), car: 'The Big Wheel \u00b7 ' + Math.round(Math.min(1, R.done / TAU) * 100) + '% \u00b7 ' + (AF.touch ? 'EXIT' : 'E') + ' get off' });
+      AF.emit('hud', { mode: 'fly', speed: FW.WR * FW.SPIN * 2.237, alt: Math.max(0, eye.y), car: 'The Big Wheel \u00b7 ' + Math.round(Math.min(1, R.done / TAU) * 100) + '%' });
     } else if (R.wait) {
       // queueing on the station platform, watching for the train
       const CO = L.coaster; CO.curve.getPointAt(0.015, eye); const sy = CO.hAt(0.015);
