@@ -783,11 +783,24 @@ try {
     t = { x: s.x, z: s.z, yaw: s.yaw ?? null, sp: p.speed };
     if (c.size > 6) c.clear(); c.set(k, t); return t;
   }
+  // the leg from last slot's place to this one: straight, or round one corner when something stands in between (a function of the two
+  // places and the static world only; worked out once, kept on the target)
+  const legFree = (x0, z0, y, x1, z1) => {
+    const n = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 0.35);
+    for (let i = 1; i <= n; i++) { const x = x0 + (x1 - x0) * i / n, z = z0 + (z1 - z0) * i / n, f = AF.surfaceBelow(x, z, y + 0.6, 2); if (!(Math.abs(f - y) < 0.6) || AF.boxBlocked(x, f + 0.55, z, 0.2, 0.7)) return false; y = f; }
+    return true;
+  };
+  const viaOf = (A, B, y) => {
+    if (B.from === A) return B.via; B.from = A; B.via = null; const dx = B.x - A.x, dz = B.z - A.z, d = Math.hypot(dx, dz); if (d < 0.5 || legFree(A.x, A.z, y, B.x, B.z)) return null;
+    for (let i = 0; i < 16; i++) { const o = (1.2 + (i >> 1) * 1.1) * (i & 1 ? -1 : 1), x = (A.x + B.x) / 2 - dz / d * o, z = (A.z + B.z) / 2 + dx / d * o; if (legFree(A.x, A.z, y, x, z) && legFree(x, z, y, B.x, B.z)) return (B.via = { x, z }); }
+    return null;
+  };
   function placeSlot(p, W, dt, pp, targetAt, SL, work) {
     const u = (W - holdLag(p, p.talkT > 0, dt) + AF.whash(p.id, 7) * SL) / SL, k = Math.floor(u), f = (u - k) * SL;
-    const A = targetAt(p, k - 1), B = targetAt(p, k), d = Math.hypot(B.x - A.x, B.z - A.z), sp = Math.max(B.sp, d / (SL * 0.9)), tw = d / sp;
+    const A = targetAt(p, k - 1), B = targetAt(p, k), M = viaOf(A, B, p.y0 ?? p.y), d1 = M ? Math.hypot(M.x - A.x, M.z - A.z) : 0, d = M ? d1 + Math.hypot(B.x - M.x, B.z - M.z) : Math.hypot(B.x - A.x, B.z - A.z), sp = Math.max(B.sp, d / (SL * 0.9)), tw = d / sp;
     if (f < tw && p.talkT <= 0) {
-      const e = f / tw; p.x = A.x + (B.x - A.x) * e; p.z = A.z + (B.z - A.z) * e; p.tyaw = Math.atan2(B.x - A.x, B.z - A.z); p.state = 'walk';
+      const s = f * sp, P = M && s < d1 ? A : M || A, Q = M && s < d1 ? M : B, e = M ? (s < d1 ? s / d1 : (s - d1) / Math.max(1e-3, d - d1)) : f / tw;
+      p.x = P.x + (Q.x - P.x) * e; p.z = P.z + (Q.z - P.z) * e; p.tyaw = Math.atan2(Q.x - P.x, Q.z - P.z); p.state = 'walk';
       const gy = AF.surfaceBelow(p.x, p.z, p.y + 0.6, 3); if (Number.isFinite(gy)) p.y += (gy - p.y) * Math.min(1, dt * 14);
       return sp;
     }
