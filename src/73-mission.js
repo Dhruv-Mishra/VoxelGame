@@ -86,7 +86,7 @@ try {
   M.shard = (title, sub, kind = 'start', ms = 4200) => {
     if (CUT.on) return;   // a scene brings its own title
     shardEl.firstChild.textContent = title || ''; shardEl.lastChild.textContent = sub || '';
-    shardEl.className = 'on ' + kind; shardT = ms / 1000;
+    shardEl.style.display = ''; shardEl.className = 'on ' + kind; shardT = ms / 1000;
   };
   M.time = (s) => { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 
@@ -252,7 +252,7 @@ try {
   //   frame: [x, y] where the subject sits in the picture (-1..1; a third = 0.33) · fit: the narrowest aspect framed in full (portrait
   //     phones widen the lens down to it) · fov · who: the speaker (an AF.npc; gestures while the line runs) · plain: said in person
   //     (no radio filter) · fade: dip through black into this shot (a jump in place or time) · act(): runs once as it starts
-  const CUT = M.cut = { on: false, shots: null, i: 0, t: 0, o: null, st: { phase: 0, speed: 0, air: 0, t: 0, land: 0 }, a: new THREE.Vector3(), b: new THREE.Vector3(), skipT: 0, duration: null, fixed: 0 };
+  const CUT = M.cut = { on: false, shots: null, i: 0, t: 0, o: null, st: { phase: 0, speed: 0, air: 0, t: 0, land: 0 }, a: new THREE.Vector3(), b: new THREE.Vector3(), skipT: 0, duration: null, fixed: 0, bare: false };
   const cutSub = cutEl.querySelector('.sub'), cutSkip = cutEl.querySelector('.sk'), cutTitle = cutEl.querySelector('.ti');
   // the dip to black (location jumps, the way in and out): its own layer over the picture, under the subtitles' text
   const cutFade = document.createElement('div'); cutFade.id = 'h-cutfade'; cutFade.style.cssText = 'position:absolute;inset:0;background:#000;opacity:0;display:none;pointer-events:none;z-index:5'; root.appendChild(cutFade);
@@ -337,6 +337,8 @@ try {
   };
   // speech: a small nod and a talking hand, over whatever pose the body has (runs after the NPCs' own animation)
   const gesture = () => {
+    // an unarmed scene: hands empty and down, whatever stance the fists or a gun had (77 poses the arms after the mode's update)
+    if (CUT.bare) { const h = AF.combat && AF.combat.held, q = AF.player.parts; if (h) h.visible = false; if (q && q.armL) { q.armL.rotation.set(0.03, 0, -0.08); q.armR.rotation.set(0.03, 0, 0.08); if (q.chest) q.chest.rotation.set(0, 0, 0); } }
     const sh = CUT.on && CUT.shots && CUT.shots[CUT.i], w = sh && (sh.who || (sh.cont && CUT.who)); if (!w || !w.parts || !LINE.on) return;
     const P = w.parts, t = LINE.t, k = Math.min(1, t * 3) * Math.min(1, Math.max(0, LINE.len - t) * 3);
     if (P.head) { P.head.rotation.x += Math.sin(t * 5.3) * 0.045 * k; P.head.rotation.z = Math.sin(t * 1.7) * 0.035 * k; }
@@ -361,11 +363,13 @@ try {
   AF.modes.cutscene = {
     enter(o = {}) {
       CUT.on = true; root.classList.add('cine'); cutEl.classList.add('on'); lineStop();
-      shardT = 0; shardEl.classList.remove('on');
+      shardT = 0; shardEl.className = ''; shardEl.style.display = 'none';
       const P = AF.player;
       if (o.pose) P.teleport(o.pose.x, o.pose.y, o.pose.z, o.pose.yaw ?? P.yaw);
       P.setVisible(true); if (P.mesh) { P.mesh.position.set(P.body.x, P.body.y, P.body.z); P.mesh.rotation.set(0, P.yaw, 0); }
-      CUT.busy = !!o.unarmed && !AF.PL.busy; if (CUT.busy) AF.PL.busy = true;
+      // the body starts from a neutral pose (a gun stance leaves its twist in the shoulders)
+      if (P.parts) for (const k of ['armL', 'armR', 'chest', 'head']) if (P.parts[k]) P.parts[k].rotation.set(0, 0, 0);
+      CUT.bare = !!o.unarmed;
       AF.interactTarget = null; AF.emit('hud', { speed: null }); AF.emit('hint', '');
       cutTitle.innerHTML = o.title ? esc(o.title) + (o.sub ? '<small>' + esc(o.sub) + '</small>' : '') : ''; cutTitle.classList.toggle('on', !!o.title);
       if (AF.input.releaseLock) AF.input.releaseLock();
@@ -373,7 +377,7 @@ try {
     },
     exit() {
       CUT.on = false; root.classList.remove('cine'); cutEl.classList.remove('on'); lineStop(); cutTitle.classList.remove('on'); fadeTo(0);
-      if (CUT.busy) { CUT.busy = false; AF.PL.busy = false; }
+      if (CUT.bare && AF.combat && AF.combat.held) AF.combat.held.visible = true; CUT.bare = false;
       if (CUT.focus && AF.stream && AF.stream.focus === CUT.focus) AF.stream.focus = null; CUT.focus = null;
       if (AF.audio && AF.audio.stopVoice) AF.audio.stopVoice();
       CUT.o = CUT.shots = CUT.who = null;

@@ -3,7 +3,7 @@ try {
 // ===== 78-casino: the Grand Casino aboard the SS Solace Queen — slots, roulette, blackjack, craps, baccarat  (OWNER: game) =====
 // One overlay (#m-casino) runs every game. Stakes are plain cash (AF.money): a chip put on the felt is paid at once, winnings (stake
 // included) come back when the round settles, Clear / Take down refunds what is still on the felt, and leaving settles a round in
-// play and refunds the rest. House rules: single-zero roulette; 6-deck blackjack, dealer peeks and stands on soft 17, naturals pay
+// play (a craps point is rolled out) and refunds the rest. House rules: single-zero roulette; 6-deck blackjack, dealer peeks and stands on soft 17, naturals pay
 // 3:2, double on any two, split once (split aces take one card); craps pass / don't pass (bar 12) + the one-roll field (2 and 12
 // pay double); punto banco baccarat (full tableau, 5% on banker, tie 8:1); three-reel slots returning ~94%. Main floor $5–$500,
 // the High Rollers' Salon (tables with room 'gilded'; Mr Prescott's table is noPlay) $100–$5,000, slots $1–$25. Outcomes use Math.random: they are the player's own gameplay, never
@@ -128,7 +128,7 @@ try {
       if (k !== 'spin' || this.busy) return;
       if (!stake(this, CZ.chip)) return;
       this.bet = CZ.chip; this.res = [reel(), reel(), reel()]; this.stopped = [false, false, false]; this.st = 0; this.fl = 0; this.busy = true; CZ.played++;
-      this.msg = 'Round and round\u2026'; snd('slot_spin');
+      this.msg = ''; snd('slot_spin');
     }
     anim(dt) {
       if (!this.res) return;
@@ -143,7 +143,7 @@ try {
     settle() {
       const r = this.res; if (!r) return; this.show = r.slice(); this.res = null; this.busy = false;
       const x = slotPay(r[0], r[1], r[2]), won = payout(this.bet * x);
-      this.msg = won ? `<b>${x}\u00d7</b> \u2014 the machine pays ${cash(won)}!` : 'Nothing this time.';
+      this.msg = won ? `<b>${x}\u00d7</b> \u2014 you win ${cash(won)}!` : 'Nothing this time.';
       if (won) snd(x >= 20 ? 'slot_win' : 'coins'); if (x >= 40) cheer(this.T);
       render();
     }
@@ -260,7 +260,7 @@ try {
       const H = this.hands[0], pbj = bjVal(H.cards).v === 21, up = this.dealer[0], peek = up.r === 0 || up.r >= 9, dbj = bjVal(this.dealer).v === 21;
       if (peek && dbj) { this.hole = false; this.phase = 'done'; H.res = pbj ? 'push' : 'lose'; if (pbj) payout(H.bet); this.msg = pbj ? 'Blackjack against blackjack \u2014 a push.' : 'The dealer turns over <b>blackjack</b>.'; return; }
       if (pbj) { this.hole = false; this.phase = 'done'; const w = payout(H.bet * 2.5); H.res = 'blackjack'; this.msg = `<b>Blackjack!</b> Pays ${cash(w)}.`; snd('slot_win'); if (H.bet >= this.R.min * 10) cheer(this.T); return; }
-      this.phase = 'play'; this.msg = peek ? 'The dealer checks\u2026 no blackjack. Your move.' : 'Your move.';
+      this.phase = 'play'; this.msg = peek ? 'No dealer blackjack. Your move.' : 'Your move.';
     }
     next() { this.cur++; this.advance(); }
     advance() { while (this.cur < this.hands.length && bjVal(this.hands[this.cur].cards).v >= 21) this.cur++; if (this.cur >= this.hands.length) this.dealerPlay(); }
@@ -303,7 +303,7 @@ try {
       if (k === 'rebet') return this.rebet();
       if (k !== 'roll' || this.busy || !this.total || !this.minOk()) return;
       this.last = Object.assign({}, this.bets); this.res = [rnd(6), rnd(6)]; this.rt = 0; this.thrown = false; this.busy = true; CZ.played++;
-      this.msg = 'The shooter shakes\u2026'; snd('dice_shake');
+      this.msg = ''; snd('dice_shake');
     }
     anim(dt) {
       if (!this.res) return;
@@ -329,7 +329,8 @@ try {
       if (won) snd('coins'); if (won >= this.R.min * 20) cheer(this.T);
       render();
     }
-    leave() { this.settle(); this.clear(); this.point = 0; }
+    // a pass bet can't be taken back once the point is up: the table rolls it out without you
+    leave() { this.settle(); while (this.point && (this.bets.pass || this.bets.dont)) { this.res = [rnd(6), rnd(6)]; this.settle(); } this.clear(); this.point = 0; }
   }
 
   // ---------------------------------------------------------------- baccarat (punto banco tableau)
@@ -399,7 +400,7 @@ try {
     if (AF.mode !== 'walk' || (p && Math.hypot(p.x - g.T.ix, p.z - g.T.iz) > 5) || (CZ.can && !CZ.can(g.T))) CZ.close();
   });
   const NAME = { slot: 'Solace Sevens', roulette: 'Roulette', blackjack: 'Blackjack', craps: 'Craps', baccarat: 'Baccarat' };
-  const HELLO = { slot: 'Choose your stake, then spin the reels.', roulette: 'Choose a chip and place your bets on the layout.', blackjack: 'Place a chip in the betting area, then deal.', craps: 'Bet on Pass, Don\u2019t Pass, or the Field, then roll.', baccarat: 'Bet on Player, Banker, or Tie, then deal.' };
+  const HELLO = { slot: '', roulette: 'Pick a chip, tap the layout.', blackjack: '', craps: 'Pick a chip, tap a bet, roll.', baccarat: 'Pick a chip, tap a bet, deal.' };
   AF.onBuild('casino', 892, () => {
     if (!LN || !LN.tables.length) return;
     for (const t of LN.tables) {

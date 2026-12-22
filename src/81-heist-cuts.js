@@ -19,16 +19,17 @@ try {
   };
   // both people, side on
   const two = (a, b, vo, o = {}) => {
-    const s = o.side || 1, d = o.d || 3.5, mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2, dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1, px = dz / l * s, pz = -dx / l * s, sl = (o.slide ?? 0.5);
+    if (AF.camera.aspect < 0.85) return over(a, b, vo, { side: -(o.side || 1), back: 1.7, x: o.x });   // a phone held upright: too narrow for two people side on
+    const s = o.side || 1, mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2, dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1, d = Math.max(o.d || 3.5, l * 1.05 + 1.5), px = dz / l * s, pz = -dx / l * s, sl = (o.slide ?? 0.5);
     return Object.assign({ cam: [mx + px * d - dx / l * sl, a.y + (o.h ?? 1.55), mz + pz * d - dz / l * sl], cam2: [mx + px * d * 0.9 + dx / l * sl * 0.4, a.y + (o.h ?? 1.55), mz + pz * d * 0.9 + dz / l * sl * 0.4],
       look: [mx, a.y + 1.3, mz], on: { x: mx, y: a.y, z: mz, h: 1.35 }, over: true, vo, d: 3, who: a, plain: true, fit: 1.15 }, o.x);
   };
   // over b's shoulder onto a
   const over = (a, b, vo, o = {}) => {
-    const s = o.side || 1, dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1, fx = dx / l, fz = dz / l, back = o.back ?? 1.05, lat = (o.lat ?? 0.62) * s;
+    const s = o.side || 1, dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1, fx = dx / l, fz = dz / l, back = o.back ?? 1.45, lat = (o.lat ?? 0.92) * s;
     // b faces a: b's right hand is (fz, -fx)
-    const c = (k) => [b.x + fx * back * k + fz * lat, b.y + (o.h ?? 1.78), b.z + fz * back * k - fx * lat];
-    return Object.assign({ cam: c(1.12), cam2: c(0.94), look: [a.x, a.y + 1.45, a.z], on: subj(a), over: true, frame: [0.24 * s, 0.08], vo, d: 3, who: a, plain: true, fit: 0.9 }, o.x);
+    const c = (k) => [b.x + fx * back * k + fz * lat, b.y + (o.h ?? 1.88), b.z + fz * back * k - fx * lat];
+    return Object.assign({ cam: c(1.12), cam2: c(0.94), look: [a.x, a.y + 1.45, a.z], on: subj(a), over: true, frame: [0.2 * s, 0.1], vo, d: 3, who: a, plain: true, fit: 0.9 }, o.x);
   };
   // over the player's shoulder at a place
   const behind = (p, t, vo, o = {}) => {
@@ -61,9 +62,9 @@ try {
     if (away && ho) shots.push({ cam: [kerb.x + 5.6, kerb.y + 1.25, kerb.z + 15], look: (u, t, out) => { const c = K.carOn(away, Math.max(0, t - 0.9)); out[0] = c ? c.x : kerb.x; out[1] = kerb.y + 0.95; out[2] = c ? c.z : kerb.z; return out; }, vo: 'vera.d1', d: 5.4, plain: true, fade: true,
       act: () => { K.car(kerb.x, kerb.y, kerb.z, 0); if (v) K.hideVera(true); K.sendCrew(ho.door, 1.6); } });
     if (ho && ho.drive && ho.drive.length > 2) {
-      const run = { pts: ho.drive.slice(), s: 9.6, ease: 0 }, r = ho.road, far = { x: ho.at.x, z: ho.at.z }, turn = (ho.shots || []).find((q) => q.name === 'road');
+      const run = { pts: ho.drive.slice(), s: 11.6, ease: 0 }, r = ho.road, far = { x: ho.at.x, z: ho.at.z };
       shots.push(track(K, run, 'vera.d2', { side: 6.2, ahead: 5.5, ahead2: 1.5, h: 1.7, x: { hold: 5.4, plain: true, fade: true, far, fov: 40 } }));
-      shots.push({ cam: turn ? turn.cam : [r.x - 9, r.y + 2.4, r.z - 6], cam2: turn ? [turn.cam[0] - 0.8, turn.cam[1] + 0.3, turn.cam[2] + 1.6] : null, look: (u, t, out) => { const c = K.carOn(run, 5.4 + t); out[0] = c ? c.x : r.x; out[1] = (c ? c.y : r.y) + 1.1; out[2] = c ? c.z : r.z; return out; }, cont: true, d: 3.6, plain: true });
+      shots.push({ cam: [r.x - 9.5, r.y + 1.7, r.z + 5.5], cam2: [r.x - 8.6, r.y + 2.0, r.z + 6.8], look: (u, t, out) => { const c = K.carOn(run, 5.4 + t); out[0] = c ? c.x : r.x; out[1] = (c ? c.y : r.y) + 1.1; out[2] = c ? c.z : r.z; return out; }, cont: true, d: 4.6, plain: true });
     }
     if (ho) {
       const d = ho.door, vp = { x: d.x + 0.9, y: d.y, z: d.z - 0.5, yaw: PI };
@@ -77,9 +78,9 @@ try {
     const ho = K.depot(), t = ho.table, v = K.vera(ho.vera), b = ho.board, by = b.yaw || 0, bx = Math.sin(by), bz = Math.cos(by), me = ho.crew[K.slot() & 3];
     const pin = (k) => (ho.pins && ho.pins[k]) || t, photo = (k) => (ho.photos && ho.photos[k]) || b;
     // the photo sits above the subtitle, the camera slides along the string towards it
-    const pic = (k, slide, vo, x) => { const q = photo(k), c = (d, s) => [q.x + bx * d - bz * s, q.y + 0.03, q.z + bz * d + bx * s]; return Object.assign({ cam: c(1.55, slide), cam2: c(1.25, slide * 0.25), look: [q.x + bz * slide * -0.12, q.y, q.z], frame: [0, 0.14], vo, d: 3, plain: true, fit: 0.8 }, x); };
+    const back = () => K.hideVera(false), pic = (k, slide, vo, x) => { const q = photo(k), c = (d, s) => [q.x + bx * d - bz * s, q.y + 0.03, q.z + bz * d + bx * s]; return Object.assign({ cam: c(1.55, slide), cam2: c(1.25, slide * 0.25), look: [q.x + bz * slide * -0.12, q.y, q.z], frame: [0, 0.14], vo, d: 3, plain: true, fit: 0.8, act: back }, x); };
     // the map from the crew's side of the table: Vera stays out of the picture
-    const map = (k, vo, x) => { const p = pin(k); return Object.assign({ cam: [p.x + 0.75, p.y + 1.02, p.z - 1.25], cam2: [p.x + 0.42, p.y + 0.72, p.z - 0.86], look: [p.x, p.y + 0.04, p.z], vo, d: 3, plain: true, fit: 0.95, frame: [0, 0.1] }, x); };
+    const map = (k, vo, x) => { const p = pin(k); return Object.assign({ cam: [p.x + 0.75, p.y + 1.02, p.z - 1.25], cam2: [p.x + 0.42, p.y + 0.72, p.z - 0.86], look: [p.x, p.y + 0.04, p.z], vo, d: 3, plain: true, fit: 0.95, frame: [0, 0.1], act: () => K.hideVera(true) }, x); };
     return { title: 'Dry Creek Depot', sub: 'The briefing', pose: me, unarmed: true, shots: [
       shot([t.x - 3.6, t.y + 1.25, t.z - 2.4], [t.x + 0.25, t.y + 0.25, t.z + 0.6], 'vera.b2', 3, { cam2: [t.x - 2.7, t.y + 1.05, t.z - 2.05], hold: 4.8, plain: true, who: v, fit: 1.35, on: on({ x: t.x, y: t.y, z: t.z + 1.5 }, 0.55), over: true }),
       close(v, null, { side: -1, d: 2.3, x: { cont: true } }),
@@ -92,14 +93,14 @@ try {
   };
   // ---------------------------------------------------------------- Kit on the hotel's Sky Terrace: a nervous man with a key
   HC.scenes.kitcut = (K) => {
-    const { A } = K, k = K.npc('kit'), me = K.pose(A.kitMeet), cone = AF.PLAN.world.island.cone, dx = cone.x - k.x, dz = cone.z - k.z, l = Math.hypot(dx, dz) || 1;
+    const { A } = K, k = K.npc('kit'), me = K.pose(A.kitMeet), mouth = A.tunnelEntry;
     face(k, me);
     return { title: 'Serena Isle', sub: 'Act II', pose: me, unarmed: true, shots: [
       two(k, me, 'kit.k1', { side: -1, d: 3.3 }),
       close(k, 'kit.k2', { side: 1, x: { act: () => K.sfx('click_metal') } }),
       over(k, me, 'kit.k3', { side: -1 }),
-      // the volcano behind him: that is where the Morettis keep their guns
-      { cam: [k.x - dx / l * 3.4 - dz / l * 0.9, k.y + 1.5, k.z - dz / l * 3.4 + dx / l * 0.9], cam2: [k.x - dx / l * 3.0 - dz / l * 1.1, k.y + 1.75, k.z - dz / l * 3.0 + dx / l * 1.1], look: [k.x + dx * 0.6, k.y + 17, k.z + dz * 0.6], vo: 'kit.k4', d: 4, plain: true, who: k, fov: 46, frame: [0, 0.1] },
+      close(k, 'kit.k4', { side: 1, d: 1.9, x: { hold: 2.6 } }),
+      shot([mouth.x + 34, mouth.y + 15, mouth.z - 46], [mouth.x - 16, mouth.y + 12, mouth.z + 14], null, 4, { cam2: [mouth.x + 24, mouth.y + 11, mouth.z - 36], cont: true, plain: true, fade: true, far: { x: mouth.x, z: mouth.z } }),
     ] };
   };
   // ---------------------------------------------------------------- Silas Crane in his office: a generous offer
@@ -131,8 +132,8 @@ try {
     return { title: 'Southfield Farm', sub: 'Act IV \u00b7 Moretti\u2019s armoured car', shots: [
       behind(p, { x: f.x, y: f.y, z: f.z + 10 }, 'vera.army5', { side: -1, up: 2.6, x: { d: 4.5, act: () => K.dropCrate(true) } }),
       shot(rel(car, y, 7.2, 4.6, 1.5), [car.x, car.y + 1.3, car.z], 'vera.farm2', 5, { cam2: rel(car, y, 6.0, 5.0, 1.7), hold: 4.4, on: on(rel2(car, y, 2.8, 0), 1.6), over: true }),
-      { cam: rel(car, y, 9.5, -7.5, 1.55), look: (u, t, out) => { const q = g || car; out[0] = q.x; out[1] = q.y + 1.25; out[2] = q.z; return out; }, cont: true, d: 3, fov: 36 },
-      shot(rel(car, y, 5.6, -2.6, 1.15), rel(car, y, 1.4, 0, 1.7), 'vera.farm5', 5, { cam2: rel(car, y, 4.3, -1.7, 1.45), on: on(rel2(car, y, 2.8, 0), 1.6), over: true }),
+      { cam: rel(car, y, 9.5, 1.2, 1.55), on: on(rel2(car, y, 3, 1), 1.4), over: true, look: (u, t, out) => { const q = g || car; out[0] = car.x + (q.x - car.x) * 0.75; out[1] = q.y + 1.25; out[2] = car.z + (q.z - car.z) * 0.75; return out; }, cont: true, d: 3, fov: 44 },
+      shot(rel(car, y, 5.4, 2.9, 1.15), rel(car, y, 1.4, 0, 1.6), 'vera.farm5', 5, { cam2: rel(car, y, 4.2, 2.0, 1.4), on: on(rel2(car, y, 2.8, 0), 1.6), over: true }),
     ] };
   };
   const rel2 = (o, yaw, fwd, right) => { const q = rel(o, yaw, fwd, right, 0); return { x: q[0], y: o.y, z: q[2] }; };
@@ -141,7 +142,7 @@ try {
     const { A } = K, g = A.garage, o = A.garageDoor || g, s = Math.sign(o.z - g.z) || 1;
     return { title: 'Dusty\u2019s Respray', sub: 'Act IV \u00b7 New paint', pose: K.pose(A.garageSide || g), shots: [
       shot([g.x + 5.4, g.y + 1.9, o.z + s * 7.5], [g.x, g.y + 1.5, g.z + s * 3], 'vera.garage2', 3, { cam2: [g.x + 3.2, g.y + 1.7, o.z + s * 3.5], hold: 2.9, act: () => K.sfx('latch') }),
-      shot([g.x + 3.2, g.y + 3.1, g.z + s * 4.9], [g.x - 0.2, g.y + 1.1, g.z - s * 0.8], null, 4, { cam2: [g.x - 3.0, g.y + 2.5, g.z + s * 4.6], cont: true, fov: 56, act: () => K.spray() }),
+      shot([g.x + 3.2, g.y + 3.1, g.z + s * 4.9], [g.x - 0.2, g.y + 1.1, g.z - s * 0.8], null, 4, { cam2: [g.x + 0.6, g.y + 2.7, g.z + s * 5.3], cont: true, fov: 58, act: () => K.spray() }),
       shot([o.x - 6.5, o.y + 1.5, o.z + s * 6], [g.x, g.y + 1.4, g.z + s * 4], 'vera.paint2', 5.5, { cam2: [o.x - 4.2, o.y + 1.4, o.z + s * 3.6], fade: true, act: () => K.carOut() }),
     ] };
   };
@@ -164,7 +165,7 @@ try {
       close(c, 'silas.k3', { side: 1, d: 1.8 }),
       close(k, 'kit.t2', { side: -1, d: 1.7 }),
       // Tony Moretti walks into the light
-      close(t, 'tony.k1', { side: 1, d: 2.5, h: 1.15, x: { d: 3.6, act: () => { K.show('tony', true); K.sfx('gun_reload'); } } }),
+      close(t, 'tony.k1', { side: -1, d: 2.3, h: 1.2, x: { d: 3.6, act: () => { K.show('tony', true); K.sfx('gun_reload'); } } }),
       close(v, 'vera.k2', { side: -1 }),
     ] };
   };
@@ -174,7 +175,7 @@ try {
     face(v, me);
     return { title: 'First light', sub: 'Corsair Key', pose: me, unarmed: true, shots: [
       two(v, me, 'vera.f1', { side: 1, d: 3.6, x: { d: 3.5 } }),
-      shot([b.x - 2.4, b.y + 0.95, b.z - 3.2], [b.x, b.y + 0.3, b.z], 'vera.f2', 4, { cam2: [b.x - 1.5, b.y + 0.8, b.z - 2.4], hold: 2.9, plain: true, over: true, on: on(b, 0.9), act: () => K.sfx('money') }),
+      shot([b.x - 2.9, b.y + 0.95, b.z - 4.3], [b.x, b.y + 0.72, b.z], 'vera.f2', 4, { cam2: [b.x - 2.1, b.y + 0.85, b.z - 3.5], hold: 2.9, plain: true, over: true, on: on(b, 0.9), act: () => K.sfx('money') }),
       pl ? shot([pl.x - 9, pl.y + 1.7, pl.z - 9], [pl.x, pl.y + 1.4, pl.z], null, 3, { cam2: [pl.x - 7, pl.y + 2.0, pl.z - 9.5], cont: true, plain: true }) : close(v, null, { side: 1, x: { cont: true } }),
       close(v, 'vera.f3', { side: -1 }),
       shot([s.x - 9, s.y + 3.2, s.z - 13], [s.x + 5, s.y + 2.5, s.z + 8], null, 5.5, { cam2: [s.x - 34, s.y + 30, s.z - 46], fit: 1.3 }),
