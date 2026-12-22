@@ -14,7 +14,7 @@ Read `PERF.md` before any change: it is the performance contract (locked items, 
   `serve.mjs` also serves dev signaling at `/signal/*` (same protocol as the Worker), so co-op works on localhost with no Worker.
 - Deploy: rebuild both `output.html` and `output-min.html`, commit, `vercel --prod`. Vercel serves `/` → `output-min.html`
   (`vercel.json`; `.vercelignore` ships only the HTML, `assets/` and config).
-- World map = baked images in `assets/` (`node tools/map-bake.mjs`, server running, `playwright` resolvable); re-bake after
+- World map = baked images in `assets/map-{mainland,city,islands}.webp` (one per zoom level; `node tools/map-bake.mjs`, server running, `playwright` resolvable); re-bake after
   terrain / road / building edits.
 - Sounds = `assets/sfx/*.mp3` + `CREDITS.txt`, built by `node tools/sfx-build.mjs [--list] [--only=a,b] [--force] [--reencode]` (Freesound CC0
   picks, Kenney packs, flite TTS for PA / radio lines; needs ffmpeg + flite; caches in `tools/tmp-sfx/`; `--reencode` rebuilds every
@@ -80,7 +80,10 @@ Read `PERF.md` before any change: it is the performance contract (locked items, 
   The title studio edits `AF.friends.custom` (`custom1`–`custom3` in `AF.save.custom`), not the NPC cast. Custom IDs are local
   slots, not exclusive characters: peers can use the same slot. Use `AF.friends.validName` and `AF.net.cleanLook` on incoming profiles.
 - Player/UI: 70 avatar + walk/aerial (walk swims in water > 1.25 m deep — `AF.player.swimming`, surface `AF.PL.waterAt(x, z)`;
-  Space climbs / mantles a ledge ≤ 1.6 m (≤ 1.9 m out of the water) — `AF.player.climbing`) · 71 UI (title, minimal HUD, stacked toasts, menu, dialogue) · 72 touch ·
+  Space climbs / mantles a ledge ≤ 1.6 m (≤ 1.9 m out of the water) — `AF.player.climbing`) · 71-ui (minimal HUD, one toast
+  line, menu, dialogue) · 71-icons (`UI.icon(name)`, `UI.interact(it)`: every control is an icon plus 1–3 words; give an interactable an
+  `icon` only when its label's verb can't pick one) · 71-welcome (title roster + character studio round one live 3D character, `UI.face`
+  portraits) · 72 touch (contextual: what a button does follows the mode, weapon and nearby interaction) ·
   73 mission kit (`AF.mission`: `blip/unblip` map + minimap blips with world markers (one instanced draw), `objective`, `bar`,
   `shard` big-message cards, `cut` cutscene player; GPS `AF.mission.gps`: the primary blip's A* route over 51's road graph, drawn on
   the minimap + map, and a turn-by-turn / compass guidance line under the objective; `AF.ui.placeAt(x, z)` names a place) · 74 map (`map.overlays`, `map.miniOverlays`) ·
@@ -95,7 +98,8 @@ Read `PERF.md` before any change: it is the performance contract (locked items, 
   `CB.lend/unlend/has`, `'gunshot'` events, engaged peds + goon AI, run-overs, police/wanted, autogyro, vehicle damage) · 78 jobs (jobs,
   counters, Body Works / Motor Exchange zones, carnival games, carousel, wardrobe, Westgate check-in) · 78-casino (`AF.casino`:
   slots, roulette, blackjack, craps, baccarat at the liner's tables) · 81 heist (`AF.heist`: "The Harbour Trust Job", a co-op
-  story mission from Vera at the Blue Heron — plane, island, mob ambush, jet skis, casino lift, night bank stealth, getaway).
+  story mission from Vera at the Blue Heron — plane, island, mob ambush, jet skis, casino lift, night bank stealth, getaway) ·
+  81-heist-cuts (staging + cameras of every cutscene; nothing in a scene may matter if it is skipped).
 - Co-op: 79 net (`AF.net`: lobby, WebRTC links, reliable `send/on`, binary `fast/onFast`) · 80 coop (`AF.coop`: snapshots,
   remote avatars / vehicles / peds, `passenger` mode, hit forwarding, tags, lobby UI).
 
@@ -175,7 +179,8 @@ Read `PERF.md` before any change: it is the performance contract (locked items, 
   with the lent Minigun (`minigun`; 80-coop `standSeat/standHook` hooks, a free all-round over-the-shoulder camera, `PL.seat.stand`); no police
   (`CB.noCops`); the car's hit points live with its driver's client (`chp`/`cdm`/`cph` ops, top HP bar), a wreck fails the job. Every
   client spawns the armoured car at the same spot (netKey-matched). The getaway's `jets` step lends the launchers and runs `CB.jetMission`
-  (`jk` op). In-session retries restore the clock, outfit, completed objectives, partial crew tasks and lent guns
+  (`jk` op). Every step is a checkpoint and must work from `restore(step)` alone: a reload offers it again (`AF.heist.saved()/resume()`,
+  `AF.save.heist`), so state a later step needs is rebuilt there, never only by playing the step before. In-session retries restore the clock, outfit, completed objectives, partial crew tasks and lent guns
   (`H.cpGuns`, `CB.snapLent/relend`). Use the attempt-scoped `later`, `current` and `play` helpers for callbacks that must
   not outlive a failed, skipped or abandoned attempt. On disconnect, free the departed slot's tasks and claims; a guest
   continuing solo remaps its own progress to slot 0 (`end` supplies the previous slot). A spare officer can cover a lost role.
@@ -219,6 +224,8 @@ Read `PERF.md` before any change: it is the performance contract (locked items, 
 - No shader program may link during play (PERF.md §3b): graphics changes that swap programs go through `AF.stream.regfx(apply)`,
   late objects through `AF.stream.compileAhead(obj)` while hidden. `tools/hitch-probe.js` +
   `tools/play-scenario.js` list every runtime link with its stack, and every long frame with its cause.
+- Interiors are lit as rooms: buildings by their `AF.buildings` box, anything else (ship, depot, tunnels) pushes a function to `AF.rooms`
+  (`(x, y, z) → [x0, y0, z0, x1, y1, z1, level] | null`, 60-atmos); lamps that burn all day set `night: false`.
 - World matrices update once per frame for visible subtrees only (03 `updWorld`); a hidden object whose `matrixWorld` is read
   sets `userData.liveMatrix = true` (or call `updateWorldMatrix` yourself).
 - One module script only (the original export ran the game twice).

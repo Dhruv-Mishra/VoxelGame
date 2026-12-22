@@ -3,37 +3,34 @@
 Never undo an item marked **(locked)**. New content keeps draws, triangles and tick time flat or lower for the poses in §1;
 measure before/after (§9). Any change adding > 20 draws or > 100 k tris to a pose must say why in its commit.
 
-## 1. Reference numbers (desktop Balanced, 1280×720, ANGLE/D3D11, `tools/perf-areas.js`)
-| pose | GPU ms | draws | tris |
-|---|---|---|---|
-| street-downtown | 8.8 | 447 | 2.32 M |
-| park-lake | 6.2 | 383 | 2.45 M |
-| park-view (aerial 50 m) | 4.9 | 395 | 1.77 M |
-| zoo-gate | 6.6 | 465 | 1.65 M |
-| airfield | 3.2 | 315 | 0.67 M |
+## 1. Reference numbers
+Chromium (headless, ANGLE/D3D11, vsync off), NVIDIA T400 4 GB, 15:00, seven spots (downtown, park, zoo, harbour, airfield, hills,
+Serena) reached by travelling in normal streaming play, 5 s to settle, 150 frames each, averaged. "Before" is the build this renderer
+replaced. Same internal resolution both sides, dynamic resolution and generated frames off
+(`&nodrs&nogen`), so this is the cost of a real frame. The phone profile is Chromium emulation (844×390, DPR 3, 480 lines), **not** an iPhone.
 
-Boot (Laptop tier, headless, `tools/boot-time.js`): `ready` ≈ 16 s, `preloaded` ≈ 29 s. CPU ms vary ±25 % run to run;
-compare draws and GPU ms.
+| average of 7 spots | phone before | phone now | desktop 720p before | desktop 720p now |
+|---|---:|---:|---:|---:|
+| GPU ms | 5.11 | 4.15 | 9.73 | 5.47 |
+| triangles | 1.24 M | 0.58 M | 2.09 M | 0.72 M |
+| draws | 270 | 211 | 333 | 225 |
+| game logic (tick) ms | 2.04 | 1.25 | 1.93 | 1.45 |
+| render CPU ms | 2.61 | 2.21 | 6.42 | 3.08 |
+| median frame ms | 5.7 | 4.0 | 8.8 | 4.9 |
+| p95 frame ms | 7.6 | 7.8 | 17.4 | 11.1 |
+| prop sources MiB | 111 | 64 | 206 | 107 |
 
-### Matched overhaul measurements
+| spot (desktop 720p) | GPU ms | draws | tris |
+|---|---:|---:|---:|
+| downtown | 5.6 | 245 | 0.52 M |
+| park | 7.4 | 234 | 1.44 M |
+| zoo | 6.8 | 316 | 1.19 M |
+| harbour | 4.4 | 232 | 0.56 M |
+| airfield | 4.8 | 233 | 0.55 M |
+| hills | 5.3 | 178 | 0.59 M |
+| Serena | 4.0 | 134 | 0.21 M |
 
-Chrome, ANGLE/D3D11, NVIDIA T400 4 GB. Compared the tracked pre-overhaul game with the new build using the same updated
-`perf-areas.js` (§9), 13 poses, `?nostream`, 15:00. The historical figures above used a different harness. The mobile profile
-is Chromium emulation (844×390, DPR 3), **not** a physical iPhone or a mobile GPU. `propSources` is retained prop geometry,
-not total RAM. GPU times are per-pose means averaged equally, not frame rates.
-
-| Profile | GPU ms before → after | Prop sources MiB before → after |
-|---|---:|---:|
-| Mobile Low | 7.15 (two baseline runs) → 5.73 | 244 → 110 |
-| Desktop Balanced, 1280×720 | 16.79 → 16.60 | 244 → 203 |
-
-Desktop triangles averaged 3.39 → 2.95 M. GPU time was roughly flat; some poses were slower (carousel 17.13 → 19.81 ms).
-Zoo gate submitted 496 → 529 draws but 3.83 → 3.39 M triangles. The fixed-frame probe includes ongoing LOD work; use a
-settled streaming run too. The desktop `play-scenario.js` run recorded no runtime shader links, including travel and night.
-
-With normal mobile streaming, uncapped, four seconds to settle after each travel and 120 animation intervals per stop,
-downtown / park / zoo submitted 3.39 / 4.29 / 2.39 M → 1.80 / 1.70 / 1.34 M triangles. Navigation to `preloaded` took
-28.0 → 21.8 s in this comparison. Median animation callback spacing stayed at 31.2 ms.
+No shader program links after boot on either profile. CPU ms vary ±25 % run to run; compare draws and GPU ms.
 
 ## 2. Frame pacing (locked)
 - `AF.fpsCap` 30 default (menu 30/60/Max, `portSolace.fps`). Skipped rAF callbacks run idle work (`AF.onIdle(name, fn(ms))`,
