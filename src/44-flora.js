@@ -2,7 +2,8 @@
 try {
 // ===== 44-flora: every tree, palm, shrub, rock and tuft outside the city. Trees are records placed at boot (F.add / F.scatter, 64 m
 //       buckets); ground cover (grass, ferns, flowers) is dealt per 16 m chunk round the camera. All of it draws as shared InstancedMeshes
-//       of low-poly models built from tapered beams, three levels of detail per tree shape, one shader program.
+//       of low-poly models built from tapered beams, three levels of detail per tree shape (round the view the trees are voxel models of
+//       the same beams, like the city's), one shader program.
 //       LOD changes are cross-faded over time, never by distance (a tree that happens to stand at a threshold is always solid); the
 //       far end of a plant's range shrinks it into the ground.  (OWNER: west) =====
 const O = AF.outland, W = AF.W, hash = AF.hash2, noise = AF.noise2, smooth = AF.smooth;
@@ -13,7 +14,7 @@ const group = new THREE.Group(); group.name = 'flora'; AF.scene.add(group);
 // LOD bands are measured from two eyes: where the view was at the last step and where it is now, mixed by floraK over FADE_S
 const uniforms = { floraA: { value: new THREE.Vector3(0, 1e5, 0) }, floraB: { value: new THREE.Vector3(0, 1e5, 0) }, floraK: { value: 1 }, floraShadow: { value: 55 } };
 F.eye = { floraA: uniforms.floraA, floraB: uniforms.floraB, floraK: uniforms.floraK };   // (44-farms' crops fade on the same eye)
-const FADE_S = 0.35, STEP = 3;
+const FADE_S = 0.35, STEP = 3, EDGE = 20;   // seconds, metres; EDGE = both levels are resident this far either side of a change
 let generator = null, selection = null, lastX = Infinity, lastY = Infinity, lastZ = Infinity, revision = 0, selected = -1, ready = false;
 const lastQ = new THREE.Quaternion();
 const palette = (colors) => colors.map((hex) => AF.col(hex, { jitter: 0.7, edge: 0.1, solid: false, pat: 'none' }));
@@ -23,7 +24,7 @@ const SHAPE_OF = { round: 0, pine: 1, cone: 6, column: 7, spread: 8, vase: 8, wi
 for (const spec of AF.land.treeSpecs) F.kinds[spec.id] = { shape: SHAPE_OF[spec.shape] ?? 0, palette: palette(spec.leaves), spec };
 for (const [id, shape, leaves] of [['fir', 6, [0x2c5442, 0x3a6650, 0x1c3b2d, 0x4a7a5e]], ['larch', 6, [0x8a9a3a, 0xa0a848, 0x6a7a2e, 0xc0b858]], ['mountain-pine', 1, [0x355e3c, 0x416c46, 0x264a30, 0x557e50]],
   ['beech', 0, [0x5a8a36, 0x6a9a40, 0x44702c, 0x86b056]], ['poplar', 7, [0x6a9a3a, 0x7aaa44, 0x507a2e, 0x96c060]], ['lime', 8, [0x6f9a3c, 0x82aa48, 0x557a2e, 0x9cc05a]],
-  ['jungle', 8, [0x3f7a38, 0x528f43, 0x2b5a2c, 0x74a852]], ['mango', 0, [0x4a8238, 0x5d9743, 0x33622c, 0x82b04f]], ['palm', 2, [0x4c8a4a, 0x68a653, 0x2f6238, 0x8fbe62]], ['shrub', 5, [0x4a7a38, 0x5c8f42, 0x335c2a, 0x7aa850]],
+  ['jungle', 8, [0x568a47, 0x6b9e52, 0x43713c, 0x8cb862]], ['mango', 0, [0x5e9148, 0x72a453, 0x4a763d, 0x96bb60]], ['palm', 2, [0x5a9450, 0x74ac5a, 0x437548, 0x98c26a]], ['shrub', 5, [0x4a7a38, 0x5c8f42, 0x335c2a, 0x7aa850]],
   ['shrub-berry', 5, [0x4d7a36, 0x5f8c40, 0x3a6029, 0xc8485a]], ['shrub-autumn', 5, [0xb84a26, 0xd07030, 0x80321e, 0xe89a48]], ['hibiscus', 5, [0x3f7438, 0x528a42, 0x2c562a, 0xf06a8e]], ['bougainvillea', 5, [0x4a7c3a, 0xc8508e, 0x35602c, 0xe884b4]],
   ['dry-bush', 5, [0x8e955c, 0xa5a46b, 0x747b4f, 0xb4ad7b]], ['cactus', 4, [0x568864, 0x73976b, 0x3c6d50, 0x96a579]], ['rock', 3, [0x8f8f86, 0xa7a498, 0x74786f, 0xb8b2a2]], ['limestone', 3, [0xd2c29b, 0xe6d8b4, 0xab976f, 0xefe5c8]], ['basalt', 3, [0x57504c, 0x69625c, 0x413c3a, 0x7a7168]]]) F.kinds[id] = { shape, palette: palette(leaves) };
 const COVER = { lawn: palette([0x7ba844, 0x93bb55, 0x5f8a38, 0xa9c868]), meadow: palette([0x7d9a46, 0x97ad58, 0x64803a, 0xb0bc6c]), forest: palette([0x567f38, 0x6c9444, 0x41642d, 0x82a653]), dune: palette([0xb2b56c, 0xc9c684, 0x939a58, 0xd8d49a]), alpine: palette([0x8c9a56, 0xa3ad68, 0x707f45, 0xb8bd80]),
@@ -32,7 +33,8 @@ const COVER = { lawn: palette([0x7ba844, 0x93bb55, 0x5f8a38, 0xa9c868]), meadow:
 const padAt = (x, z, margin) => { for (const pad of O.padsNear(x, z)) if (Math.abs(x - pad.x) < pad.rx + margin && Math.abs(z - pad.z) < pad.rz + margin) return true; return false; };
 const blocked = (x, z) => O.roadDistance(x, z) < 14 || O.waterY(x, z) !== null || padAt(x, z, 4);
 // the lowest ground under a trunk of radius r: on stepped ground a plant stands in the step, never over its edge
-const seat = (x, z, r) => { let y = O.h(x, z); for (let k = 0; k < 4; k++) y = Math.min(y, O.h(x + (k & 1 ? r : -r), z + (k & 2 ? r : -r))); return y; };
+let drop = 0;
+const seat = (x, z, r) => { const top = O.h(x, z); let y = top; for (let k = 0; k < 4; k++) y = Math.min(y, O.h(x + (k & 1 ? r : -r), z + (k & 2 ? r : -r))); drop = top - y; return y; };
 F.add = (kind, x, z, opts = {}) => {
   const design = F.kinds[kind]; if (!design) throw new Error('Unknown flora kind: ' + kind);
   if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(opts.scale ?? 1) || (opts.scale ?? 1) <= 0 || !Number.isFinite(opts.rot ?? 0) || !Number.isFinite(opts.y ?? 0)) throw new Error('Invalid flora position/scale');
@@ -40,8 +42,9 @@ F.add = (kind, x, z, opts = {}) => {
   if (AF.island && AF.island.noFlora && AF.island.noFlora(x, z)) return null;
   const beach = x < -660 && x - O.coastX(z) < 55;
   if (opts.planted !== true && (padAt(x, z, 4) || !beach && O.biome(x, z) === 'farmland' && O.fieldEdge(x, z) > 5 && !(design.shape === 5 && O.fieldMeadow(x, z)))) return null;
-  const base = (opts.scale ?? 1) * (design.scale ?? 1), sx = base * (0.85 + hash(x + 109, z) * 0.3), sy = base * (0.85 + hash(x, z + 211) * 0.45), city = W.col(x, z) >= 0;
+  const base = (opts.scale ?? 1) * (design.scale ?? 1), sx = base * (0.85 + hash(x + 109, z) * 0.3), sy = base * (0.85 + hash(x, z + 211) * 0.45), city = W.col(x, z) >= 0; drop = 0;
   const y = opts.y ?? (city ? W.groundY(x, z) : seat(x, z, design.shape === 3 || design.shape === 5 ? 0.6 * base : 0.35) - 0.04), biome = opts.biome ?? O.biome(x, z);
+  if (drop > 1.6) return null;   // the lip of a cliff
   const entry = { kind, shape: design.shape, x, y, z, scale: base, sx, sy, rot: opts.rot ?? hash(x * 4, z * 4) * Math.PI * 2, pal: design.palette, biome, planted: !!opts.planted, range: design.shape === 5 ? 145 : design.shape === 3 ? 240 : hash(x + 371, z + 89) < 0.62 ? 0 : 460 };
   const key = Math.floor(x / 64) * 10000 + Math.floor(z / 64); let bucket = buckets.get(key); if (!bucket) { bucket = []; buckets.set(key, bucket); } bucket.push(entry); F.records.push(entry);
   F.stats.total++; F.stats.biomes[biome] = (F.stats.biomes[biome] ?? 0) + 1; revision++;
@@ -57,9 +60,9 @@ F.scatter = (kind, { x0, z0, x1, z1, spacing = 12, density = 0.5, seed = 44, ...
 // ---------------------------------------------------------------- models: tapered beams. Upward faces carry their slope as the normal
 // (02's aBU gradient, bit 6 of aAN), the others the nearest axis; corners are darkened toward the foot of each part (aAN's ao bits).
 // Colours -1..-4 are the instance's own palette (main, light, dark, highlight).
-const LEAF = -1, LIGHT = -2, DARK = -3, TIP = -4;
+const LEAF = -1, LIGHT = -2, DARK = -3, TIP = -4, MARK = [0xfe0101, 0xfe0202, 0xfe0303, 0xfe0404].map((hex) => AF.col(hex, { solid: false }));
 class Plant {
-  constructor() { this.p = []; this.uv = []; this.pal = []; this.an = []; this.ix = []; }
+  constructor() { this.p = []; this.uv = []; this.pal = []; this.an = []; this.ix = []; this.parts = []; }
   // quad a b c d, facing away from (cx, cy, cz); ao for each corner
   face(a, b, c, d, color, ao, cx, cy, cz, lit = false) {
     let ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
@@ -73,7 +76,8 @@ class Plant {
       const v = quad[k]; this.p.push(v[0], v[1], v[2]); this.pal.push(color); this.an.push(ao[k] * 8 + (slope ? 66 : axis));
       if (slope) this.uv.push(gx, gz); else if (axis < 2) this.uv.push(v[2] * 2, v[1] * 2); else if (axis < 4) this.uv.push(v[0] * 2, v[2] * 2); else this.uv.push(v[0] * 2, v[1] * 2);
     }
-    this.ix.push(base, base + 1, base + 2, base, base + 2, base + 3); return this;
+    const same = (p, q) => Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) + Math.abs(p[2] - q[2]) < 1e-5;   // (pointed tips are one triangle)
+    if (!same(quad[1], quad[2]) && !same(quad[0], quad[1])) this.ix.push(base, base + 1, base + 2); if (!same(quad[2], quad[3]) && !same(quad[3], quad[0])) this.ix.push(base, base + 2, base + 3); return this;
   }
   // beam from A to B: widths / thicknesses at both ends, `turn` about its axis, ends: 1 = cap at B, 2 = cap at A, 3 = both
   beam(A, B, wa, wb, ta, tb, color, { turn = 0, ends = 3, low = 2, high = 3, cap = color } = {}) {
@@ -82,6 +86,7 @@ class Plant {
     // s = the horizontal side axis, u = across it
     let ux = -dy * sz / l, uy = (dx * sz - dz * sx) / l, uz = dy * sx / l; if (uy < 0 || flat <= l * 0.35 && uz < 0) { ux = -ux; uy = -uy; uz = -uz; }
     const c = Math.cos(turn), s = Math.sin(turn), px = sx * c + ux * s, py = uy * s, pz = sz * c + uz * s, qx = ux * c - sx * s, qy = uy * c, qz = uz * c - sz * s;
+    this.parts.push({ A, d: [dx / l, dy / l, dz / l], l, p: [px, py, pz], q: [qx, qy, qz], wa, wb, ta, tb, color });
     const at = (P, w, t, i, j) => [P[0] + px * w * i / 2 + qx * t * j / 2, P[1] + py * w * i / 2 + qy * t * j / 2, P[2] + pz * w * i / 2 + qz * t * j / 2];
     const a = [at(A, wa, ta, -1, -1), at(A, wa, ta, 1, -1), at(A, wa, ta, 1, 1), at(A, wa, ta, -1, 1)], b = [at(B, wb, tb, -1, -1), at(B, wb, tb, 1, -1), at(B, wb, tb, 1, 1), at(B, wb, tb, -1, 1)];
     const mx = (A[0] + B[0]) / 2, my = (A[1] + B[1]) / 2, mz = (A[2] + B[2]) / 2, side = [low, low, high, high];
@@ -101,6 +106,25 @@ class Plant {
     }
     return this;
   }
+  // the same parts as a voxel model: leafy lumps with rounded, ragged edges, lit from above; wood as it is
+  *voxels(vs) {
+    const S = 13, m = new AF.Model(S * 2, 34, S * 2), leafy = (c) => c < 0, inside = (o, x, y, z, soft) => {
+      const rx = x - o.A[0], ry = y - o.A[1], rz = z - o.A[2], a = rx * o.d[0] + ry * o.d[1] + rz * o.d[2], u = a / o.l; if (u < -0.12 || u > 1.12) return 9;
+      const w = o.wa + (o.wb - o.wa) * u, t = o.ta + (o.tb - o.ta) * u, p = Math.abs(rx * o.p[0] + ry * o.p[1] + rz * o.p[2]) / Math.max(vs * 0.6, w / 2), q = Math.abs(rx * o.q[0] + ry * o.q[1] + rz * o.q[2]) / Math.max(vs * 0.6, t / 2), v = Math.abs(u - 0.5) * 2;
+      return soft ? (p ** 3 + q ** 3 + v ** 4) ** (1 / 3) : Math.max(p, q, v);
+    };
+    for (let i = 0; i < S * 2; i++) { for (let j = 0; j < 34; j++) for (let k = 0; k < S * 2; k++) {
+      const x = (i - S + 0.5) * vs, y = (j + 0.5) * vs, z = (k - S + 0.5) * vs, rag = (AF.hash3(i >> 1, j >> 1, k >> 1) - 0.5) * 0.26; let best = 1.02, color = 0;
+      for (const o of this.parts) { const soft = leafy(o.color), d = inside(o, x, y, z, soft) + (soft ? rag : 0); if (d < best) { best = d; color = o.color; } }
+      if (color) m.set(i, j, k, color < 0 ? MARK[-color - 1] : color);
+    } yield; }
+    const g = (x, y, z) => m.get(x, y, z), leaf = (c) => MARK.includes(c), tone = [];
+    for (let i = 0; i < m.w; i++) for (let k = 0; k < m.d; k++) for (let j = 0; j < m.h; j++) { const c = g(i, j, k); if (!leaf(c)) continue; const high = !leaf(g(i, j + 1, k)), low = !leaf(g(i, j - 1, k)); if (high) tone.push(i, j, k, c === MARK[1] || c === MARK[3] ? MARK[3] : MARK[1]); else if (low) tone.push(i, j, k, MARK[2]); }
+    for (let t = 0; t < tone.length; t += 4) m.set(tone[t], tone[t + 1], tone[t + 2], tone[t + 3]);
+    yield; const geo = yield* AF.meshModelG(m, { vs, flat: true }), pal = geo.attributes.aPal, out = new Float32Array(pal.count);
+    for (let v = 0; v < out.length; v++) { const slot = MARK.indexOf(pal.getX(v)); out[v] = slot < 0 ? pal.getX(v) : -slot - 1; }
+    geo.setAttribute('aPal', new THREE.BufferAttribute(out, 1)); return geo;
+  }
   geometry() {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.p), 3)); g.setAttribute('aBU', new THREE.BufferAttribute(new Float32Array(this.uv), 2));
@@ -109,26 +133,24 @@ class Plant {
   }
 }
 const bark = (hex) => AF.col(hex, { jitter: 0.5, edge: 0.1, pat: 'none' }), BARK = bark(0x6b5138), BARK_D = bark(0x54402d), PALM = bark(0xa3876a), PALM_D = bark(0x86694d), BIRCH = bark(0xe6e0d2), BIRCH_D = bark(0x6d665c), NUT = bark(0x5d4227);
-// a scatter of small leaf blocks over a crown (near models only): [radius, y, count, size, seed]
-const leaves = (m, r, y, spread, count, size, seed) => { for (let k = 0; k < count; k++) { const a = k * 2.399 + seed, u = (k + 0.5) / count, h = y + (u - 0.45) * spread, q = r * Math.sqrt(Math.max(0.12, 1 - ((u - 0.4) * 1.5) ** 2)), s = size * (0.75 + hash(k * 13 + seed * 7, seed) * 0.6); m.block(Math.cos(a) * q, h, Math.sin(a) * q, s, s * 0.8, u > 0.66 ? TIP : u > 0.4 ? LIGHT : k & 1 ? LEAF : DARK, { turn: a * 1.7, ends: 1, low: 2 }); } };
-const cloud = (m, x, y, z, w, h, color, turn, top) => { m.block(x, y - h / 2, z, w, h, color, { turn, low: 1, cap: top }); m.block(x, y - h * 0.68, z, w * 0.72, h * 1.36, color, { turn: turn + 0.785, low: 1, cap: top }); };
+const cloud = (m, x, y, z, w, h, color, turn, top) => { m.block(x, y - h / 2, z, w, h, color, { turn, low: 2, cap: top }); m.block(x, y - h * 0.68, z, w * 0.72, h * 1.36, color, { turn: turn + 0.785, low: 2, cap: top }); };
 // lod: 0 near, 1 mid, 2 far
 const DESIGN = {
   0(m, lod) {   // round: maples, beech, mango (11 m tall, 9 m wide)
     m.block(0, 0, 0, lod ? 0.7 : 0.9, lod === 2 ? 5 : 4.2, BARK, { top: 0.7, ends: 0 });
     if (lod === 2) { m.block(0, 3.6, 0, 7.2, 4.4, LEAF, { turn: 0.4, cap: LIGHT, low: 1, ends: 1 }); m.block(0, 5.4, 0, 5, 4.6, LIGHT, { turn: 1.15, top: 0.7, cap: TIP, ends: 1 }); return; }
     if (!lod) for (const [a, r, y] of [[0.4, 2, 5.4], [2.5, 2.1, 5.8], [4.5, 1.9, 5.2]]) m.beam([0, 3.2, 0], [Math.cos(a) * r, y, Math.sin(a) * r], 0.4, 0.3, 0.4, 0.3, BARK_D, { ends: 0 });
-    const ring = lod ? [[0.3, 2.3, 5.2], [2.4, 2.4, 5.6], [4.4, 2.3, 5]] : [[0.2, 2.6, 5], [1.45, 2.4, 5.9], [2.7, 2.7, 5.1], [3.95, 2.4, 6], [5.2, 2.6, 5.2]];
-    ring.forEach(([a, r, y], k) => { const x = Math.cos(a) * r, z = Math.sin(a) * r; if (lod) m.block(x, y - 1.6, z, 4.6, 3.4, k & 1 ? LEAF : DARK, { turn: a, cap: LEAF, low: 1 }); else cloud(m, x, y, z, 3.7, 2.4, k & 1 ? LEAF : DARK, a, k & 1 ? LIGHT : LEAF); });
-    if (lod) m.block(0, 5.4, 0, 4.8, 4.8, LIGHT, { turn: 0.7, top: 0.72, cap: TIP, low: 2 }); else { cloud(m, 0.2, 7.6, -0.1, 4.6, 2.6, LIGHT, 0.5, LIGHT); cloud(m, -0.3, 9.2, 0.3, 2.8, 1.8, LIGHT, 0.2, TIP); leaves(m, 4.2, 6.6, 5.4, 11, 1.05, 2); }
+    const ring = lod ? [[0.3, 2.4, 5.2], [1.9, 2.3, 5.9], [3.4, 2.5, 5.1], [4.9, 2.3, 5.7]] : [[0.2, 2.6, 5], [1.45, 2.4, 5.9], [2.7, 2.7, 5.1], [3.95, 2.4, 6], [5.2, 2.6, 5.2]];
+    ring.forEach(([a, r, y], k) => { const x = Math.cos(a) * r, z = Math.sin(a) * r; if (lod) m.block(x, y - 1.5, z, 4.2, 3.1, k & 1 ? LEAF : DARK, { turn: a, cap: k & 1 ? LIGHT : LEAF, low: 1, top: 0.86 }); else cloud(m, x, y, z, 3.7, 2.4, k & 1 ? LEAF : DARK, a, k & 1 ? LIGHT : LEAF); });
+    if (lod) m.block(0, 5.4, 0, 4.8, 4.8, LIGHT, { turn: 0.7, top: 0.72, cap: TIP, low: 2 }); else { cloud(m, 0.2, 7.6, -0.1, 4.6, 2.6, LIGHT, 0.5, LIGHT); cloud(m, -0.3, 9.2, 0.3, 2.8, 1.8, LIGHT, 0.2, TIP); }
   },
   8(m, lod) {   // spread: elm, oak, jungle trees: a tall trunk under a wide flat-topped canopy in two storeys (13 m, 12 m wide)
     m.block(0, 0, 0, lod ? 0.9 : 1.3, lod === 2 ? 7 : 5.6, BARK, { top: 0.6, ends: 0 });
     if (lod === 2) { m.block(0, 5.6, 0, 9.4, 3, LEAF, { turn: 0.5, cap: LIGHT, low: 1, ends: 1 }); m.block(0.3, 7.6, 0, 6.4, 3.2, LIGHT, { turn: 1.2, top: 0.75, cap: TIP, ends: 1 }); return; }
     if (!lod) { for (const [a, r, y] of [[0.2, 3.2, 7.4], [1.8, 3, 7], [3.4, 3.3, 7.6], [5, 3, 7.2]]) m.beam([0, 4.4, 0], [Math.cos(a) * r, y, Math.sin(a) * r], 0.5, 0.32, 0.5, 0.32, BARK_D, { ends: 0 }); for (const a of [0.6, 2.7, 4.8]) m.beam([0, 0.9, 0], [Math.cos(a) * 1.3, -0.2, Math.sin(a) * 1.3], 0.5, 0.3, 0.6, 0.3, BARK, { ends: 0 }); }
-    const ring = lod ? [[0.2, 3.1, 6.9], [2.3, 3.2, 7.3], [4.3, 3.1, 7]] : [[0.1, 3.5, 6.9], [1.15, 3.2, 7.7], [2.25, 3.6, 7], [3.3, 3.3, 7.8], [4.35, 3.5, 7], [5.35, 3.2, 7.5]];
-    ring.forEach(([a, r, y], k) => { const x = Math.cos(a) * r, z = Math.sin(a) * r; if (lod) m.block(x, y - 1.2, z, 5.6, 2.6, k & 1 ? LEAF : DARK, { turn: a, cap: LEAF, low: 1 }); else { m.block(x, y - 1, z, 4.3, 2, k & 1 ? LEAF : DARK, { turn: a, low: 1, cap: k & 1 ? LIGHT : LEAF }); m.block(x, y - 1.35, z, 3.1, 2.8, k & 1 ? LEAF : DARK, { turn: a + 0.785, low: 1, cap: k & 1 ? LIGHT : LEAF }); } });
-    if (lod) m.block(0, 7.4, 0, 5.6, 3, LIGHT, { turn: 0.7, top: 0.75, cap: TIP, low: 2 }); else { cloud(m, 0.4, 9.2, 0.3, 5.2, 1.9, LIGHT, 0.3, LIGHT); cloud(m, -0.6, 10.5, -0.4, 3.2, 1.5, LIGHT, 0.9, TIP); leaves(m, 5.3, 8.2, 4.4, 10, 1.15, 5); }
+    const ring = lod ? [[0.2, 3.3, 6.9], [1.5, 3.1, 7.6], [2.8, 3.4, 7], [4, 3.2, 7.7], [5.2, 3.3, 7.1]] : [[0.1, 3.5, 6.9], [1.15, 3.2, 7.7], [2.25, 3.6, 7], [3.3, 3.3, 7.8], [4.35, 3.5, 7], [5.35, 3.2, 7.5]];
+    ring.forEach(([a, r, y], k) => { const x = Math.cos(a) * r, z = Math.sin(a) * r; if (lod) m.block(x, y - 1.2, z, 4.5, 2.5, k & 1 ? LEAF : DARK, { turn: a, cap: k & 1 ? LIGHT : LEAF, low: 1, top: 0.88 }); else { m.block(x, y - 1, z, 4.3, 2, k & 1 ? LEAF : DARK, { turn: a, low: 2, cap: k & 1 ? LIGHT : LEAF }); m.block(x, y - 1.35, z, 3.1, 2.8, k & 1 ? LEAF : DARK, { turn: a + 0.785, low: 2, cap: k & 1 ? LIGHT : LEAF }); } });
+    if (lod) m.block(0, 7.4, 0, 5.6, 3, LIGHT, { turn: 0.7, top: 0.75, cap: TIP, low: 2 }); else { cloud(m, 0.4, 9.2, 0.3, 5.2, 1.9, LIGHT, 0.3, LIGHT); cloud(m, -0.6, 10.5, -0.4, 3.2, 1.5, LIGHT, 0.9, TIP); }
   },
   6(m, lod) {   // cone: spruce, fir (15 m, 6.5 m wide)
     m.block(0, 0, 0, 0.7, lod === 2 ? 3 : 2.6, BARK_D, { ends: 0 });
@@ -155,9 +177,9 @@ const DESIGN = {
     for (let k = 0; k < fronds; k++) {
       const a = k / fronds * Math.PI * 2 + (k & 1 ? 0.16 : 0), lift = lod === 2 ? 0.5 : k % 3 === 0 ? 1 : k % 3 === 1 ? 0.35 : -0.2, R = lod === 2 ? 3.6 : 3.3 + (k % 3) * 0.28, c = Math.cos(a), s = Math.sin(a), at = (r, y, w) => [top[0] + c * r, top[1] + y, top[2] + s * r, w];
       const color = lift > 0.6 ? LIGHT : lift > 0 ? LEAF : DARK;
-      if (lod === 2) m.strip([at(0.1, 0.1, 0.9), at(R * 0.6, 0.35, 1.5), at(R, -1.3, 0.3)], color, false);
-      else if (lod) m.strip([at(0.1, 0.05, 0.6), at(R * 0.5, 0.45 + lift * 0.5, 1.05), at(R, -0.9 + lift * 0.7, 0.2)], color, true, color);
-      else m.strip([at(0.1, 0.05, 0.42), at(R * 0.34, 0.5 + lift * 0.45, 0.95), at(R * 0.7, 0.3 + lift * 0.5, 0.9), at(R, -0.95 + lift * 0.75, 0.16)], color, true, lift > 0.6 ? TIP : LIGHT);
+      if (lod === 2) m.strip([at(0.1, 0.1, 0.9), at(R * 0.6, 0.35, 1.5), at(R, -1.3, 0)], color, false);
+      else if (lod) m.strip([at(0.1, 0.05, 0.6), at(R * 0.5, 0.45 + lift * 0.5, 1.05), at(R, -0.9 + lift * 0.7, 0)], color, true, color);
+      else m.strip([at(0.1, 0.05, 0.42), at(R * 0.34, 0.5 + lift * 0.45, 0.95), at(R * 0.7, 0.3 + lift * 0.5, 0.9), at(R, -0.95 + lift * 0.75, 0)], color, true, lift > 0.6 ? TIP : LIGHT);
     }
     if (!lod) { m.block(top[0], top[1] - 0.35, top[2], 0.62, 0.62, PALM_D, { turn: 0.5 }); for (const a of [0.5, 2.6, 4.6]) m.block(top[0] + Math.cos(a) * 0.38, top[1] - 0.52, top[2] + Math.sin(a) * 0.38, 0.32, 0.36, NUT, { turn: a }); }
   },
@@ -174,10 +196,10 @@ const DESIGN = {
     for (const [a, y, r, h] of [[0.4, 1.4, 0.95, 1.7], [3.4, 2, 0.85, 1.3]]) { const x = Math.cos(a) * r, z = Math.sin(a) * r; m.beam([0, y, 0], [x, y, z], 0.42, 0.42, 0.42, 0.42, DARK, { ends: 1 }); m.block(x, y - 0.2, z, 0.46, h, LEAF, { top: 0.85, turn: a, cap: TIP, ends: 1 }); }
   },
   9(m) {   // a tuft of grass: five blades, lit like the ground they grow from
-    for (let k = 0; k < 5; k++) { const a = k * 1.32, c = Math.cos(a), s = Math.sin(a), h = 0.36 + (k * 7 % 5) * 0.07, w = 0.055, r = 0.05 + (k % 3) * 0.05, x = c * r, z = s * r, x1 = c * (r + 0.13), z1 = s * (r + 0.13), q = [[x - s * w, -0.03, z + c * w], [x + s * w, -0.03, z - c * w], [x1 + s * w * 0.25, h, z1 - c * w * 0.25], [x1 - s * w * 0.25, h, z1 + c * w * 0.25]], color = k & 1 ? LEAF : LIGHT; m.face(q[0], q[1], q[2], q[3], color, [1, 1, 3, 3], x + c * 9, 0, z + s * 9, true); m.face(q[0], q[1], q[2], q[3], color, [1, 1, 3, 3], x - c * 9, 0, z - s * 9, true); }
+    for (let k = 0; k < 5; k++) { const a = k * 1.32, c = Math.cos(a), s = Math.sin(a), h = 0.36 + (k * 7 % 5) * 0.07, w = 0.055, r = 0.05 + (k % 3) * 0.05, x = c * r, z = s * r, x1 = c * (r + 0.13), z1 = s * (r + 0.13), q = [[x - s * w, -0.03, z + c * w], [x + s * w, -0.03, z - c * w], [x1, h, z1], [x1, h, z1]], color = k & 1 ? LEAF : LIGHT; m.face(q[0], q[1], q[2], q[3], color, [1, 1, 3, 3], x + c * 9, 0, z + s * 9, true); m.face(q[0], q[1], q[2], q[3], color, [1, 1, 3, 3], x - c * 9, 0, z - s * 9, true); }
   },
   10(m) {   // a fern: six arching fronds
-    for (let k = 0; k < 6; k++) { const a = k * 1.047 + (k & 1) * 0.2, c = Math.cos(a), s = Math.sin(a), R = 0.95 + (k % 3) * 0.14, at = (r, y, w) => [c * r, y, s * r, w]; m.strip([at(0.03, 0.05, 0.1), at(R * 0.5, 0.52 + (k & 1) * 0.12, 0.34), at(R, 0.2, 0.05)], k & 1 ? LEAF : LIGHT, false, k & 1 ? LIGHT : TIP); }
+    for (let k = 0; k < 6; k++) { const a = k * 1.047 + (k & 1) * 0.2, c = Math.cos(a), s = Math.sin(a), R = 0.95 + (k % 3) * 0.14, at = (r, y, w) => [c * r, y, s * r, w]; m.strip([at(0.03, 0.05, 0.1), at(R * 0.5, 0.52 + (k & 1) * 0.12, 0.34), at(R, 0.2, 0)], k & 1 ? LEAF : LIGHT, false, k & 1 ? LIGHT : TIP); }
   },
   11(m) {   // flowers: three blossoms over a few leaves
     for (let k = 0; k < 3; k++) { const a = k * 2.1 + 0.4, x = Math.cos(a) * 0.17, z = Math.sin(a) * 0.17, h = 0.3 + k * 0.08; m.block(x, h, z, 0.15, 0.1, k === 1 ? TIP : LIGHT, { turn: a, ends: 1 }); m.beam([x * 0.3, 0, z * 0.3], [x, h, z], 0.03, 0.03, 0.03, 0.03, DARK, { ends: 0 }); }
@@ -192,8 +214,8 @@ const BODY = `#include <begin_vertex>
   vec3 fO = (modelMatrix * instanceMatrix * vec4(0., 0., 0., 1.)).xyz; float fA = distance(fO, floraA), fB = distance(fO, floraB);
   float wA = step(floraBand.x, fA) * (1. - step(floraBand.y, fA)), wB = step(floraBand.x, fB) * (1. - step(floraBand.y, fB));
   floraV = wB > .5 ? mix(wA, 1., floraK) : -(wA * (1. - floraK));
-  // inside a crown the view looks through it
-  vec3 fC = cameraPosition - fO; float fIn = floraInfo.y > 0. ? smoothstep(.72, 1.02, max(length(fC.xz) / floraInfo.y, abs(fC.y - floraInfo.z) / (floraInfo.z * .95))) : 1.; if (fIn < 1. && floraV > 0.) floraV = min(floraV, .12 + .88 * fIn);
+  // a crown the view is inside of is left out (dithered only at its very edge)
+  vec3 fC = cameraPosition - fO; float fIn = floraInfo.y > 0. ? smoothstep(1., 1.25, max(length(fC.xz) / floraInfo.y, abs(fC.y - floraInfo.z) / (floraInfo.z * .95))) : 1.; if (fIn < 1. && floraV > 0.) floraV = min(floraV, fIn);
   float fS = abs(floraV) < .001 ? 0. : floraInfo.x > 0. ? 1. - smoothstep(floraInfo.x * .78, floraInfo.x, distance(fO, cameraPosition)) : 1.;
   float fW = floraSway * position.y; transformed.x += sin(uAfTime * 1.3 + fO.x * .21 + fO.z * .17 + position.y * .2) * fW; transformed.z += cos(uAfTime * 1.05 + fO.z * .23 + position.x * .3) * fW;
   transformed *= fS;
@@ -227,7 +249,7 @@ function* models() {
   depth.customProgramCacheKey = () => 'flora-depth3';
   for (let shape = 0; shape < 12; shape++) slots[shape] = { near: null, mid: null, far: null, single: null, cover: null };
   for (const [shapes, lod, model, band, capacity] of PLAN) {
-    const plant = new Plant(); DESIGN[model](plant, lod === 'mid' ? 1 : lod === 'far' ? model === 5 ? 1 : 2 : 0); const geo = plant.geometry(); yield;
+    const plant = new Plant(); DESIGN[model](plant, lod === 'mid' ? 1 : lod === 'far' ? model === 5 ? 1 : 2 : 0); const geo = lod === 'near' && model !== 2 && model !== 5 ? yield* plant.voxels(model === 8 ? 0.65 : model === 6 || model === 0 ? 0.55 : 0.5) : plant.geometry(); yield;
     const pal = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4), info = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3); pal.setUsage(THREE.DynamicDrawUsage); info.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('floraPalette', pal); geo.setAttribute('floraInfo', info);
     const im = new THREE.InstancedMesh(geo, materials[band], capacity); im.name = 'flora-' + model + '-' + lod; im.count = 0; im.frustumCulled = false; im.castShadow = lod === 'near' && model !== 5; im.receiveShadow = true; im.customDepthMaterial = depth; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.layers.set(31); group.add(im); F.meshes.push(im);
     const batch = { lod, mesh: im, capacity, write: 0, tris: geo.index.count / 3, stageMat: new Float32Array(capacity * 16), stagePal: new Float32Array(capacity * 4), stageInfo: new Float32Array(capacity * 3) }; batches.push(batch);
@@ -321,7 +343,7 @@ function coverChunk(ix, iz) {
   return list;
 }
 // ---------------------------------------------------------------- selection
-const CROWN = [[4.6, 6.6], [3.2, 9], [0, 0], [0, 0], [0, 0], [0, 0], [3.1, 5.4], [2.6, 7], [6, 7.8]];   // crown radius, height of its middle
+const CROWN = [[4.6, 6.6], [3.8, 9], [0, 0], [1.3, 0.8], [0, 0], [0, 0], [4.2, 6.4], [2.9, 7], [6, 7.8]];   // crown radius, height of its middle
 function put(batch, x, y, z, sx, sy, rot, pal, range, radius, middle) {
   if (batch.write >= batch.capacity) return; const index = batch.write++;
   position.set(x, y, z); rotation.setFromAxisAngle(up, rot); scale.set(sx, sy, sx); matrix.compose(position, rotation, scale);
@@ -332,7 +354,7 @@ function upload(attr, count) { attr.clearUpdateRanges(); attr.addUpdateRange(0, 
 let far = 800;
 function* select() {
   F.stats.phase = 'select'; pass++;
-  const cp = AF.camera.position, cx = cp.x, cy = cp.y, cz = cp.z, L = AF.LOD, near = L.floraNear, mid = L.floraMid, view = L.view, shrub = (AF.MOBILE ? 34 : 60) * view, cover = (AF.MOBILE ? 26 : 46) * view, behind = (AF.MOBILE ? 60 : 90) ** 2; far = L.floraFar;
+  const cp = AF.camera.position, cx = cp.x, cy = cp.y, cz = cp.z, L = AF.LOD, near = L.floraNear, view = L.view, mid = Math.min(L.floraMid, (AF.MOBILE ? 26 : AF.GFX.lite ? 36 : 44) * view), shrub = (AF.MOBILE ? 34 : 60) * view, cover = (AF.MOBILE ? 26 : 46) * view, behind = (AF.MOBILE ? 60 : 90) ** 2; far = L.floraFar;
   materials.near.userData.band.value.set(-1, mid); materials.mid.userData.band.value.set(mid, near); materials.far.userData.band.value.set(near, 1e9); materials.shrub.userData.band.value.set(-1, shrub); materials.shrubFar.userData.band.value.set(shrub, 1e9);
   uniforms.floraShadow.value = AF.MOBILE ? 25 : 55;
   // a wider frustum than the camera's: a turn of the head finds the trees already selected (no pop while the next pass runs)
@@ -352,8 +374,8 @@ function* select() {
       if (distance > behind) { sphere.center.set(entry.x, entry.y + 7 * entry.sy, entry.z); sphere.radius = 12 + 8 * entry.sx; if (!frustum.intersectsSphere(sphere)) continue; }
       const slot = slots[entry.shape];
       if (slot.single) putEntry(slot.single, entry);
-      else if (slot.mid) { if (distance < (mid + 30) ** 2) putEntry(slot.near, entry); if (distance > (mid - 30) ** 2 && distance < (near + 32) ** 2) putEntry(slot.mid, entry); if (distance > (near - 32) ** 2) putEntry(slot.far, entry); }
-      else { if (distance < (shrub + 28) ** 2) putEntry(slot.near, entry); if (distance > (shrub - 28) ** 2) putEntry(slot.far, entry); }
+      else if (slot.mid) { if (distance < (mid + EDGE) ** 2) putEntry(slot.near, entry); if (distance > (mid - EDGE) ** 2 && distance < (near + EDGE) ** 2) putEntry(slot.mid, entry); if (distance > (near - EDGE) ** 2) putEntry(slot.far, entry); }
+      else { if (distance < (shrub + EDGE) ** 2) putEntry(slot.near, entry); if (distance > (shrub - EDGE) ** 2) putEntry(slot.far, entry); }
     }
     if (bi % 3 === 0) yield;
   }
@@ -395,9 +417,10 @@ AF.stream.register('flora-build', { order: 40, gen: true, work, near: () => AF.r
 // the LOD eye follows the camera in steps: each one fades the few trees whose level changed, everything else stays solid
 AF.onTick('flora-lod', 877, (dt) => {
   const A = uniforms.floraA.value, B = uniforms.floraB.value, K = uniforms.floraK, cp = AF.camera.position, d2 = B.distanceToSquared(cp);
-  if (AF.stream.loading || d2 > 3600) { A.copy(cp); B.copy(cp); K.value = 1; return; }
+  if (AF.stream.loading) { A.copy(cp); B.copy(cp); K.value = 1; return; }
   if (K.value < 1) { K.value = Math.min(1, K.value + dt / FADE_S); return; }
-  if (d2 > STEP * STEP) { A.copy(B); B.copy(cp); K.value = 0; }
+  // (never farther from the last selection than its margin: a level that isn't resident is never asked for)
+  if (d2 > STEP * STEP && (cp.x - lastX) ** 2 + (cp.y - lastY) ** 2 + (cp.z - lastZ) ** 2 < (EDGE - 2) ** 2) { A.copy(B); B.copy(cp); K.value = 0; }
 });
 AF.test('flora: biome populations and reusable palm/shrub API', () => {
   F.settle(); const counts = { range: 0, forest: 0, farmland: 0, valley: 0, island: 0 }; for (const entry of F.records) if (entry.shape !== 3 && counts[entry.biome] !== undefined) counts[entry.biome]++;
@@ -414,7 +437,7 @@ AF.test('flora: every plant stands in the ground', () => {
   return { ok: checked > 300 && !floating && sunk < checked * 0.01, info: checked + ' plants, floating ' + floating + ', sunk ' + sunk };
 });
 AF.test('flora: shared instanced draws in one program with a bounded triangle load', () => {
-  F.settle(); const S = F.stats, near = Object.entries(S.models).filter(([name]) => name.endsWith('-near')).every(([, tris]) => tris <= 420), farOk = Object.entries(S.models).filter(([name]) => /^flora-[01678]-far|^flora-2-far/.test(name)).every(([, tris]) => tris <= 40);
+  F.settle(); const S = F.stats, near = Object.entries(S.models).filter(([name]) => name.endsWith('-near')).every(([, tris]) => tris <= 1500), farOk = Object.entries(S.models).filter(([name]) => /^flora-[01678]-far|^flora-2-far/.test(name)).every(([, tris]) => tris <= 40);
   return { ok: F.meshes.length === PLAN.length && S.draws <= 24 && S.triangles < 300000 && near && farOk && F.meshes.every((mesh) => mesh.frustumCulled === false && mesh.material.customProgramCacheKey() === 'flora-v3'), info: S.draws + ' draws, ' + S.triangles + ' triangles, models ' + JSON.stringify(S.models) };
 });
 } catch (e) { AF.partError('44-flora.js', e); }

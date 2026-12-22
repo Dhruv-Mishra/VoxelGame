@@ -43,14 +43,14 @@ function geometryFrom(pre) {
 function* build(entry) {
   const revision = entry.propRevision ?? 0, pre = entry.pre;
   entry.pre = null;
-  let geo;
-  if (pre) { R.workerBuilt++; entry.rim.set(pre.rim); geo = pre.n ? geometryFrom(pre) : null; entry.fine = pre.fine; }
-  else { const n = yield* O.meshTileG(entry, entry.rim); entry.fine = terrainBuf.fine; geo = n ? yield* terrainBuf.geometryG(true) : null; }
+  let geo, steep = 0, tall = false;
+  if (pre) { R.workerBuilt++; entry.rim.set(pre.rim); geo = pre.n ? geometryFrom(pre) : null; entry.fine = pre.fine; steep = pre.steep; }
+  else { const n = yield* O.meshTileG(entry, entry.rim); entry.fine = terrainBuf.fine; steep = terrainBuf.steep; geo = n ? yield* terrainBuf.geometryG(true) : null; }
   yield;
   if (O.props.length) {
     const props = [];
     if (geo) props.push({ geo, x: 0, y: 0, z: 0, rot: 0 });
-    for (const prop of O.props) if (prop.x >= entry.x && prop.x < entry.x + entry.size && prop.z >= entry.z && prop.z < entry.z + entry.size && !(entry.level >= 3 && prop.geo.userData.small)) props.push(prop);
+    for (const prop of O.props) if (prop.x >= entry.x && prop.x < entry.x + entry.size && prop.z >= entry.z && prop.z < entry.z + entry.size && !(entry.level >= 3 && prop.geo.userData.small)) { props.push(prop); if (!tall && prop.geo.boundingBox.max.y > 1.6) tall = true; }
     if (props.length > (geo ? 1 : 0)) {
       const pick = (prop) => entry.level >= 3 && prop.geo.userData.lod2 ? prop.geo.userData.lod2 : entry.level > 0 && prop.geo.userData.lod ? prop.geo.userData.lod : prop.geo;
       const merged = yield* AF.world.mergePropsG(props, pick, true);
@@ -64,7 +64,7 @@ function* build(entry) {
     for (const attribute of Object.values(geo.attributes)) bytes += attribute.array.byteLength;
     const mesh = new THREE.Mesh(geo, AF.mat.voxel);
     mesh.name = 'outland-L' + entry.level; mesh.userData.owner = mesh.name; mesh.receiveShadow = true;
-    mesh.castShadow = entry.level <= 1;
+    mesh.castShadow = entry.level <= 1 && (tall || steep > 0.05);   // (open flat ground has nothing to cast)
     mesh.matrixAutoUpdate = false; mesh.updateMatrix(); mesh.visible = false;
     group.add(mesh); entry.meshes.push(mesh); entry.bytes = bytes; R.bytes += bytes;
     AF.releaseStaticGeometry(geo);
@@ -434,10 +434,10 @@ AF.onBuild('outland-lake', 498, () => {
     for (let index = 0; index < pts.length; index++) {
       const before = pts[Math.max(0, index - 1)], after = pts[Math.min(pts.length - 1, index + 1)], tx = after[0] - before[0], tz = after[1] - before[1], length = Math.hypot(tx, tz) || 1;
       const base = points.length / 3; points.push(pts[index][0] - tz / length * half, levels[index], pts[index][1] + tx / length * half, pts[index][0] + tz / length * half, levels[index], pts[index][1] - tx / length * half);
-      if (index) indices.push(base - 2, base, base - 1, base - 1, base, base + 1);
+      if (index && (pts[index][0] - pts[index - 1][0]) ** 2 + (pts[index][1] - pts[index - 1][1]) ** 2 > 0.04) indices.push(base - 2, base, base - 1, base - 1, base, base + 1);   // (sheer falls: the sheet below)
     }
   };
-  for (const river of O.rivers) ribbon(river.pts, river.levels, river.hw + 1.2);
+  for (const river of O.rivers) ribbon(river.pts, river.levels, river.hw + (river.hw < 2 ? 0.55 : 1.2));
   const RV = AF.PLAN.river;
   if (RV.headY) { const pts = [], levels = []; for (let z = W.Z0; z <= RV.z0 - 14; z += 2) { pts.push([RV.x(z), z]); levels.push(AF.lerp(RV.headY, 16, (z - W.Z0) / (RV.z0 - 14 - W.Z0))); } ribbon(pts, levels, 5); }
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3)); geo.setIndex(indices); geo.computeVertexNormals(); geo.computeBoundingBox(); geo.computeBoundingSphere();
@@ -458,14 +458,22 @@ AF.onBuild('outland-lake', 498, () => {
       along += Math.hypot(length, river.levels[index - 1] - river.levels[index]); const base = vertex(index); fi.push(prev, base, prev + 1, prev + 1, base, base + 1); prev = base;
     }
   }
+  // every sheer fall is a body of water, not a sheet: its two sides close back to the rock
+  for (const river of O.rivers) for (const f of river.falls || []) for (const side of [-1, 1]) {
+    const half = (river.hw + 0.15) * side, x = f.x + f.ux * 0.87 - f.uz * half, z = f.z + f.uz * 0.87 + f.ux * half, base = fp.length / 3, h = f.y0 - f.y1;
+    for (const [back, down] of [[0, 0], [1.9, 0], [0, h], [1.9, h]]) { fp.push(x - f.ux * back, f.y0 + 0.06 - down, z - f.uz * back); fuv.push(back - 1, down); }
+    if (side < 0) fi.push(base, base + 1, base + 2, base + 2, base + 1, base + 3); else fi.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+  }
   if (fi.length) {
     const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.Float32BufferAttribute(fp, 3)); fg.setAttribute('fallUV', new THREE.Float32BufferAttribute(fuv, 2)); fg.setIndex(fi); fg.computeVertexNormals();
     const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uAfTime = AF.mat.uniforms.uAfTime;
-      shader.vertexShader = 'attribute vec2 fallUV; varying vec2 vFall;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvFall = fallUV;');
-      shader.fragmentShader = 'uniform float uAfTime; varying vec2 vFall;\n' + shader.fragmentShader.replace('vec4 diffuseColor = vec4( diffuse, opacity );',
-        'float fallS = fract(vFall.y * 0.3 - uAfTime * 1.4 + sin(vFall.x * 1.9 + vFall.y * 0.2) * 0.35); float fallK = smoothstep(0.0, 0.2, fallS) * (1.0 - smoothstep(0.5, 0.85, fallS)) * (1.0 - smoothstep(0.6, 1.0, abs(vFall.x) / 3.8));\nvec4 diffuseColor = vec4(mix(vec3(0.3, 0.52, 0.6), vec3(0.93, 0.97, 1.0), 0.12 + 0.78 * fallK), 1.0);');
+      shader.vertexShader = 'attribute vec2 fallUV; varying vec2 vFall; varying float vFallN;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvFall = fallUV; vFallN = normal.y;');
+      // strands a quarter of a metre wide, each with its own pace, in blocks of white, pale and deep water; frayed at the sides
+      shader.fragmentShader = 'uniform float uAfTime; varying vec2 vFall; varying float vFallN;\nfloat fallH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n' + shader.fragmentShader.replace('vec4 diffuseColor = vec4( diffuse, opacity );',
+        'float fallC = floor(vFall.x * 4.0), fallR = fallH(vec2(fallC, 3.0)), fallS = vFall.y * 1.6 - uAfTime * (2.6 + fallR * 1.6) + fallR * 9.0, fallB = fallH(vec2(fallC, floor(fallS))), fallE = smoothstep(0.55, 1.0, abs(vFall.x) / 1.7);\n'
+        + 'vec3 fallCol = mix(vec3(0.16, 0.44, 0.52), vec3(0.42, 0.7, 0.76), step(0.3, fallB)); fallCol = mix(fallCol, vec3(0.86, 0.94, 0.96), step(0.58 - 0.25 * fallE, fallB)); if (vFallN > 0.6) fallCol = mix(fallCol, vec3(0.3, 0.56, 0.62), 0.45);\nvec4 diffuseColor = vec4(fallCol * 0.82, 1.0);');
     };
     mat.customProgramCacheKey = () => 'outland-falls';
     const falls = new THREE.Mesh(fg, mat); falls.name = 'outland-falls'; falls.receiveShadow = true; AF.scene.add(falls);

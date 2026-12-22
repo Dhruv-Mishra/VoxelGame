@@ -20,20 +20,24 @@ const hex = [AF.PAL.hex[AF.col('grass')], 0x5d8a37, 0x757f80, 0xeef3f5, 0xd8c79e
   // Serena Isle + Corsair Key tops: 59 sandy tufts, 60 dune grass, 61-64 the lawns light to deep, 65 / 66 jungle floor, 67 leaf litter,
   // 68 olive scrub, 69 volcanic soil, 70 / 71 light / dark ash, 72-74 scoria (red, orange, dark), 75 / 76 worn path
   0xd3cb8c, 0xa9b164, 0x90ae50, 0x7ca046, 0x68913c, 0x558036, 0x47732f, 0x3a642c, 0x5c6236,
-  0x6d7d40, 0x6b5646, 0x877464, 0x574a42, 0x8c4c3a, 0xa5674b, 0x66392d, 0xb08a5c, 0x957049,
+  0x6c863e, 0x6b5646, 0x877464, 0x574a42, 0x8c4c3a, 0xa5674b, 0x66392d, 0xb39b78, 0x9c8463,
   // rock faces, in bands by height: 77-81 limestone (cream .. dark seam), 82-86 basalt (.. ash seam, iron seam), 87 / 88 soil under turf,
   // 89 wave-cut wet rock, 90 algae, 91 sunlit shallows, 92 deeper sand
   0xecdfbe, 0xdfcda4, 0xcbb68b, 0xb39c73, 0x937d5b, 0x645c57, 0x524c48, 0x423d3a, 0x776c62, 0x6c5146, 0x776149, 0x64503c,
   0x6b6350, 0x66734a, 0xd9cc9e, 0xa9b592,
   // 93-97 the range (blue grey, grey, warm grey, dark, pale seam), 98-101 the desert's red beds, 102 mountain soil, 103 / 104 alpine
   // grass, 105 snow in shade, 106-108 the mainland's rocky shore, 109 river-side grass, 110 gravel shoulder
-  0x7c868a, 0x8f938f, 0x9e988b, 0x697174, 0xb0aa9b, 0xd29864, 0xbd764a, 0xe2b780, 0xa4603f, 0x7d6f58, 0x8b9850, 0x748641,
+  0x717d84, 0x828a8d, 0x918f88, 0x5c666b, 0xa0a4a3, 0xd29864, 0xbd764a, 0xe2b780, 0xa4603f, 0x7d6f58, 0x8b9850, 0x748641,
   0xd3dfe6, 0x9b978a, 0x86857b, 0xb3ac9a, 0x6f9040, 0xa3957a];
 const GRASS = new Set([0, 1, 9, 15, 16, 23, 40, 41, 45, 46, 56, 61, 62, 63, 64, 65, 66, 103, 104, 109]);
 const GRAVEL = new Set([12, 42, 44, 67, 69, 70, 71, 72, 73, 74, 75, 76, 102, 110]);
 const pal = O.pal = hex.map((value, index) => index >= 34 && index <= 38 ? AF.col(value, { jitter: 0.2, edge: 0.02, pat: 'asphalt' }) : index === 39 ? AF.col(value, { jitter: 0.35, edge: 0.03 })
   : index === 53 ? AF.col(value, { jitter: 0.3, edge: 0.1, pat: 'none', patTop: 'slab' })
   : AF.col(value, { jitter: 0.9, edge: index >= 77 && index <= 108 && !GRASS.has(index) ? 0.12 : 0, pat: GRASS.has(index) ? 'none' : 'stucco', patTop: GRASS.has(index) ? 'grass' : GRAVEL.has(index) ? 'tar' : 'stucco' }));
+// the same colours without a surface pattern (entries hex.length.. of O.pal): low steps lit as their top, whose pattern would smear
+// down the face
+const plain = hex.map((value) => AF.col(value, { jitter: 0.9, edge: 0, pat: 'none', patTop: 'none' }));
+for (const index of plain) pal.push(index);
 // what the riser under a top is made of: SIDE_LIP metres of the top's own colour (turf, a snow cap), then beds of its rock set by
 // absolute height, so the strata line up along a whole cliff
 const BED_H = [1, 1, 1, 2, 1, 1, 1];
@@ -415,11 +419,11 @@ function alongPath(x, z, height) {
   return height;
 }
 const isleGround = (x, z) => { let height = coveH(x, z, isleArt(x, z, isleShape(x, z))); if (ST) height = streamCarve(x, z, height); return height; };
-// the island's surface: the ground, its paths (never across the stream: footbridges), and the rock that keeps the tubes buried
+// the island's surface: the ground, its paths (never across the stream or the strip), and the rock that keeps the tubes buried
 function isleH(x, z) {
   let height = isleGround(x, z); const e = IS.e;
-  Q = height < 3.4 || IS.resort < 6 || IS.strip < 6 || IS.landing < 4 ? 0.25 : 0.5; blk = height < 2.4 && IS.cliff < 0.1 && e < 1.18 ? 2 : 1;
-  if (!ST || stD > ST.hw + 1.6) height = alongPath(x, z, height); else Q = 0.25;
+  Q = height < 3.4 || IS.resort < 6 || IS.strip < 6 || IS.landing < 4 ? 0.25 : 0.5; blk = height < 2.4 && IS.cliff < 0.1 && e < 1.18 || IS.cliff > 0.5 && e > 0.94 && !(COVE && Math.hypot(x - COVE.x, z - COVE.z) < COVE.r + 9) || IS.t > 0.2 && height > 12 && IS.d > ISLE.cone.craterR + 8 ? 2 : 1;
+  if (ST && stD <= ST.hw + 1.6) Q = 0.25; else if (IS.strip > 1) height = alongPath(x, z, height);
   if (ST && stD < ST.hw + 6) blk = 1;
   if (SC && secretAt(x, z)) { blk = 1; if (TS_.open && TS_.d < TS_.hw + SC.band + 2) fine = true; up = true; Q = 0.25; }
   const k = mainAt(x, z); if (!k) return height;
@@ -477,9 +481,9 @@ function raw(x, z) {
   if (z < -300) {
     const north = smooth(-300, -880, z), wx = x + (noise(x * 0.003 + 8, z * 0.003) - 0.5) * 95, wz = z + (noise(x * 0.003 - 17, z * 0.003 + 23) - 0.5) * 85;
     const ridge = ridges(wx * 0.006 + 14, wz * 0.006 - 12), spurs = ridges(wx * 0.017 - 2, wz * 0.011 + 5);
-    height = lerp(height, 26 + north * (62 + 140 * ridge) + spurs * 26 * smooth(-340, -650, z), smooth(-300, -420, z));
+    height = lerp(height, 26 + north * (56 + 172 * ridge ** 1.12) + spurs * 26 * smooth(-340, -650, z), smooth(-300, -420, z));
     // the range stands in rock bands with ledges between them (gentler below the tree line), broken by gullies where the bands fade
-    const crag = smooth(52, 84, height) * smooth(0.3, 0.5, noise(x * 0.012 + 3, z * 0.012 - 8));
+    const crag = smooth(52, 84, height) * (1 - 0.75 * smooth(120, 165, height)) * smooth(0.3, 0.5, noise(x * 0.012 + 3, z * 0.012 - 8));
     if (crag > 0) { const n = (noise(x * 0.01 - 6, z * 0.01 + 2) - 0.5) * 14; height += crag * (terr(height + n, 13, 0.68, 0.3) - n - height); }
     const valley = Math.exp(-(((x + 40) / (105 + Math.max(0, -z - 300) * 0.09)) ** 4)) * (1 - smooth(-700, -850, z));
     height = lerp(height, 0.25 + smooth(-300, -610, z) * 25, valley);
@@ -798,7 +802,7 @@ function colorIndex(x, z, height = O.h(x, z), slope = 0, step = 0.5) {
   if (zr < -300) {
     // the range by height: woodland floor, meadow, alpine grass, rock, snow on every ledge that can hold it
     const wide = noise(x * 0.017 - 9, z * 0.017) + f * 0.05, level = height + (wide - 0.5) * 34;
-    if (level > 166 && slope < 2.2) return patch > 0.36 ? 3 : 105;
+    if (level > 146 && slope < 2.6 + smooth(150, 200, level) * 3) return patch > 0.36 ? 3 : 105;
     if (level > 112 || slope > 2.1 && height > 34) return RANGE[wide < 0.4 ? 0 : wide < 0.6 ? 1 : 2];
     if (level > 82) return slope > 1.3 ? RANGE[tone] : patch < 0.3 ? 102 : wide > 0.5 ? 103 : 104;
     if (slope > 1.5) return tone === 1 ? 102 : 20;
@@ -1250,7 +1254,7 @@ function faceOf(lo, hi, I, s) {
   const lip = SIDE_LIP[I];
   // low steps keep the top's colour (turf up to a metre); quarter-metre ones, and sand up to half a metre, are also lit as their top,
   // so lawns, lanes and beaches read as soft slopes
-  if (rise <= Math.max(lip > 0 ? 1 : 0.5, s * 0.5) + 1e-6) { seg(lo, hi, pal[I], rise < (lip < 0 ? 0.6 : 0.3) ? 47 : (rise > 0.4 && s < 4 ? 2 : 3) | 12 | 16); return; }
+  if (rise <= Math.max(lip > 0 ? 1 : 0.5, s * 0.5) + 1e-6) { const flat = rise < (lip < 0 ? 0.6 : 0.3); seg(lo, hi, flat ? plain[I] : pal[I], flat ? 47 : (rise > 0.4 && s < 4 ? 2 : 3) | 12 | 16); return; }
   const beds = BEDS[set], thick = Math.max(BED_H[set], s);
   if (s > 2) { const k = Math.floor((lo + hi) / 2 / thick) % beds.length; seg(lo, hi, pal[lip > 0 && rise < s ? I : beds[k < 0 ? k + beds.length : k]], 13); return; }   // far off: one piece a face
   let y = hi;
