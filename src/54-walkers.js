@@ -1,11 +1,10 @@
 try {
 {
-  // Reusable local pedestrian paths: explicit [x,y,z] waypoints, shared articulated peopleKit bodies and rolling luggage.
-  const WK = AF.walkers = { paths: [], meshes: [], stats: { active:0, visible:0, draws:0 }, capacity:640 };
-  const matrix=new THREE.Matrix4(), rotation=new THREE.Quaternion(), euler=new THREE.Euler(0,0,0,'YXZ'), position=new THREE.Vector3(), scale=new THREE.Vector3();
-  let ready=false, material, bodyPlan, visibleBefore=false,torchLight,torchGuard=null,torchAcc=0,torchDist=0,torchProp=0;
-  const weaponProps=new Map();
-  const palette=(look)=>new Float32Array([AF.col(look.skin??0xefc19f),AF.col(look.top?.col??0x3f7f7c),AF.col(look.bottom?.col??0x45464b),AF.col(look.hair??0x3f2a1c)]);
+  // Reusable local pedestrian paths: explicit [x,y,z] waypoints. Everyone is a 54-rig figure: their own look up close, a shared body
+  // further off, feet planted from the distance they really moved; guns, torches, luggage and wands are shared instanced props.
+  const WK = AF.walkers = { paths: [], stats: { active:0, visible:0, posed:0 }, capacity:640 }, RG=AF.rig;
+  const hand=new THREE.Matrix4(), local=new THREE.Matrix4(), euler=new THREE.Euler(0,0,0,'YXZ');
+  let ready=false,torchLight,torchGuard=null,torchAcc=0,torchDist=0;
   WK.addPath=(name,points,{count=8,speed=1.1,mode='loop',activeRadius=180,dwell=[],luggage=0,looks=null}={})=>{
     if(!points.length||!['loop','pingpong','flow'].includes(mode)||!Number.isFinite(speed)||speed<0||!Number.isFinite(activeRadius)||activeRadius<0||!Number.isFinite(count)||count<0||!Number.isFinite(luggage)||luggage<0||luggage>1)throw new Error('Invalid walker path');
     if(WK.paths.reduce((sum,path)=>sum+path.count,0)+(count|0)>WK.capacity)throw new Error('Walker capacity exceeded');
@@ -19,7 +18,7 @@ try {
     const rng=AF.rng(WK.paths.length*733+541);
     for(let index=0;index<path.count;index++){
       const look=looks?.length?looks[index%looks.length]:AF.peopleKit.makeLook('traveler',index%3?'m':'f','adult',rng);
-      const actor=new Actor({s:path.length*index/Math.max(1,path.count),dir:1,wait:0,gap:0,gap0:2+(index*1.7)%4,idx:index,lag:0,ph:index*1.7,x:0,y:0,z:0,yaw:0,look,pal:palette(look),bag:rng()<luggage,moving:false,frame:0});
+      const actor=new Actor({s:path.length*index/Math.max(1,path.count),dir:1,wait:0,gap:0,gap0:2+(index*1.7)%4,idx:index,lag:0,ph:index*1.7,x:0,y:0,z:0,yaw:0,look,bag:rng()<luggage,moving:false,frame:0});
       locate(path,actor);path.actors.push(actor);
     }
     WK.paths.push(path);return path;
@@ -56,14 +55,14 @@ try {
     actor.s=a+(b-a)*u;actor.moving=b!==a;actor.dir=b<a?-1:1;actor.wait=actor.moving?0:tl.dur[lo]*(1-u);actor.ph=(tl.dc[lo]+Math.abs(b-a)*u)*4;
     locate(path,actor);
   }
-  const easeLag=(a,dt)=>{if(a.lag)a.lag-=Math.sign(a.lag)*Math.min(Math.abs(a.lag),dt*0.4);};
+  const easeLag=(a,dt)=>{if(a.lag&&!a.ctl)a.lag-=Math.sign(a.lag)*Math.min(Math.abs(a.lag),dt*0.4);};
   WK.distance2=(path,camera)=>Math.max(path.minX-camera.x,0,camera.x-path.maxX)**2+Math.max(path.minY-camera.y,0,camera.y-path.maxY)**2+Math.max(path.minZ-camera.z,0,camera.z-path.maxZ)**2;
   // reactions to the player (77-combat): shoved (stagger), knocked flat (down s, then they get up), scared (run along the path, or cower
   // in place when the path has no speed). Offsets from the path ease back once they walk on. State lives on the actor (actor.rx), made once.
   class Actor {
     constructor(o={}){
       this.s=o.s??0;this.dir=o.dir??1;this.wait=o.wait??0;this.gap=o.gap??0;this.gap0=o.gap0??2;this.idx=o.idx??0;this.lag=o.lag??0;this.ph=o.ph??0;
-      this.x=o.x??0;this.y=o.y??0;this.z=o.z??0;this.yaw=o.yaw??0;this.look=o.look??null;this.pal=o.pal??null;this.bag=!!o.bag;
+      this.x=o.x??0;this.y=o.y??0;this.z=o.z??0;this.yaw=o.yaw??0;this.look=o.look??null;this.fig=null;this.weapon=null;this.torch=null;this.aim=0;this.carried=false;this.bag=!!o.bag;
       this.moving=false;this.frame=0;this.dead=false;this.unconscious=false;this.rx=null;this.rxOn=false;this.tilt=0;this.lift=0;
     }
     getRx(){if(!this.rx)this.rx={down:0,fall:0,st:0,fear:0,ox:0,oz:0,vx:0,vz:0,yaw:0};this.rxOn=true;return this.rx;}
@@ -117,54 +116,62 @@ try {
   // Active mission guards may be simulated by an off-site host; this evaluates only that actor, not ambient paths.
   WK.step=(path,a,dt,W)=>{if(a.dead||a.unconscious)rx(a);if(a.rxOn)react(path,a,dt,W);else{easeLag(a,dt);placeAt(path,a,W);}};
   const build=()=>{
-    const look=AF.peopleKit.makeLook('traveler','m','adult',AF.rng(54));
-    Object.assign(look,{skin:0xefc19f,hair:0x3f2a1c,hairStyle:'part',hat:'fedora',hatCol:0x3f2a1c,hatCol2:0x3f2a1c,top:{style:'shirt',col:0x3f7f7c},bottom:{style:'pants',col:0x45464b},propR:null,propL:null,skirt:null,glasses:null,beard:false,moustache:false});
-    const person=AF.peopleKit.buildPerson(look);bodyPlan=person.B;
-    const head=person.head.geometry.clone().translate(0,bodyPlan.th/16,0),torso=AF.addons.BGU.mergeGeometries([person.torso.geometry,head]);head.dispose();
-    const geometries=[torso,person.armL.geometry.clone(),person.legL.geometry.clone()];
-    for(const geometry of geometries){const source=geometry.attributes.aPal,values=new Float32Array(source.count);for(let index=0;index<source.count;index++){const hex=AF.PAL.hex[source.getX(index)],slot=[look.skin,look.top.col,look.bottom.col,look.hair].indexOf(hex);values[index]=slot<0?source.getX(index):-slot-1;}geometry.setAttribute('aPal',new THREE.BufferAttribute(values,1));}
     const bag=new AF.Model(8,18,6),dark=AF.col(0x292c32),handle=AF.col(0xbcc7ca,{metal:0.8});
     bag.box(0,1,0,8,10,6,dark);bag.box(1,10,2,2,17,3,handle);bag.box(6,10,2,7,17,3,handle);bag.box(1,17,2,7,18,3,handle);bag.box(0,0,1,2,2,5,dark);bag.box(6,0,1,8,2,5,dark);
-    geometries.push(AF.meshModel(bag,{vs:1/16,anchor:[0.5,0,0.5]}));
-    const bagPal=geometries[3].attributes.aPal,bagValues=new Float32Array(bagPal.count);for(let index=0;index<bagPal.count;index++)bagValues[index]=bagPal.getX(index)===dark?-2:bagPal.getX(index);geometries[3].setAttribute('aPal',new THREE.BufferAttribute(bagValues,1));
-    // Only configured firearm models share the luggage/torch batch; its draw and instance capacity do not grow.
-    const props=[geometries[3]],CB=AF.combat;
-    if(CB&&CB.heldGeo)for(const path of WK.paths)for(const a of path.actors){
-      const id=CB.npcGun(a.weapon);if(!id||weaponProps.has(id))continue;
-      const gun=CB.heldGeo(id);if(gun){weaponProps.set(id,props.length);props.push(gun.clone());}
-    }
+    RG.addProp('bag',AF.meshModel(bag,{vs:1/16,anchor:[0.5,0,0.5],flat:true}),48);
     const torch=new AF.Model(4,12,4),metal=AF.col(0x29323a),lens=AF.col(0xffe6a0,{emit:0.7});
     torch.box(1,3,1,3,12,3,metal);torch.box(0,0,0,4,4,4,metal);torch.box(0,0,0,4,1,4,lens);
-    const torchGeo=AF.meshModel(torch,{vs:1/16,anchor:[0.5,1,0.5]});torchProp=props.length;props.push(torchGeo);
-    for(let i=0;i<props.length;i++){
-      const g=props[i],pal=g.attributes.aPal;
-      g.setAttribute('aPal',new THREE.BufferAttribute(new Float32Array(pal.array),pal.itemSize,pal.normalized));
-      g.setAttribute('walkerPart',new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(i),1));
-    }
-    geometries[3]=AF.addons.BGU.mergeGeometries(props);for(const g of props)g.dispose();
-    for(let i=0;i<3;i++)geometries[i].setAttribute('walkerPart',new THREE.BufferAttribute(new Float32Array(geometries[i].attributes.position.count),1));
-    material=AF.mat.patchVoxel(AF.mat.voxelInst.clone(),'walker-palette');const compile=material.onBeforeCompile;
-    material.onBeforeCompile=(shader,renderer)=>{compile(shader,renderer);shader.vertexShader=shader.vertexShader.replace('attribute float aPal;','attribute float aPal; attribute vec4 walkerPalette; attribute float walkerPart; attribute float walkerProp;').replace('#include <begin_vertex>','#include <begin_vertex>\nif(abs(walkerPart-walkerProp)>0.1) transformed=vec3(0.0);').replace('vec2 pUV =','float walkerPal = aPal < -3.5 ? walkerPalette.w : aPal < -2.5 ? walkerPalette.z : aPal < -1.5 ? walkerPalette.y : aPal < -0.5 ? walkerPalette.x : aPal;\nvec2 pUV =').replace('mod(aPal,','mod(walkerPal,').replace('floor(aPal /','floor(walkerPal /');};
-    material.customProgramCacheKey=()=> 'walker-palette';
-    for(let index=0;index<geometries.length;index++){
-      const geometry=geometries[index],capacity=WK.capacity*(index===0?1:index===3?3:2),attribute=new THREE.InstancedBufferAttribute(new Float32Array(capacity*4),4);
-      attribute.setUsage(THREE.DynamicDrawUsage);geometry.setAttribute('walkerPalette',attribute);
-      const prop=new THREE.InstancedBufferAttribute(new Float32Array(capacity),1);prop.setUsage(THREE.DynamicDrawUsage);geometry.setAttribute('walkerProp',prop);
-      const mesh=new THREE.InstancedMesh(geometry,material,capacity);mesh.name='path-walkers-'+index;mesh.count=0;mesh.visible=false;mesh.frustumCulled=false;mesh.castShadow=false;mesh.receiveShadow=true;mesh.customDepthMaterial=AF.mat.depthInst;mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);AF.scene.add(mesh);WK.meshes.push(mesh);
-    }
+    RG.addProp('torch',AF.meshModel(torch,{vs:1/18,anchor:[0.5,0.75,0.5],flat:true}),16);
+    const wand=new AF.Model(2,10,2),glow=AF.col(0xff8a32,{emit:1});wand.box(0,0,0,2,7,2,glow);wand.box(0,7,0,2,10,2,metal);
+    RG.addProp('wand',AF.meshModel(wand,{vs:1/18,anchor:[0.5,0.85,0.5],flat:true}),12);
+    for(const path of WK.paths)for(const a of path.actors)figure(a);
+    WK.armed();
     AF.addLight({x:1e6,y:-1000,z:1e6,color:0xffe6a0,intensity:0,range:1.2,night:false,kind:'guard-torch',enabled:false});
     torchLight=AF.lights[AF.lights.length-1];ready=true;
   };
-  function put(mesh,index,actor,lx,ly,lz,angle=0,sx=1,sy=1,sz=1,prop=0){
-    const t=actor.tilt;if(t){const c=Math.cos(t),s=Math.sin(t),y=ly*c-lz*s;lz=ly*s+lz*c;ly=y+actor.lift;angle+=t;}   // tipped about the feet (Rx)
-    const sn=actor.sin,cs=actor.cos;position.set(actor.x+lx*cs+lz*sn,actor.y+ly,actor.z-lx*sn+lz*cs);
-    euler.set(angle,actor.yaw,0,'YXZ');rotation.setFromEuler(euler);scale.set(sx,sy,sz);matrix.compose(position,rotation,scale);mesh.setMatrixAt(index,matrix);
-    mesh.geometry.attributes.walkerPalette.array.set(actor.pal,index*4);
-    mesh.geometry.attributes.walkerProp.array[index]=prop;
-  }
+  const figure=(a)=>a.fig||(a.fig=AF.peopleKit.figure(a.look));
+  // held models of every gun an actor carries, as shared props ('gun:' + id); 77-combat and 81 call it again after arming someone new
+  const gunProp=WK.gunProp=(weapon)=>{
+    const CB=AF.combat,id=CB&&CB.npcGun?CB.npcGun(weapon):null;if(!id)return null;const key='gun:'+id;
+    if(!RG.hasProp(key)){const g=CB.heldGeo(id);if(!g)return null;RG.addProp(key,g,24);}return key;
+  };
+  WK.armed=()=>{for(const path of WK.paths)for(const a of path.actors)if(a.weapon)gunProp(a.weapon);for(const id of ['revolver','tommy','lmg'])gunProp(id);};
+  const IDLE=['look',null,'hands',null,'listen',null,'look',null];
+  // one actor's figure this frame: pose (when due), props, instance
+  const show=(path,a,dt,t)=>{
+    const f=figure(a),P=f.P,M=f.M,J=RG.J,cam=AF.camera.position,pose=a.look.pose,CB=AF.combat,R=a.rx,down=a.tilt<-0.02&&R&&R.fall>0;
+    f.x=a.x;f.y=a.y+a.lift;f.z=a.z;f.yaw=a.yaw;f.pitch=a.tilt;f.roll=0;
+    const due=f.lodAt(cam,dt),id=a.idx*1.7+path.idx*0.61,aim=a.tilt||a.dead||a.unconscious?0:(a.aim||0),cls=a.weapon&&CB?CB.holdCls(CB.npcGun(a.weapon)):null;
+    if(due){
+      WK.stats.posed++;
+      if(a.carried){   // over somebody's shoulder: folded at the hips, limbs hanging
+        P.fill(0);P[J.TX]=1.25;P[J.HX]=0.5;P[J.THL]=-1.0;P[J.THR]=-1.15;P[J.KNL]=0.5;P[J.KNR]=0.35;P[J.ALX]=-1.5+Math.sin(t*5)*0.06;P[J.ARX]=-1.35+Math.sin(t*5+1)*0.06;P[J.ELL]=P[J.ELR]=-0.25;P[J.FTL]=P[J.FTR]=0.5;
+      }else if(R&&a.rxOn&&(R.down>0||R.fall>0.02)){f.step(due,t,id);RG.fall(P,M,R.fall,id*10|0,a.tilt>0);f.lx=NaN;}
+      else if(pose==='dance'&&!(R&&a.rxOn&&R.fear>0))RG.dance(P,M,t+a.idx*0.13,a.idx*3+path.idx);
+      else if(pose==='ride'){RG.ride(P,M,t);if(cls){const H=RG.H;H.cls='pistol';H.w=1;H.aim=1;H.run=H.rk=H.pitch=H.rec=H.sway=0;RG.hold(f,H);}}
+      else{
+        f.crouch=RG.damp(f.crouch,a.low?0.9:0,8,due);f.step(due,t,id);const still=f.k<0.3,fear=R&&a.rxOn&&R.fear>0;
+        if(fear)f.act(a.moving?null:'cower',due,t,id);
+        else if(pose==='marshal'&&aim<=0)f.act(/^airport/.test(path.name)?'marshal':'work',due,t,id);
+        else f.act(still&&aim<=0&&!a.torch&&!a.bag?(a.talk?'talk':IDLE[((id*7|0)+Math.floor(t/9+a.idx*0.37))&7]):null,due,t,id);
+        f.aim+=(aim-f.aim)*Math.min(1,due*10);
+        if(cls){const H=RG.H,two=cls!=='pistol';H.cls=cls;H.w=1;H.aim=AF.smooth(0.25,1,f.aim);H.run=two?(f.v>2?1:0)*(1-H.aim):1-Math.min(1,f.aim*2.5);H.rk=0;H.pitch=a.aimP||0;H.rec=Math.max(0,1-(AF.clock.t-(a.shotT||-9))*6);H.sway=Math.sin(t*1.7+id)*0.006;if(two||f.aim>0.05||!a.torch)RG.hold(f,H);}
+        if(a.torch)RG.gesture.torch(P,M,t,1);
+        if(R&&a.rxOn&&R.st>0){const k=Math.sin(Math.min(1,R.st/0.7)*Math.PI);P[J.HX]-=0.3*k;P[J.ALX]-=0.7*k;P[J.ARX]-=0.5*k;P[J.ELL]-=0.5*k;P[J.KNL]+=0.35*k;P[J.THL]-=0.2*k;P[J.HY]-=0.05*k;}
+        if(a.bag){P[J.ARX]=0.42;P[J.ARZ]=-0.16;P[J.ART]=0;P[J.ELR]=-0.12;}
+      }
+    }
+    f.draw();
+    if(f.d2>8100)return;
+    if(cls&&f.lod<3){const key=gunProp(a.weapon);if(key&&!a.carried)RG.prop(key,RG.hand(f,true,hand,!(a.tilt<-0.4)));}
+    if(a.torch&&!down)RG.prop('torch',RG.hand(f,false,hand,false));
+    if(a.bag&&!(a.lift>0.03)){const c=Math.cos(a.yaw),s=Math.sin(a.yaw);hand.makeRotationFromEuler(euler.set(-0.32,a.yaw,0));hand.setPosition(a.x-0.42*c-0.42*s,a.y,a.z+0.42*s-0.42*c);RG.prop('bag',hand);}
+    if(pose==='marshal'&&f.gid==='marshal'&&f.g>0.5){RG.prop('wand',RG.hand(f,true,hand,false));RG.prop('wand',RG.hand(f,false,hand,false));}
+  };
+  void local;
   const update=WK.update=(dt,time)=>{
     // WK.reach (77-combat: 2.2 through a sniper scope) widens every path's active / drawn radius, so a scoped target far off is there to hit
-    if(!ready)return;const camera=AF.camera.position,reach=WK.reach>1?WK.reach:1;let active=0;
+    if(!ready)return;const camera=AF.camera.position,reach=WK.reach>1?WK.reach:1;let active=0,count=0;WK.stats.posed=0;
     for(const path of WK.paths){
       const R2=(path.activeRadius*reach)**2;
       path.active=path.enabled&&WK.distance2(path,camera)<=R2;
@@ -172,48 +179,15 @@ try {
       if(path.active)active++;
     }
     WK.stats.active=active;
-    if(!active){if(visibleBefore)for(const mesh of WK.meshes){mesh.count=0;mesh.visible=false;}visibleBefore=false;WK.stats.visible=WK.stats.draws=0;return;}
-    let count=0,bags=0;
-    for(const path of WK.paths){if(!path.active)continue;
+    if(active)for(const path of WK.paths){if(!path.active)continue;
       const R2=(path.activeRadius*reach)**2;
-      for(const actor of path.actors){WK.step(path,actor,dt,time);if(actor.gap>0)continue;
+      for(const actor of path.actors){
+        WK.step(path,actor,dt,time);if(actor.gap>0)continue;
         const distance2=(actor.x-camera.x)**2+(actor.y-camera.y)**2+(actor.z-camera.z)**2;if(distance2>R2)continue;
-        actor.sin=Math.sin(actor.yaw);actor.cos=Math.cos(actor.yaw);
-        if(distance2<3600||Math.floor(time*5)!==actor.frame){actor.frame=Math.floor(time*5);actor.stride=actor.moving?Math.sin(actor.ph)*0.42:0;actor.wave=Math.sin(time*3)*0.35;}
-        const pose=actor.look.pose;
-        // look.pose 'dance' (bounce, arms up, sway; full rate near, 5 Hz far) and 'ride' (seated astride: legs forward, hands on the bars)
-        if(pose==='dance'){
-          const beat=distance2<3600?time:actor.frame/5,b=beat*7.6+actor.ph,sway=actor.yaw+Math.sin(beat*1.3+actor.ph)*0.55,bob=Math.abs(Math.sin(b))*0.1,hip=bodyPlan.lh/16+bob,shoulder=hip+bodyPlan.th/16,arm=(bodyPlan.tw+bodyPlan.aw)/32,leg=(bodyPlan.lw+1)/32,up=-2.55+Math.sin(b)*0.45;
-          actor.sin=Math.sin(sway);actor.cos=Math.cos(sway);
-          put(WK.meshes[0],count,actor,0,hip,0,Math.sin(b*0.5)*0.08);put(WK.meshes[1],count*2,actor,arm,shoulder,0,up);put(WK.meshes[1],count*2+1,actor,-arm,shoulder,0,(actor.ph%2>1?up:-2.55-Math.sin(b)*0.45));
-          put(WK.meshes[2],count*2,actor,leg,hip,0,Math.sin(b)*0.28);put(WK.meshes[2],count*2+1,actor,-leg,hip,0,-Math.sin(b)*0.28);count++;continue;
-        }
-        if(pose==='ride'){
-          const hip=bodyPlan.lh/16*0.55,shoulder=hip+bodyPlan.th/16,arm=(bodyPlan.tw+bodyPlan.aw)/32,leg=(bodyPlan.lw+1)/32+0.04;
-          const prop=actor.weapon?weaponProps.get(AF.combat.npcGun(actor.weapon)):undefined;
-          if(prop!=null){const ar=-1.25,s=Math.sin(ar),c=Math.cos(ar);put(WK.meshes[3],bags++,actor,arm,shoulder-0.05-0.52*c-0.03*s,0.12-0.52*s+0.03*c,ar,1,1,1,prop);}
-          put(WK.meshes[0],count,actor,0,hip,0,0.25);put(WK.meshes[1],count*2,actor,arm,shoulder-0.05,0.12,-1.25);put(WK.meshes[1],count*2+1,actor,-arm,shoulder-0.05,0.12,-1.25);
-          put(WK.meshes[2],count*2,actor,leg,hip,0,-1.2);put(WK.meshes[2],count*2+1,actor,-leg,hip,0,-1.2);count++;continue;
-        }
-        const stride=actor.stride||0,hip=bodyPlan.lh/16,shoulder=hip+bodyPlan.th/16,arm=(bodyPlan.tw+bodyPlan.aw)/32,leg=(bodyPlan.lw+1)/32,work=actor.look.pose==='marshal',cower=actor.rxOn&&actor.rx.fear>0&&!actor.moving&&!actor.tilt;
-        // actor.aim (82-stealth): an armed guard raises a pistol two-handed (0 = lowered .. 1 = aimed); actor.torch: a lamp held out
-        const aim=actor.tilt?0:(actor.aim||0);
-        const right=-0.35-1.15*aim,left=actor.torch?-1.35:right;
-        const prop=actor.weapon?weaponProps.get(AF.combat.npcGun(actor.weapon)):undefined;
-        if(prop!=null){const ar=aim>0?right:-stride*0.8,s=Math.sin(ar),c=Math.cos(ar);put(WK.meshes[3],bags++,actor,aim>0?arm*0.8:arm,shoulder-0.52*c-0.03*s,-0.52*s+0.03*c,ar,1,1,1,prop);}
-        if(actor.torch){const s=Math.sin(left),c=Math.cos(left);put(WK.meshes[3],bags++,actor,-arm*0.75,shoulder-0.52*c,-0.52*s,left,1,1,1,torchProp);}
-        if(aim>0){put(WK.meshes[0],count,actor,0,hip,0);put(WK.meshes[1],count*2,actor,arm*0.8,shoulder,0,-0.35-1.15*aim);put(WK.meshes[1],count*2+1,actor,-arm*0.75,shoulder,0,-0.3-1.2*aim);
-          put(WK.meshes[2],count*2,actor,leg,hip,0,stride);put(WK.meshes[2],count*2+1,actor,-leg,hip,0,-stride);
-          count++;continue;}
-        put(WK.meshes[0],count,actor,0,hip,0);put(WK.meshes[1],count*2,actor,arm,shoulder,0,cower?-2.9:work?-1.5+(actor.wave||0):-stride*0.8);put(WK.meshes[1],count*2+1,actor,-arm,shoulder,0,actor.torch?left:cower?-2.9:work?-1.5-(actor.wave||0):actor.bag?-0.22:stride*0.8);
-        put(WK.meshes[2],count*2,actor,leg,hip,0,stride);put(WK.meshes[2],count*2+1,actor,-leg,hip,0,-stride);
-        if(actor.bag&&!(actor.lift>0.03))put(WK.meshes[3],bags++,actor,-0.48,0,-0.45,-0.18);
-        if(work){put(WK.meshes[3],bags++,actor,-0.4,shoulder-0.1,0.5,-Math.PI/2,0.12,0.65,0.12);put(WK.meshes[3],bags++,actor,0.4,shoulder-0.1,0.5,-Math.PI/2,0.12,0.65,0.12);}
-        count++;
+        show(path,actor,dt,time);count++;
       }
     }
-    for(let index=0;index<WK.meshes.length;index++){const mesh=WK.meshes[index];mesh.count=index===3?bags:index===0?count:count*2;mesh.visible=mesh.count>0;mesh.instanceMatrix.needsUpdate=true;const palette=mesh.geometry.attributes.walkerPalette;palette.clearUpdateRanges();palette.addUpdateRange(0,Math.max(1,mesh.count)*4);palette.needsUpdate=true;const prop=mesh.geometry.attributes.walkerProp;prop.clearUpdateRanges();prop.addUpdateRange(0,Math.max(1,mesh.count));prop.needsUpdate=true;}
-    visibleBefore=count>0;WK.stats.visible=count;WK.stats.draws=count?3+(bags>0?1:0):0;
+    WK.stats.visible=count;
   };
   AF.onBuild('path-walkers',960,build);AF.onTick('path-walkers',305,update);
   AF.onTick('walker-torch',710,(dt)=>{
@@ -243,9 +217,9 @@ try {
       if(!torchLight.enabled)pl.intensity=0;
     }
   });
-  AF.test('walkers: local activation, far freeze and four shared batches',()=>{
+  AF.test('walkers: local activation, far freeze, everyone drawn by the shared rig',()=>{
     const camera=AF.camera.position.clone(),path=WK.paths[0];if(!path)return{ok:false,info:'no paths'};
-    try{AF.camera.position.set(path.minX,2,path.minZ);update(0.1,1);const active=path.active&&WK.stats.visible>0,actor=path.actors[0],before=actor.s;AF.camera.position.set(10000,10000,10000);update(0.1,2);return{ok:active&&!path.active&&actor.s===before&&WK.stats.draws===0&&WK.meshes.length===4&&WK.meshes[3].geometry.attributes.aPal.array instanceof Float32Array,info:'near '+active+', far frozen '+(actor.s===before)+', batches '+WK.meshes.length};}
+    try{AF.camera.position.set(path.minX,2,path.minZ);update(0.1,1);const active=path.active&&WK.stats.visible>0,actor=path.actors[0],before=actor.s;const queued=RG.batches.reduce((n,b)=>n+(b.mesh.castShadow?0:b.n),0),shown=WK.stats.visible;AF.camera.position.set(10000,10000,10000);update(0.1,2);return{ok:active&&!path.active&&actor.s===before&&WK.stats.visible===0&&queued>=shown,info:'near '+active+' ('+shown+' figures, '+queued+' queued), far frozen '+(actor.s===before)};}
     finally{AF.camera.position.copy(camera);update(0,AF.clock.w);}
   });
   AF.test('walkers: dwell, pingpong and flow keep the shared timetable',()=>{

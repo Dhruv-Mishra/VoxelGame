@@ -21,49 +21,32 @@ try {
   //          shoe, hat: null|'cap'|'straw', hatCol, female, height (1 = 1.75 m), extra: 'headphones'|'chain'|'bow'|null }
   const AV = AF.avatar = {};
   const geoCache = new Map();   // key -> { g, n } (n live avatars use it; AV.release disposes at 0 so outfit changes don't leak)
-  // every avatar part is authored at 1/16 m, then doubled to 1/32 m and given a fine detail pass (see FINE below)
-  const cget = (key, fn, anchor, det, keys) => { let e = geoCache.get(key); if (!e) { const m = up2(fn()); if (det) det(m); e = { g: AF.meshModel(m, { vs: 1 / 32, anchor }), n: 0 }; geoCache.set(key, e); } e.n++; keys.push(key); return e.g; };
-  AV.release = (P) => { if (!P || !P.keys) return; for (const k of P.keys) { const e = geoCache.get(k); if (e && --e.n <= 0) { e.g.dispose(); geoCache.delete(k); } } P.keys = null; };
+  // every avatar part is authored at 1/16 m, then doubled to 1/32 m and given a fine detail pass (see FINE below); the parts are merged
+  // into one rig geometry per look (54-rig): one draw per person, cut at the elbows, knees and ankles
+  AV.release = (P) => { if (!P || !P.keys) return; for (const k of P.keys) { const e = geoCache.get(k); if (e && --e.n <= 0) { e.g.dispose(); geoCache.delete(k); } } P.keys = null; if (P.mesh) P.mesh.geometry.dispose(); };
   AV.cached = () => geoCache.size;
   const up2 = (m) => { const o = new AF.Model(m.w * 2, m.h * 2, m.d * 2); for (let x = 0; x < m.w; x++) for (let y = 0; y < m.h; y++) for (let z = 0; z < m.d; z++) { const c = m.get(x, y, z); if (c) o.box(x * 2, y * 2, z * 2, x * 2 + 2, y * 2 + 2, z * 2 + 2, c); } return o; };
-  const hsh = (x, y, z) => ((Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) >>> 0);
   const shade = (hex, k) => { const f = (s) => Math.max(0, Math.min(255, Math.round(((hex >> s) & 255) * k))); return (f(16) << 16) | (f(8) << 8) | f(0); };
   const pal = (L) => {
     const c = (h, j = 0.15, e = 0.25) => AF.col(h, { jitter: j, edge: e });
     const top = L.top || {}, bot = L.bottom || {};
     return {
       skin: c(L.skin, 0.08, 0.15), skinS: c(shade(L.skin, 0.88), 0.08, 0.15), eye: c(0x2a211c, 0, 0), white: c(0xf6f1e6, 0.05, 0.1), blush: c(shade(L.skin, 0.92) | 0x200000, 0.05, 0.1),
-      mouth: c(L.lips || shade(L.skin, 0.7), 0, 0.1), hair: c(L.hair, 0.3, 0.3), hairD: c(shade(L.hair, 0.8), 0.25, 0.3), hairL: c(shade(L.hair, 1.35) + 0x0a0806, 0.2, 0.3), brow: c(shade(L.hair, 0.7), 0.05, 0.1),
+      mouth: c(L.lips || shade(L.skin, 0.7), 0, 0.1), hair: c(L.hair, 0.55, 0.3), hairD: c(shade(L.hair, 0.8), 0.45, 0.3), hairL: c(shade(L.hair, 1.35) + 0x0a0806, 0.35, 0.3), brow: c(shade(L.hair, 0.7), 0.05, 0.1),
       nose: c(shade(L.skin, 0.93), 0.05, 0.15), lace: c(0xf4f1ea, 0.05, 0.1),
       top: c(top.col, 0.2, 0.3), topD: c(shade(top.col, 0.78), 0.15, 0.3), topL: c(shade(top.col, 1.12), 0.2, 0.3), top2: c(top.col2 ?? 0xf2eee2, 0.08, 0.2), print: c(top.print ?? top.col2 ?? 0xffffff, 0.05, 0.1),
       bot: c(bot.col, 0.25, 0.3), botD: c(shade(bot.col, 0.82), 0.2, 0.3), shoe: c(L.shoe ?? 0x6a4028, 0.2, 0.35), sole: c(shade(L.shoe ?? 0x6a4028, 0.5), 0.1, 0.2),
-      glass: L.glasses != null ? c(L.glasses, 0.05, 0.1) : 0, lens: AF.col(0xcfe6f0, { glass: true, jitter: 0, edge: 0 }), beard: L.beard != null ? c(L.beard, 0.3, 0.3) : 0,
+      glass: L.glasses != null ? c(L.glasses, 0.05, 0.1) : 0, lens: AF.col(0xb8d6e4, { jitter: 0, edge: 0, rough: 0.12 }), beard: L.beard != null ? c(L.beard, 0.3, 0.3) : 0,
       hat: c(L.hatCol ?? 0x2d4270, 0.15, 0.3), hatD: c(shade(L.hatCol ?? 0x2d4270, 0.75), 0.1, 0.3), band: c(0xc0392b, 0.1, 0.2), gold: c(0xe8c050, 0.05, 0.2), phones: c(0x202024, 0.1, 0.2),
     };
   };
-  const legModel = (L, C, side, bent) => {
-    const skirt = L.bottom && L.bottom.style === 'skirt', shorts = L.bottom && L.bottom.style === 'shorts';
-    const pant = (y) => skirt ? C.skin : shorts ? (y < 7 ? C.skin : C.bot) : C.bot;
-    if (bent === 'crouch') {
-      // crouching: the thigh rises forward to the knee, the shin slants back down to a foot under the hip (hip pivot at y 8, z 2)
-      const m = new AF.Model(4, 12, 11);
-      for (let z = 0; z < 11; z++) { const yc = Math.round(8 + (z - 2) * 2 / 7); m.box(0, yc - 2, z, 4, yc + 2, z + 1, skirt && z > 6 ? C.skin : pant(10)); }
-      for (let y = 3; y < 10; y++) { const zc = Math.round(4 + (y - 2) * 5 / 8); m.box(0, y, zc - 2, 4, y + 1, zc + 2, pant(y < 6 ? 4 : 10)); }
-      m.box(0, 0, 1, 4, 1, 8, C.sole); m.box(0, 1, 1, 4, 3, 8, C.shoe);
-      return m;
-    }
-    if (!bent) {
-      const m = new AF.Model(4, 12, 6);
-      for (let y = 3; y < 12; y++) m.box(0, y, 1, 4, y + 1, 5, pant(y));
-      if (!skirt && !shorts) { m.box(0, 3, 1, 4, 4, 5, L.bottom.style === 'joggers' ? C.botD : C.botD); m.box(side > 0 ? 3 : 0, 5, 3, side > 0 ? 4 : 1, 12, 4, C.botD); }
-      m.box(0, 0, 0, 4, 1, 6, C.sole); m.box(0, 1, 0, 4, 3, 6, C.shoe);
-      return m;
-    }
-    // sitting: thigh forward (along +z), shin down from the knee
-    const m = new AF.Model(4, 12, 11);
-    for (let z = 0; z < 10; z++) m.box(0, 8, z, 4, 12, z + 1, z > 6 && skirt ? C.skin : pant(10));
-    for (let y = 3; y < 8; y++) m.box(0, y, 6, 4, y + 1, 10, pant(y));
-    m.box(0, 0, 5, 4, 1, 11, C.sole); m.box(0, 1, 5, 4, 3, 11, C.shoe);
+  // one straight leg at 1/32 m (8 x 24 x 12, the leg at z 2..10): sole, shoe with a low toe, hem, side seam. The rig bends it
+  const legModel = (L, C, side) => {
+    const st = L.bottom && L.bottom.style, skirt = st === 'skirt', shorts = st === 'shorts', m = new AF.Model(8, 24, 12);
+    m.box(0, 4, 2, 8, 24, 10, skirt ? C.skin : C.bot);
+    if (shorts) { m.box(0, 4, 2, 8, 14, 10, C.skin); m.box(0, 14, 2, 8, 15, 10, C.botD); m.box(0, 4, 2, 8, 6, 10, C.lace); }
+    else if (!skirt) { m.box(0, 4, 2, 8, 5, 10, C.botD); m.box(side > 0 ? 7 : 0, 5, 5, side > 0 ? 8 : 1, 24, 6, C.botD); }
+    m.box(0, 0, 1, 8, 1, 12, C.sole); m.box(0, 1, 1, 8, 4, 9, C.shoe); m.box(0, 1, 9, 8, 3, 12, C.shoe); m.box(2, 3, 9, 6, 4, 10, C.lace);
     return m;
   };
   const torsoModel = (L, C) => {
@@ -81,12 +64,12 @@ try {
     m.box(cx - 1, 8, 1, cx + 2, 9, 4, C.skinS);
     return m;
   };
-  const armModel = (L, C) => {
-    const st = (L.top && L.top.style) || 'tee', m = new AF.Model(3, 9, 3), bare = st === 'vest' || (st === 'dress' && !L.top.sleeves);
-    const sleeveTo = st === 'tee' || st === 'dress' ? 6 : 2;
-    m.box(0, 0, 0, 3, 9, 3, C.skin);
-    if (!bare) { m.box(0, sleeveTo, 0, 3, 9, 3, C.top); m.box(0, 8, 0, 3, 9, 3, C.topL); if (sleeveTo === 2) m.box(0, 2, 0, 3, 3, 3, C.topD); }
-    m.set(1, 0, 2, C.skinS);
+  // one arm at 1/32 m (6 x 18 x 7): sleeve, cuff, bare forearm, a thumb on the front of the hand
+  const armModel = (L, C, side) => {
+    const st = (L.top && L.top.style) || 'tee', m = new AF.Model(6, 18, 7), bare = st === 'vest' || (st === 'dress' && !L.top.sleeves);
+    const to = st === 'tee' || st === 'dress' ? 12 : 4;
+    m.box(0, 0, 0, 6, 18, 6, C.skin); m.box(side > 0 ? 0 : 3, 1, 6, side > 0 ? 3 : 6, 4, 7, C.skin);
+    if (!bare) { m.box(0, to, 0, 6, 18, 6, C.top); m.box(0, to, 0, 6, to + 1, 6, C.topD); m.box(0, 16, 0, 6, 18, 6, C.topL); }
     return m;
   };
   const headModel = (L, C) => {
@@ -130,14 +113,14 @@ try {
   const skirtModel = (L, C) => {
     const m = new AF.Model(12, 7, 8);
     for (let y = 0; y < 7; y++) { const f = Math.floor((6 - y) / 3); m.box(2 - f, y, 1 - f, 10 + f, y + 1, 7 + f, y === 0 ? C.botD : C.bot); }
-    for (let y = 2; y < 7; y++) m.box(3, y, 2, 9, y + 1, 6, 0);
     return m;
   };
   // ---- fine detail passes (coordinates in 1/32 m cells of the doubled models)
   const FINE = {
     head(m, L, C) {
-      // hair: strand texture (light + dark flecks) on every hair cell
-      for (let x = 0; x < m.w; x++) for (let y = 0; y < m.h; y++) for (let z = 0; z < m.d; z++) if (m.get(x, y, z) === C.hair) { const q = hsh(x, y >> 1, z) % 9; if (q === 0) m.set(x, y, z, C.hairL); else if (q < 3) m.set(x, y, z, C.hairD); }
+      // a few light strands across the crown and a dark parting line instead of per-voxel noise (the hair colour's own jitter does the rest)
+      const crown = (y) => { for (const [x0, x1, z] of [[5, 9, 7], [9, 14, 10], [6, 11, 13]]) for (let x = x0; x < x1; x++) if (m.get(x, y, z) === C.hair && !m.get(x, y + 1, z)) m.set(x, y, z, C.hairL); };
+      if (!L.hat) for (let y = 23; y > 18; y--) crown(y);
       const F = 15;   // front face layer
       // eyes: white on the outer column, iris inside, a catch-light on top
       for (const [wx, ix] of [[6, 7], [13, 12]]) { m.set(wx, 14, F, C.white); m.set(wx, 15, F, C.white); m.set(ix, 14, F, C.eye); m.set(ix, 15, F, C.eye); m.set(ix, 16, F, C.skin); m.set(wx, 16, F, C.skin); }
@@ -149,145 +132,140 @@ try {
       m.set(9, 13, F + 1, C.skin); m.set(10, 13, F + 1, C.skin); m.set(9, 12, F + 1, C.nose); m.set(10, 12, F + 1, C.nose);
       // mouth: a small smile (not under a beard)
       if (!C.beard) { for (let x = 8; x < 12; x++) { m.set(x, 11, F, C.skin); m.set(x, 10, F, C.skin); } m.set(9, 10, F, C.mouth); m.set(10, 10, F, C.mouth); m.set(8, 11, F, C.mouth); m.set(11, 11, F, C.mouth); }
-      // ears: an inner fold
-      for (const x of [2, 17]) { if (m.get(x, 13, 10)) m.set(x, 13, 10, C.nose); }
     },
     torso(m, L, C) {
       const T = L.top || {}, st = T.style || 'tee', w = m.w, cx = w >> 1, F = m.d - 1;
-      // hem + side seams
-      for (let x = 0; x < w; x++) { if (m.get(x, 2, F) === C.top) m.set(x, 2, F, C.topD); }
-      for (let y = 3; y < 14; y++) { if (m.get(0, y, F) === C.top) m.set(0, y, F, C.topD); if (m.get(w - 1, y, F) === C.top) m.set(w - 1, y, F, C.topD); }
-      // belt buckle (trousers only)
-      if (!(L.bottom && L.bottom.style === 'skirt')) { m.set(cx - 1, 0, F, C.gold); m.set(cx, 0, F, C.gold); m.set(cx - 1, 1, F, C.gold); m.set(cx, 1, F, C.gold); }
+      // a waist: the lower half of the trunk is a voxel narrower each side; hem line; belt buckle (trousers only)
+      if (st !== 'hoodie' && st !== 'cardigan') { m.box(0, 2, 0, 1, 9, m.d, 0); m.box(w - 1, 2, 0, w, 9, m.d, 0); }
+      for (let x = 0; x < w; x++) if (m.get(x, 2, F) === C.top) m.set(x, 2, F, C.topD);
+      if (!(L.bottom && L.bottom.style === 'skirt')) m.box(cx - 1, 0, F, cx + 1, 2, F + 1, C.gold);
       if (st === 'shirt' || st === 'cardigan') for (let y = 4; y < 14; y += 3) m.set(cx, y, F, st === 'cardigan' ? C.gold : C.topD);
       if (st === 'shirt') { m.set(cx - 3, 15, F, C.top2); m.set(cx + 2, 15, F, C.top2); m.set(cx - 2, 14, F, C.top2); m.set(cx + 1, 14, F, C.top2); }
-      if (st === 'hoodie') { for (let y = 9; y < 14; y++) { m.set(cx - 2, y, F, C.top2); m.set(cx + 1, y, F, C.top2); } m.set(cx - 2, 8, F, C.gold); m.set(cx + 1, 8, F, C.gold); for (let x = cx - 4; x < cx + 4; x++) m.set(x, 10, F, C.topD); }
+      if (st === 'hoodie') { m.box(cx - 2, 9, F, cx - 1, 14, F + 1, C.top2); m.box(cx + 1, 9, F, cx + 2, 14, F + 1, C.top2); m.set(cx - 2, 8, F, C.gold); m.set(cx + 1, 8, F, C.gold); m.box(cx - 4, 10, F, cx + 4, 11, F + 1, C.topD); }
       if (st === 'tee' && T.print == null) for (let x = cx - 2; x < cx + 2; x++) m.set(x, 14, F, C.topD);
     },
-    arm(m, L, C) {
-      // fingers: shaded tips + a thumb; cuff line at the sleeve end
-      for (let x = 0; x < m.w; x++) for (let z = 0; z < m.d; z++) if (m.get(x, 0, z) === C.skin) m.set(x, 0, z, C.skinS);
-      for (let z = 1; z < m.d; z += 2) if (m.get(0, 1, z) === C.skin) m.set(0, 1, z, C.skinS);
-      for (let y = 1; y < m.h; y++) { let cuff = false; for (let x = 0; x < m.w; x++) if (m.get(x, y, 0) === C.top && m.get(x, y - 1, 0) === C.skin) cuff = true; if (cuff) { for (let x = 0; x < m.w; x++) for (let z = 0; z < m.d; z++) if (m.get(x, y, z) === C.top) m.set(x, y, z, C.topD); break; } }
-    },
-    leg(m, L, C) {
-      const F = m.d - 1;
-      // laces over the instep + a toe cap
-      for (let x = 2; x < m.w - 2; x += 2) if (m.get(x, 5, F - 1) === C.shoe) { m.set(x, 5, F - 1, C.lace); m.set(x + 1, 5, F - 2, C.lace); }
-      for (let x = 0; x < m.w; x++) for (let y = 2; y < 4; y++) if (m.get(x, y, F) === C.shoe) m.set(x, y, F, C.sole);
-      // denim / jogger detail: knee crease + hem
-      const bs = L.bottom && L.bottom.style;
-      if (bs === 'jeans' || bs === 'joggers') for (let x = 0; x < m.w; x++) { for (let z = 0; z < m.d; z++) if (m.get(x, 13, z) === C.bot) m.set(x, 13, z, C.botD); }
-      if (bs === 'shorts') for (let x = 0; x < m.w; x++) for (let z = 0; z < m.d; z++) if (m.get(x, 14, z) === C.bot) m.set(x, 14, z, C.botD);
-    },
-    skirt(m, L, C) { for (let x = 0; x < m.w; x += 3) for (let y = 0; y < m.h; y++) for (let z = 0; z < m.d; z++) if (m.get(x, y, z) === C.bot) m.set(x, y, z, C.botD); },
   };
+  // the player's body: hips 0.75 m, 1.75 m tall at height 1. R = the character's own right (-x), where the gun goes
+  const bodyM = (L) => { const sh = 1.23, s = L.female ? 0.33 : 0.36; return AF.rig.metrics({ hip: 0.75, knee: 0.125 + 9 / 32, hipX: L.female ? 0.11 : 0.125, sh, shX: s, elbow: sh - 10 / 32, hand: sh - 18 / 32, neck: 1.29, top: 1.29 + 0.44 }); };
+  const PARTS = (L, C) => {
+    const G = (m, anchor) => AF.meshModel(m, { vs: 1 / 32, anchor, flat: true }), fine = (m, fn) => { const o = up2(m); if (fn) fn(o, L, C); return o; }, M = bodyM(L), out = [];
+    out.push({ g: G(fine(torsoModel(L, C), FINE.torso), [0.5, 0, 0.5]), at: [0, M.hip, 0], bone: 'torso' }, { g: G(fine(headModel(L, C), FINE.head), [0.5, 4 / 15, 0.5]), at: [0, M.neck, -0.03], bone: 'head' });
+    for (const s of [1, -1]) {
+      out.push({ g: G(armModel(L, C, s), [0.5, 1, 3 / 7], true), at: [s * M.shX, M.sh, 0], bone: s > 0 ? 'armL' : 'armR' });
+      out.push({ g: G(legModel(L, C, s), [0.5, 1, 0.5], true), at: [s * M.hipX, M.hip, 0], bone: s > 0 ? 'legL' : 'legR' });
+    }
+    if (L.bottom && L.bottom.style === 'skirt') out.push({ g: G(fine(skirtModel(L, C)), [0.5, 1, 0.5], true), at: [0, M.hip + 0.02, 0], bone: 'torso', skirt: true });
+    return { parts: out, M };
+  };
+  // a joint as the poses see it: rotation.x / y / z (set()), position; no scene object behind it
+  class Rot { constructor() { this.x = this.y = this.z = 0; } set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; } }
+  class Joint { constructor() { this.rotation = new Rot(); this.position = new Rot(); } }
+  const JN = ['hips', 'chest', 'head', 'armL', 'armR', 'foreL', 'foreR', 'legL', 'legR', 'shinL', 'shinR', 'footL', 'footR'];
+  const O3U = THREE.Object3D.prototype.updateMatrixWorld;
+  // { root (Group), mesh (the one draw), hips / chest / head / arm / fore / leg / shin / foot joints, gun (Object3D in the right hand: held
+  // things go there), fig (rig pose + metrics), sitting, bent }. The joints reach the instance buffer when the mesh's matrix updates
   AV.build = (L) => {
-    const C = pal(L), key = JSON.stringify(L), keys = [];
-    const gLegL = cget('lL' + key, () => legModel(L, C, -1, false), [0.5, 1, 0.5], (m) => FINE.leg(m, L, C), keys), gLegR = cget('lR' + key, () => legModel(L, C, 1, false), [0.5, 1, 0.5], (m) => FINE.leg(m, L, C), keys);
-    const gBent = cget('lB' + key, () => legModel(L, C, 1, true), [0.5, 1, 2 / 11], null, keys);
-    const gCrouch = cget('lC' + key, () => legModel(L, C, 1, 'crouch'), [0.5, 8 / 12, 2 / 11], null, keys);
-    const gTorso = cget('t' + key, () => torsoModel(L, C), [0.5, 0, 0.5], (m) => FINE.torso(m, L, C), keys);
-    const gArm = cget('a' + key, () => armModel(L, C), [0.5, 1, 0.5], (m) => FINE.arm(m, L, C), keys);
-    const gHead = cget('h' + key, () => headModel(L, C), [0.5, 4 / 15, 0.5], (m) => FINE.head(m, L, C), keys);
-    const root = new THREE.Group(); root.name = 'avatar';
-    const hips = new THREE.Group(); hips.position.y = 0.75; root.add(hips);
-    const hw = L.female ? 0.11 : 0.125;
-    const legL = AF.modelMesh(gLegL); legL.position.set(-hw, 0, 0); hips.add(legL);
-    const legR = AF.modelMesh(gLegR); legR.position.set(hw, 0, 0); hips.add(legR);
-    const chest = new THREE.Group(); chest.position.y = 0.02; hips.add(chest);
-    const torso = AF.modelMesh(gTorso); torso.position.set(0, -0.02, 0); chest.add(torso);
-    const sx = L.female ? 0.33 : 0.36;
-    const armL = AF.modelMesh(gArm); armL.position.set(-sx, 0.46, 0); chest.add(armL);
-    const armR = AF.modelMesh(gArm); armR.position.set(sx, 0.46, 0); chest.add(armR);
-    const head = new THREE.Group(); head.position.set(0, 0.52, 0); chest.add(head);
-    const headM = AF.modelMesh(gHead); headM.position.z = -0.03; head.add(headM);
-    let skirt = null;
-    if (L.bottom && L.bottom.style === 'skirt') { skirt = AF.modelMesh(cget('s' + key, () => skirtModel(L, C), [0.5, 1, 0.5], (m) => FINE.skirt(m, L, C), keys)); skirt.position.y = 0.02; hips.add(skirt); }
-    root.scale.setScalar(L.height || 1);
-    const parts = { root, hips, legL, legR, chest, torso, armL, armR, head, skirt, gLeg: [gLegL, gLegR], gBent, gCrouch, sitting: false, bent: false, keys };
-    for (const m of [legL, legR, torso, armL, armR, headM, skirt]) if (m) { m.castShadow = true; m.receiveShadow = true; }
-    return parts;
+    const RG = AF.rig, C = pal(L), key = 'av' + JSON.stringify(L), keys = [];
+    let e = geoCache.get(key); if (!e) { const { parts, M } = PARTS(L, C); e = { g: RG.geo(parts, M), M, n: 0 }; geoCache.set(key, e); } e.n++; keys.push(key);
+    const root = new THREE.Group(); root.name = 'avatar'; root.scale.setScalar(L.height || 1);
+    const P = { root, keys, sitting: false, bent: false, gunFree: false };
+    for (const j of JN) P[j] = new Joint(); P.hips.position.y = 0.75;
+    const one = RG.solo(e.g), mesh = P.mesh = one.mesh; mesh.castShadow = true; mesh.receiveShadow = true; mesh.name = 'avatar-body'; root.add(mesh);
+    P.fig = new RG.Fig(L, e.M, null); P.tris = e.g.index.count / 3;
+    const gun = P.gun = new THREE.Group(); gun.name = 'avatar-hand'; gun.matrixAutoUpdate = false; root.add(gun);
+    mesh.updateMatrixWorld = function (force) { AV.sync(P, one); O3U.call(this, force); };
+    AV.toJoints(P);
+    return P;
   };
-  // sit / stand: swap the legs for the bent pair and lower the hips onto a seat (seatH = seat height above the feet)
+  // joints -> instance attributes (only what changed is uploaded) + the hand's matrix for held things
+  const HM = new THREE.Matrix4(), HE = new THREE.Euler();
+  AV.sync = (P, one) => {
+    const a = one.array, J = P.fig.P, R = AF.rig.J, hy = P.hips.position.y - 0.75;
+    const put = (i, v) => { if (a[i] !== Math.fround(v)) { a[i] = v; put.ch = true; } }; put.ch = false;
+    J[R.THL] = P.legL.rotation.x; J[R.KNL] = P.shinL.rotation.x; J[R.THR] = P.legR.rotation.x; J[R.KNR] = P.shinR.rotation.x; J[R.FTL] = P.footL.rotation.x; J[R.FTR] = P.footR.rotation.x; J[R.SPR] = (P.legL.rotation.z - P.legR.rotation.z) * 0.5;
+    J[R.ALX] = P.armL.rotation.x; J[R.ALZ] = P.armL.rotation.z; J[R.ALT] = P.armL.rotation.y; J[R.ELL] = P.foreL.rotation.x; J[R.ARX] = P.armR.rotation.x; J[R.ARZ] = P.armR.rotation.z; J[R.ART] = P.armR.rotation.y; J[R.ELR] = P.foreR.rotation.x;
+    J[R.TX] = P.chest.rotation.x; J[R.TY] = P.chest.rotation.y; J[R.TZ] = P.chest.rotation.z; J[R.HX] = P.head.rotation.x; J[R.HD] = P.head.rotation.y; J[R.HY] = hy;
+    for (let i = 0; i < 20; i++) if (i !== R.HY) put(8 + i, J[i]);
+    put(8 + R.HY, Math.floor((hy + 2) * 1000 + 0.5) + AF.clamp(J[R.SPR] + 0.5, 0.002, 0.998));
+    if (put.ch) one.dirty();
+    if (P.gun.children.length) {
+      const M = P.fig.M, g = P.gun; HM.makeRotationFromEuler(HE.set(J[R.TX], J[R.TY], J[R.TZ], 'XYZ')); HM.elements[13] = M.hip + hy; AF.rig.handLocal(J, M, true, g.matrix);
+      if (!P.gunFree) { const m = g.matrix.elements, x = m[12], y = m[13], z = m[14]; g.matrix.makeRotationFromEuler(HE.set(P.gun.rotation.x - PI / 2, P.gun.rotation.y, 0, 'YXZ')); g.matrix.setPosition(x, y, z); }
+      g.matrix.premultiply(HM); g.matrixWorldNeedsUpdate = true;
+    }
+  };
+  // rig pose -> joints (after a pose writer ran on P.fig.P)
+  AV.toJoints = (P) => {
+    const J = P.fig.P, R = AF.rig.J; P.hips.position.y = 0.75 + J[R.HY];
+    P.legL.rotation.set(J[R.THL], 0, J[R.SPR]); P.legR.rotation.set(J[R.THR], 0, -J[R.SPR]); P.shinL.rotation.x = J[R.KNL]; P.shinR.rotation.x = J[R.KNR]; P.footL.rotation.x = J[R.FTL]; P.footR.rotation.x = J[R.FTR];
+    P.armL.rotation.set(J[R.ALX], J[R.ALT], J[R.ALZ]); P.armR.rotation.set(J[R.ARX], J[R.ART], J[R.ARZ]); P.foreL.rotation.x = J[R.ELL]; P.foreR.rotation.x = J[R.ELR];
+    P.chest.rotation.set(J[R.TX], J[R.TY], J[R.TZ]); P.head.rotation.set(J[R.HX], J[R.HD], 0);
+  };
+  // feet level with the ground whatever the legs do (remote players: the ankles aren't on the wire)
+  AV.autoFeet = (P) => { P.footL.rotation.x = AF.clamp(-(P.legL.rotation.x + P.shinL.rotation.x), -1, 1); P.footR.rotation.x = AF.clamp(-(P.legR.rotation.x + P.shinR.rotation.x), -1, 1); };
+  // sit / stand: hips on a seat (seatH = seat height above the feet), thighs level, shins down
   AV.sit = (P, on, seatH = 0.75) => {
-    if (P.sitting === on) return; P.sitting = on; P.bent = false;
-    P.legL.geometry = on ? P.gBent : P.gLeg[0]; P.legR.geometry = on ? P.gBent : P.gLeg[1];
-    for (const l of [P.legL, P.legR]) l.rotation.set(0, 0, 0);
-    P.hips.position.y = on ? (seatH + 0.12) / (P.root.scale.y || 1) : 0.75;
+    if (P.sitting === on && P.seatH === seatH) return; P.sitting = on; P.seatH = seatH; P.bent = false;
+    if (on) { AF.rig.sit(P.fig.P, P.fig.M, 0, 0, null, (seatH + 0.12) / (P.root.scale.y || 1)); P.fig.P[AF.rig.J.HY] = (seatH + 0.12) / (P.root.scale.y || 1) - 0.75; } else { P.fig.P.fill(0); }
+    AV.toJoints(P);
   };
-  // crouch: the folded crouch legs (knee up front, foot under the hip, sole 0.5 m below the hip pivot)
-  const bentLegs = (P, on) => { if (P.bent === on || P.sitting || !P.gCrouch) return; P.bent = on; P.legL.geometry = on ? P.gCrouch : P.gLeg[0]; P.legR.geometry = on ? P.gCrouch : P.gLeg[1]; };
-  AV.crouchLegs = bentLegs;
-  // blend the arms (already posed unarmed) toward the held-weapon carry: guns = both hands on it with a small planted bob,
-  // melee = the right hand low on the baton with a short swing; k = swing amount (0..1)
-  const holdArms = (P, hk, hw, sw, k) => {
-    if (!(hw > 0.001) || !hk) return;
-    const R = P.armR.rotation, L = P.armL.rotation;
-    if (hk === 3) { R.x = AF.lerp(R.x, HOLD_R[3] - sw * 0.25 * k, hw); R.z = AF.lerp(R.z, HOLD_RZ[3], hw); return; }
-    const b = Math.abs(sw) * 0.06 * k;
-    R.x = AF.lerp(R.x, HOLD_R[hk] - b, hw); R.z = AF.lerp(R.z, HOLD_RZ[hk], hw);
-    L.x = AF.lerp(L.x, HOLD_L[hk] - b, hw); L.z = AF.lerp(L.z, HOLD_LZ[hk], hw);
+  // the first-person pieces of a look: slimmer, longer arms with real hands (1/44 m: sleeve or bare forearm, cuff, four fingers, a
+  // thumb) posed in eye space, and the trunk + legs you see looking down
+  const fpArm = (L, C, side) => {
+    const st = (L.top && L.top.style) || 'tee', bare = st === 'vest' || (st === 'dress' && !L.top.sleeves), short = bare || st === 'tee' || st === 'dress', m = new AF.Model(6, 34, 7), t = side > 0 ? 0 : 4;
+    m.box(1, 0, 1, 5, 4, 5, C.skin); m.box(1, 4, 1, 5, 7, 6, C.skin); for (let x = 2; x < 5; x += 2) m.box(x, 0, 5, x + 1, 4, 6, C.skin); m.box(1, 0, 5, 2, 4, 6, C.skin); m.box(3, 0, 5, 4, 4, 6, C.skinS);   // fingers + palm
+    m.box(t, 3, 4, t + 2, 7, 6, C.skin); m.box(t, 1, 5, t + 1, 4, 6, C.skin);   // thumb
+    m.box(1, 7, 1, 5, 9, 5, C.skin);
+    if (short) { m.box(0, 9, 1, 5, 34, 6, C.skin); if (!bare) { m.box(0, 26, 0, 6, 34, 7, C.top); m.box(0, 26, 0, 6, 27, 7, C.topD); } }
+    else { m.box(0, 9, 0, 6, 34, 6, C.top); m.box(0, 9, 0, 6, 11, 6, st === 'shirt' || st === 'cardigan' || st === 'suit' ? C.top2 : C.topD); }
+    if (L.extra === 'chain' && side > 0) m.box(1, 8, 1, 5, 9, 5, C.gold);
+    return m;
   };
-  // armed carry targets [right x, right z, left x, left z] — mirror 77's CARRY (pistol / long gun) so the hand-off to combat's overlay
-  // (which owns gun arms after this) doesn't pop; melee = the baton low in the right hand, left arm free
-  const HOLD_R = [0, -0.72, -0.45, -0.35], HOLD_RZ = [0, -0.1, -0.38, 0.12], HOLD_L = [0, -0.68, -1.05, 0], HOLD_LZ = [0, 0.42, 0.72, 0];
-  // idle / walk / sit / crouch animation shared by the player and the friends. st = { phase, speed, air, t, land, crouch (0..1) }
-  // optional: hold (0 none, 1 pistol, 2 long gun, 3 melee), aimK (0..1), fwd (-1..1 = heading · travel; < 0 walks backwards)
+  AV.fpGeo = (L) => {
+    const C = pal(L), RG = AF.rig, { parts, M } = PARTS(L, C), V = 1 / 44, sh = 1.24, A = RG.metrics({ hip: 0.75, knee: 0.4, hipX: 0.1, sh, shX: 0.235, elbow: sh - 17 * V, hand: sh - 34 * V, neck: 1.3, top: 1.7 }), arms = [];
+    for (const s of [1, -1]) arms.push({ g: AF.meshModel(fpArm(L, C, s), { vs: V, anchor: [0.5, 1, 3 / 7], flat: true }), at: [s * A.shX, sh, 0], bone: s > 0 ? 'armL' : 'armR' });
+    return { A, M, arms: RG.geo(arms, A), body: RG.geo(parts.filter((q) => q.bone === 'torso' || q.bone === 'legL' || q.bone === 'legR'), M) };
+  };
+  AV.crouchLegs = (P, on) => { P.bent = on; };
+  const bentLegs = AV.crouchLegs;
+  // idle / walk / run / crouch / jump / land / sit, shared by the player, the friends and the title. st = { phase (cycles), speed, air, t,
+  // land, crouch (0..1) }; optional lookYaw, typing, fwd (-1..1 = heading · travel), side, id, turn. Springs carry starts, stops and landings
+  const GO = {};
   AV.animate = (P, st, dt, hs, onGround) => {
-    st.t += dt; st.speed = AF.lerp(st.speed, hs, 1 - Math.exp(-dt * 10));
-    const s = st.speed, amp = AF.clamp(s / 5, 0, 1.25);
-    const cr = P.sitting ? 0 : st.crouch || 0;
-    const hold = st.hold | 0, fwd = st.fwd == null || !isFinite(st.fwd) ? 1 : AF.clamp(st.fwd, -1, 1);
-    const ek = 1 - Math.exp(-dt * 10);
-    st.holdW = (st.holdW || 0) + ((hold > 0 ? 1 : 0) - (st.holdW || 0)) * ek;
-    st.aimW = (st.aimW || 0) + ((hold > 0 && hold < 3 ? AF.clamp(st.aimK || 0, 0, 1) : 0) - (st.aimW || 0)) * ek;
-    if (hold > 0) st.holdK = hold;
-    const hk = hold || st.holdK || 0, hw = hk ? st.holdW : 0, gw = hk === 1 || hk === 2 ? hw : 0, aw = st.aimW;
-    // backwards: the cycle runs in reverse (no moonwalk); sideways: a shorter, quicker step; aiming / armed: a planted, shorter stride
-    st.dirS = AF.lerp(st.dirS == null ? 1 : st.dirS, fwd < -0.25 ? -1 : 1, ek);
-    const strafe = 0.55 + 0.45 * Math.abs(fwd), stride = strafe * (1 - 0.35 * aw) * (1 - 0.1 * gw);
-    const cadence = AF.lerp(2.1 + s * 1.05, 4.2 + s * 1.6, cr);
-    st.phase += dt * cadence * Math.min(1, s * 2) * st.dirS * (1.15 - 0.15 * strafe);
-    const sw = Math.sin(st.phase);
-    st.air = AF.lerp(st.air, onGround ? 0 : 1, 1 - Math.exp(-dt * 12));
-    const a = st.air, idle = Math.max(0, 1 - s / 1.5);
-    const breathe = Math.sin(st.t * 2.2) * 0.012 * idle;
+    const RG = AF.rig, F = P.fig, J = F.P, R = RG.J, M = F.M, o = Object.assign(GO, RG.O);
+    st.t += dt; const v0 = st.speed || 0; st.speed = AF.lerp(v0, hs, 1 - Math.exp(-dt * 11)); if (hs < 0.05 && st.speed < 0.03) st.speed = 0;
+    const s = st.speed, sc = P.root.scale.y || 1, id = st.id == null ? (st.id = Math.random() * 9) : st.id, d1 = Math.max(dt, 1e-3);
     if (P.sitting) {
-      P.armL.rotation.x = -0.5 + Math.sin(st.t * 1.3) * 0.05; P.armR.rotation.x = -0.5 + Math.sin(st.t * 1.1 + 1) * 0.05 + (st.typing ? Math.sin(st.t * 14) * 0.08 : 0);
-      P.chest.rotation.x = 0.05 + breathe * 2; P.head.rotation.y = Math.sin(st.t * 0.37) * 0.3; P.head.rotation.x = 0.05;
-      return;
+      RG.sit(J, M, st.t, id, st, ((P.seatH ?? 0.75) + 0.12) / sc); J[R.HY] = ((P.seatH ?? 0.75) + 0.12) / sc - 0.75; if (st.lookYaw != null) J[R.HD] = st.lookYaw;
+      AV.toJoints(P); return;
     }
-    bentLegs(P, cr > 0.5);
-    if (P.bent) {
-      // crouch / crouch-walk: hips low, feet planted, the stepping leg swings its knee forward and up, chest over the knees
-      const ca = AF.clamp(s / 2.6, 0, 1) * stride, H = AF.lerp(0.75, 0.5, cr) + Math.abs(Math.cos(st.phase)) * 0.025 * ca;
-      P.legL.rotation.x = -Math.max(0, sw) * 0.35 * ca + Math.max(0, -sw) * 0.1 * ca; P.legR.rotation.x = -Math.max(0, -sw) * 0.35 * ca + Math.max(0, sw) * 0.1 * ca; P.legL.rotation.z = -0.05; P.legR.rotation.z = 0.05;
-      P.hips.position.y = H + breathe * 0.5;
-      P.armL.rotation.x = AF.lerp(sw * 0.35 * ca, -0.55, 0.6 * cr); P.armR.rotation.x = AF.lerp(-sw * 0.35 * ca, -0.55, 0.6 * cr);
-      P.armL.rotation.z = -0.12; P.armR.rotation.z = 0.12;
-      holdArms(P, hk, hw, sw, ca * 0.6);
-      P.chest.rotation.x = (0.45 - 0.1 * aw) * cr + breathe * 2; P.chest.rotation.y = sw * 0.05 * ca * (1 - 0.7 * gw);
-      P.head.rotation.x = -0.32 * cr; P.head.rotation.y = st.lookYaw != null ? st.lookYaw : Math.sin(st.t * 0.37) * 0.3 * idle * idle;
-      st.land = Math.max(0, (st.land || 0) - dt * 5);
-      return;
+    const fwd = st.fwd == null || !isFinite(st.fwd) ? 1 : AF.clamp(st.fwd, -1, 1), back = fwd < -0.25;
+    st.dirS = AF.lerp(st.dirS == null ? 1 : st.dirS, back ? -1 : 1, 1 - Math.exp(-dt * 9));
+    st.phase = ((st.phase || 0) + s / sc * dt * RG.cpm(s / sc, M)) % 1;
+    const yaw = P.root.rotation.y; if (st.yaw0 == null) st.yaw0 = yaw; const tr = AF.angDiff(st.yaw0, yaw) / d1; st.yaw0 = yaw; st.turn = AF.lerp(st.turn || 0, Math.abs(tr) > 12 ? 0 : tr, 1 - Math.exp(-dt * 7));
+    st.acc = AF.lerp(st.acc || 0, AF.clamp((s - v0) / d1, -25, 25) * (back ? -1 : 1), 1 - Math.exp(-dt * 7));
+    // landing: a critically damped squash; a jump tucks the legs up, a fall reaches down with them
+    if (st.land > 0) { st.sqV = (st.sqV || 0) - st.land * 1.9; st.land = 0; }
+    st.sqV = (st.sqV || 0) + (-(st.sq || 0) * 150 - (st.sqV || 0) * 20) * dt; st.sq = AF.clamp((st.sq || 0) + st.sqV * dt, -0.3, 0.05);
+    st.air = AF.lerp(st.air || 0, onGround ? 0 : 1, 1 - Math.exp(-dt * (onGround ? 16 : 10)));
+    o.v = s / sc * (st.dirS < 0 ? -1 : 1); o.k = AF.smooth(0.05, 0.8, s) * Math.abs(st.dirS); o.ph = st.phase; o.side = 1 - Math.abs(fwd); o.crouch = st.crouch || 0; o.t = st.t; o.id = id; o.lean = AF.clamp(st.acc * 0.011, -0.16, 0.2); o.turn = st.turn;
+    RG.gait(J, M, o);
+    const sq = st.sq || 0;
+    if (sq < -0.004) { J[R.HY] += sq; const y = -(M.L + J[R.HY]), k = Math.max(0, 1 - o.k); if (k > 0) { RG.leg(J, R.THL, M, 0.04, y, 0); RG.leg(J, R.THR, M, -0.03, y, 0); } J[R.TX] -= sq * 1.5; J[R.HX] += sq; }
+    const a = st.air;
+    if (a > 0.01) {
+      const vy = st.vy || 0, up = AF.clamp(0.5 + vy * 0.09, 0, 1), k = a;
+      RG.leg(ST_Q, R.THL, M, 0.2 * up + 0.06, -(M.L * (0.98 - 0.3 * up)), 0.35); RG.leg(ST_Q, R.THR, M, -0.2 * up - 0.02, -(M.L * (0.97 - 0.12 * up)), 0.5);
+      for (const i of LEGI) J[i] = AF.lerp(J[i], ST_Q[i], k);
+      const fl = Math.sin(st.t * 11) * 0.12 * (1 - up);
+      J[R.ALX] = AF.lerp(J[R.ALX], -0.9 * up - 0.35 + fl, k); J[R.ARX] = AF.lerp(J[R.ARX], -0.45 * up - 0.3 - fl, k); J[R.ALZ] = AF.lerp(J[R.ALZ], 0.5 + 0.5 * (1 - up), k); J[R.ARZ] = -J[R.ALZ];
+      J[R.ELL] = AF.lerp(J[R.ELL], -0.9, k); J[R.ELR] = AF.lerp(J[R.ELR], -0.9, k); J[R.TX] = AF.lerp(J[R.TX], 0.1 + 0.08 * (1 - up), k); J[R.HY] = AF.lerp(J[R.HY], 0, k);
     }
-    const ls = Math.min(amp, 1) * stride, ab = Math.min(amp, 1.1) * (1 - 0.3 * aw);
-    P.legL.rotation.x = AF.lerp(-sw * 0.75 * ls, -0.55, a);
-    P.legR.rotation.x = AF.lerp(sw * 0.75 * ls, 0.35, a);
-    P.armL.rotation.x = AF.lerp(sw * 0.7 * ab, -2.3, a * 0.8);
-    P.armR.rotation.x = AF.lerp(-sw * 0.7 * ab, -0.4, a * 0.8);
-    P.armL.rotation.z = -0.06 - idle * 0.02 - a * 0.15; P.armR.rotation.z = 0.06 + idle * 0.02 + a * 0.15;
-    // armed: the carry holds through jumps too (only a little of the arms-up air pose)
-    holdArms(P, hk, hw * (1 - 0.35 * a), sw, Math.min(amp, 1.1));
-    P.legL.rotation.z = P.legR.rotation.z = 0;
-    P.hips.position.y = 0.75 + (1 - sw * sw) * 0.045 * ls * (1 - a) * (1 - 0.35 * aw) + breathe - (st.land || 0) * 0.08 - 0.25 * cr;
-    P.chest.rotation.x = Math.min(amp, 1.2) * (0.12 - 0.05 * aw) + 0.05 * gw + breathe * 2 + 0.45 * cr;
-    P.chest.rotation.y = sw * 0.08 * Math.min(amp, 1) * (1 - 0.7 * gw);
-    P.head.rotation.x = -Math.min(amp, 1.2) * 0.08 + Math.sin(st.t * 0.7) * 0.03 * idle;
-    P.head.rotation.y = (st.lookYaw != null ? st.lookYaw : Math.sin(st.t * 0.37) * 0.25 * idle * idle);
-    st.land = Math.max(0, (st.land || 0) - dt * 5);
+    J[R.HD] += st.lookYaw != null ? st.lookYaw : Math.sin(st.t * 0.37 + id) * 0.3 * (1 - o.k) * (1 - o.k);
+    if (st.gesture) { st.gK = AF.lerp(st.gK || 0, st.gesture.on ? 1 : 0, 1 - Math.exp(-dt * 6)); if (st.gK > 0.01) RG.gesture[st.gesture.id](J, M, st.t, st.gK, id); }
+    P.bent = o.crouch > 0.5; AV.toJoints(P);
   };
+  const ST_Q = new Float32Array(32), LEGI = [0, 1, 2, 3, 18, 19];
   AV.DEFAULT = { skin: 0xe9b48c, hair: 0x6b4226, hairStyle: 'short', top: { col: 0xb8322c, col2: 0xf2eee2, style: 'cardigan' }, bottom: { col: 0x3f5f8f, style: 'jeans' }, shoe: 0x6a4028, hat: 'cap', hatCol: 0x2d4270 };
 
   // ------------------------------------------------------------------ the player
@@ -307,7 +285,7 @@ try {
       if (!on && AF.boxBlocked && AF.boxBlocked(body.x, body.y, body.z, body.r, STAND_H)) return false;
       player.crouch = on; body.h = on ? CROUCH_H : STAND_H; AF.emit('crouch', on); return true;
     },
-    setVisible(b) { player.visible = !!b; if (player.mesh) player.mesh.visible = !!b && !PL.hideMesh; },
+    setVisible(b) { player.visible = !!b; showBody(); },
     teleport(x, y, z, yaw) {
       if (!isFinite(x) || !isFinite(z)) return;
       const yy = isFinite(y) ? y : 60;
@@ -328,11 +306,19 @@ try {
       P.root.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
       player.parts = P; player.mesh = P.root; P.root.name = 'player';
       P.root.position.set(body.x, body.y, body.z); P.root.rotation.y = player.yaw; P.root.visible = vis;
-      AF.scene.add(P.root);
+      AF.scene.add(P.root); fpLook(player.look);
       AF.emit('look', P);
     },
   };
 
+  // third person: drawn; first person (PL.fpBody): only its shadow is (layer 1, the sun's shadow pass); PL.hideMesh: neither
+  let bodyLayer = 0;
+  const showBody = () => {
+    const m = player.mesh, P = player.parts; if (!m) return; const v = player.visible && !PL.hideMesh; if (m.visible !== v) m.visible = v;
+    const l = PL.fpBody ? 1 : 0; if (l !== bodyLayer || P.layer !== l) { bodyLayer = P.layer = l; P.mesh.layers.set(l); }
+    for (const c of P.gun.children) if (c.layers.mask !== (l ? 2 : 1)) c.traverse((o) => o.layers.set(l));
+  };
+  PL.showBody = showBody;
   // ------------------------------------------------------------------ helpers
   const groundAt = (x, z) => (AF.W && AF.W.groundY ? AF.W.groundY(x, z) : 0);
   const solid = (x, y, z) => AF.solidAt ? AF.solidAt(x, y, z) : y < groundAt(x, z);
@@ -397,7 +383,7 @@ try {
         setOrbit(orbitFrom(v.pos, v.target), true);
       }
       AE.started = true; AE.lastInput = AF.clock.t; AE.lockY = !!(opts.pos && opts.target);
-      if (player.mesh) player.mesh.visible = player.visible;
+      PL.fpBody = PL.hideMesh = false; showBody();
       AF.interactTarget = null;
       applyAerialCamera();
     },
@@ -512,7 +498,7 @@ try {
   });
 
   // ------------------------------------------------------------------ WALK (third person + first person)
-  const WK = PL.walk = { camYaw: 0, camPitch: 0.22, boom: 3, fp: false, blend: 1, from: V3(), fromQ: new THREE.Quaternion(), lastMouse: 0, indoor: 0 };
+  const WK = PL.walk = { camYaw: 0, camPitch: 0.22, boom: 3, near: 3, fp: false, blend: 1, from: V3(), fromQ: new THREE.Quaternion(), lastMouse: 0, indoor: 0 };
   const TMP = V3(), LOOK = V3(), QT = new THREE.Quaternion();
   const WALK = 5.8, RUN = 9.5, CROUCH_K = 0.45;
   const NZ = { land: 0, landK: 0 };
@@ -570,7 +556,7 @@ try {
       const p = -WK.camPitch, yaw = WK.camYaw + PI;
       LOOK.set(hx + Math.sin(yaw) * Math.cos(p) * 10, hy + 0.04 + Math.sin(p) * 10, hz + Math.cos(yaw) * Math.cos(p) * 10);
       c.lookAt(LOOK);
-      PL.hideMesh = true; if (player.mesh) player.mesh.visible = false;
+      PL.hideMesh = !!PL.scope; PL.fpBody = !PL.scope; showBody();
     } else {
       const cp = Math.cos(WK.camPitch), dx = Math.sin(WK.camYaw) * cp, dy = Math.sin(WK.camPitch), dz = Math.cos(WK.camYaw) * cp;
       const rx = Math.cos(WK.camYaw), rz = -Math.sin(WK.camYaw);
@@ -582,10 +568,11 @@ try {
       }
       WK.indoor = AF.lerp(WK.indoor, WK.inside ? 1 : 0, 1 - Math.exp(-dt * 4));
       // AF.view near / far; aiming (PL.aim, 77-combat) pulls in over the shoulder
-      const zoom = PL.aim ? 0.42 : AF.view.dist[AF.view.i];
+      const tele = PL.aim ? AF.clamp((44 - (PL.aimFov || 40)) / 22, 0, 1) : 0, zoom = PL.aim ? 0.45 + 0.13 * tele : AF.view.dist[AF.view.i];   // a longer lens stands further back and further out
       const maxBoom = AF.lerp(5.4 * zoom, 2.8 * Math.min(1.2, zoom), WK.indoor);
-      let shoulder = AF.lerp(PL.aim ? 0.75 : 0.62, 0.34, WK.indoor);
+      WK.shK = AF.lerp(WK.shK ?? 0, PL.aim ? 1 : 0, 1 - Math.exp(-dt * 9)); let shoulder = AF.lerp(AF.lerp(0.55, 0.36, WK.indoor), AF.lerp(0.68, 0.5, WK.indoor) + 0.22 * tele, WK.shK);
       for (let s = 0.1; s <= shoulder; s += 0.1) if (solid(hx + rx * (s + 0.12), hy, hz + rz * (s + 0.12))) { shoulder = Math.max(0, s - 0.2); break; }
+      shoulder = WK.sh = Math.min(shoulder + 0.1, AF.lerp(WK.sh ?? shoulder, shoulder, 1 - Math.exp(-dt * 12)));   // a doorpost slides the view over, it doesn't jerk it
       const px = hx + rx * shoulder, py = hy, pz = hz + rz * shoulder;
       BR.px = px; BR.py = py; BR.pz = pz; BR.dx = dx; BR.dy = dy; BR.dz = dz; BR.rx = rx; BR.rz = rz; BR.max = maxBoom;
       let want = boomMarch(0), wantLift = 0;
@@ -597,15 +584,21 @@ try {
           if (w >= need) { want = w; wantLift = L; break; }
         }
       }
+      // whiskers either side of the boom (one a frame): the camera starts to close in before a corner reaches it, so walls never pop it
+      WK.wh = !WK.wh; { const o = WK.wh ? 0.22 : -0.22, c0 = Math.cos(o), s0 = Math.sin(o); BR.dx = dx * c0 + dz * s0; BR.dz = dz * c0 - dx * s0; const w = boomMarch(wantLift); BR.dx = dx; BR.dz = dz; if (WK.wh) WK.whL = w; else WK.whR = w; }
+      const side = Math.max(Math.min(WK.whL ?? maxBoom, WK.whR ?? maxBoom), want * 0.76);
       WK.lift = AF.lerp(WK.lift || 0, wantLift, 1 - Math.exp(-dt * (wantLift > (WK.lift || 0) ? 9 : 3)));
       const hard = WK.lift > 0.02 ? (Math.abs(WK.lift - wantLift) < 0.01 ? want : boomMarch(WK.lift)) : (wantLift ? boomMarch(0) : want);
-      const tgt = Math.min(want, hard);
-      WK.boom = AF.lerp(WK.boom, tgt, 1 - Math.exp(-dt * (tgt < WK.boom ? 10 : 2.5)));
-      WK.boom = Math.min(WK.boom, hard + 0.15);
+      const tgt = Math.min(want, hard, AF.lerp(maxBoom, side, 0.65));
+      WK.boom = AF.lerp(WK.boom, tgt, 1 - Math.exp(-dt * (tgt < WK.boom ? (hard < WK.boom ? 16 : 5) : 2.6)));
+      WK.boom = Math.min(WK.boom, hard + 0.12);
       let cx = px + dx * WK.boom, cy = py + WK.lift + dy * WK.boom, cz = pz + dz * WK.boom;
       // swimming: the camera stays above the surface (looking up from low no longer dives the lens under the water)
       if (SW.on && cy < SW.wy + 0.3) cy = SW.wy + 0.3;
-      if (solid(cx, cy, cz)) { cx = hx; cy = hy; cz = hz; }
+      // squeezed against the back: look over the shoulder instead of through the head
+      const tight = 1 - AF.smooth(0.55, 1.25, WK.boom); if (tight > 0.01) { const u = 0.2 * tight; if (!solid(cx, cy + u + 0.12, cz)) cy += u; }
+      for (let k = 0; k < 8 && solid(cx, cy, cz); k++) { const u = WK.boom * (1 - (k + 1) / 8); cx = px + dx * u; cy = py + WK.lift + dy * u; cz = pz + dz * u; if (k === 7) { cx = hx; cy = hy + 0.1; cz = hz; } }
+      WK.near = Math.hypot(cx - hx, cy - hy, cz - hz);
       TMP.set(cx, cy, cz);
       LOOK.set(px - dx * 8, py - dy * 8 + 0.55, pz - dz * 8);
       if (WK.blend < 1) {
@@ -614,8 +607,7 @@ try {
         c.position.lerpVectors(WK.from, TMP, e);
         c.lookAt(LOOK); QT.copy(c.quaternion); c.quaternion.slerpQuaternions(WK.fromQ, QT, e);
       } else { c.position.copy(TMP); c.lookAt(LOOK); }
-      PL.hideMesh = WK.boom < 0.7;
-      if (player.mesh) player.mesh.visible = player.visible && !PL.hideMesh;
+      PL.fpBody = false; PL.hideMesh = WK.near < 0.62; showBody();
     }
     // a running stride widens the view a touch (eased, outdoors only); aiming narrows it (a rifle scope further, and quicker)
     const fov = PL.aim ? PL.aimFov || 40 : WK.fp ? 62 : 50 + (WK.running ? 4 * (1 - WK.indoor) : 0);
@@ -786,7 +778,7 @@ try {
     CL.t += dt; const u = Math.min(1, CL.t / CL.dur), uy = AF.smooth(0, 0.55, u), uh = AF.smooth(0.45, 1, u);
     body.x = AF.lerp(CL.x0, CL.x1, uh); body.z = AF.lerp(CL.z0, CL.z1, uh); body.y = AF.lerp(CL.y0, CL.y1, uy);
     body.vy = 0; body.onGround = true; vel.x = vel.z = 0;
-    if (u >= 1) { CL.on = false; player.climbing = false; AN.land = 0.35; sfx(CL.water ? 'step_water' : 'step_concrete', 0.6, 0.9); }
+    if (u >= 1) { CL.on = false; player.climbing = false; AN.land = 0.5; sfx(CL.water ? 'step_water' : 'step_concrete', 0.6, 0.9); }
   };
   const swimMove = (dt, moving, dx, dz) => {
     AF.moveBody(body, vel.x * dt, vel.z * dt, dt, MB_SWIM);
@@ -812,13 +804,13 @@ try {
   // ---- poses (after combat's arm overlay; everything rides the replicated root pose + joints, so co-op peers see it as is)
   const angLerp = (a, b, t) => a + AF.angDiff(a, b) * t;
   const bump = (u, a, b) => (u <= a || u >= b ? 0 : Math.sin((u - a) / (b - a) * PI));
-  // breaststroke keys: u, arm x, arm abduction, legs x (reach / out-sweep / in-sweep + knees drawn / shoot forward + kick / glide)
-  const BK = [0, -2.95, 0.1, 0.1, 0.4, -1.5, 1.15, 0.1, 0.55, -1.85, 0.3, -0.75, 0.72, -2.95, 0.08, 0.3, 1, -2.95, 0.1, 0.1];
-  const BS = { ax: 0, az: 0, lx: 0 };
+  // breaststroke keys: u, arm x, arm abduction, legs x, elbow, knee (reach / out-sweep / in-sweep + knees drawn / shoot forward + kick / glide)
+  const BK = [0, -2.95, 0.1, 0.05, -0.08, 0.1, 0.4, -1.9, 1.0, 0.1, -0.5, 0.25, 0.55, -1.55, 0.35, -0.95, -1.9, 1.95, 0.72, -2.8, 0.1, 0.1, -0.5, 0.2, 1, -2.95, 0.1, 0.05, -0.08, 0.1];
+  const BS = { ax: 0, az: 0, lx: 0, el: 0, kn: 0 };
   const breast = (u) => {
-    let i = 0; while (i < 12 && BK[i + 4] < u) i += 4;
-    const e0 = AF.clamp((u - BK[i]) / (BK[i + 4] - BK[i]), 0, 1), e = e0 * e0 * (3 - 2 * e0);
-    BS.ax = AF.lerp(BK[i + 1], BK[i + 5], e); BS.az = AF.lerp(BK[i + 2], BK[i + 6], e); BS.lx = AF.lerp(BK[i + 3], BK[i + 7], e);
+    let i = 0; while (i < 18 && BK[i + 6] < u) i += 6;
+    const e0 = AF.clamp((u - BK[i]) / (BK[i + 6] - BK[i]), 0, 1), e = e0 * e0 * (3 - 2 * e0);
+    BS.ax = AF.lerp(BK[i + 1], BK[i + 7], e); BS.az = AF.lerp(BK[i + 2], BK[i + 8], e); BS.lx = AF.lerp(BK[i + 3], BK[i + 9], e); BS.el = AF.lerp(BK[i + 4], BK[i + 10], e); BS.kn = AF.lerp(BK[i + 5], BK[i + 11], e);
   };
   const poseSwim = (P, dt) => {
     const S = SW, hs = WK.speed || 0, moving = hs > 0.35 && !S.wall;
@@ -829,29 +821,30 @@ try {
     S.pb = (S.pb + dt * (0.45 + hs * 0.17)) % 1;
     S.pc = (S.pc + dt * (0.35 + hs * 0.13)) % 1;
     const w = S.w, cw = S.crawl, t = S.t;
-    // treading water: upright, hands sculling out to the sides, a slow eggbeater kick, looking around
-    let aLx = -0.45 + Math.sin(t * 3.4) * 0.28, aRx = -0.45 + Math.sin(t * 3.4 + 0.4) * 0.28, azL = 1.0 + Math.sin(t * 3.4 + 1.2) * 0.18, azR = 1.0 + Math.sin(t * 3.4 + 1.6) * 0.18;
-    let lL = Math.sin(t * 2.6) * 0.38, lR = -lL, pitch = 0.1, roll = 0, hx = -0.05, hy = Math.sin(t * 0.45) * 0.5, cx = 0.05 + Math.sin(t * 1.7) * 0.03;
+    // treading water: upright, forearms sculling in front, a slow eggbeater kick, looking around
+    let aLx = -0.75 + Math.sin(t * 3.4) * 0.16, aRx = -0.75 + Math.sin(t * 3.4 + 0.4) * 0.16, azL = 0.75 + Math.sin(t * 3.4 + 1.2) * 0.2, azR = 0.75 + Math.sin(t * 3.4 + 1.6) * 0.2, eL = -0.75 + Math.sin(t * 3.4 + 2) * 0.25, eR = -0.75 + Math.sin(t * 3.4 + 2.4) * 0.25;
+    let lL = -0.45 + Math.sin(t * 2.6) * 0.35, lR = -0.45 - Math.sin(t * 2.6) * 0.35, kL = 0.85 + Math.sin(t * 2.6 + 1.2) * 0.5, kR = 0.85 - Math.sin(t * 2.6 + 1.2) * 0.5, pitch = 0.1, roll = 0, hx = -0.05, hy = Math.sin(t * 0.45) * 0.5, cx = 0.05 + Math.sin(t * 1.7) * 0.03;
     if (w > 0.01) {
       breast(S.pb);
-      let sLx = BS.ax, sRx = BS.ax, sLz = BS.az, sRz = BS.az, sLl = BS.lx, sRl = BS.lx, sp = 1.18 - 0.28 * bump(S.pb, 0.3, 0.68), sroll = 0, shy = 0;
+      let sLx = BS.ax, sRx = BS.ax, sLz = BS.az, sRz = BS.az, sLl = BS.lx, sRl = BS.lx, sEl = BS.el, sEr = BS.el, sKl = BS.kn, sKr = BS.kn, sp = 1.18 - 0.28 * bump(S.pb, 0.3, 0.68), sroll = 0, shy = 0;
       if (cw > 0.01) {
-        // front crawl: each arm a full circle (pull under the body, recover over the back, elbow out), flutter kick, the body rolls,
-        // a breath to the side every cycle
+        // front crawl: each arm a full circle (pull under the body, recover high-elbowed over the back), flutter kick from the hips with
+        // loose knees, the body rolls, a breath to the side every cycle
         const L = S.pc, R = (S.pc + 0.5) % 1;
-        const cLx = AF.angDiff(0, -PI + L * 2 * PI), cRx = AF.angDiff(0, -PI + R * 2 * PI);
-        const cLz = 0.14 + (L > 0.5 ? Math.sin((L - 0.5) * 2 * PI) * 0.5 : 0), cRz = 0.14 + (R > 0.5 ? Math.sin((R - 0.5) * 2 * PI) * 0.5 : 0);
-        const fl = Math.sin(S.pc * 2 * PI * 3) * 0.32;
-        sLx = angLerp(sLx, cLx, cw); sRx = angLerp(sRx, cRx, cw); sLz = AF.lerp(sLz, cLz, cw); sRz = AF.lerp(sRz, cRz, cw);
-        sLl = AF.lerp(sLl, 0.06 + fl, cw); sRl = AF.lerp(sRl, 0.06 - fl, cw);
-        sp = AF.lerp(sp, 1.3, cw); sroll = Math.sin(S.pc * 2 * PI) * 0.38 * cw; shy = bump(R, 0.55, 0.95) * 0.9 * cw;
+        const cLx = AF.angDiff(0, -PI + L * 2 * PI), cRx = AF.angDiff(0, -PI + R * 2 * PI), rL = L > 0.5 ? Math.sin((L - 0.5) * 2 * PI) : 0, rR = R > 0.5 ? Math.sin((R - 0.5) * 2 * PI) : 0;
+        const f = S.pc * 2 * PI * 3, fl = Math.sin(f) * 0.3;
+        sLx = angLerp(sLx, cLx, cw); sRx = angLerp(sRx, cRx, cw); sLz = AF.lerp(sLz, 0.14 + rL * 0.5, cw); sRz = AF.lerp(sRz, 0.14 + rR * 0.5, cw);
+        sEl = AF.lerp(sEl, -0.12 - 1.25 * rL - 0.55 * bump(L, 0.12, 0.5), cw); sEr = AF.lerp(sEr, -0.12 - 1.25 * rR - 0.55 * bump(R, 0.12, 0.5), cw);
+        sLl = AF.lerp(sLl, 0.04 + fl, cw); sRl = AF.lerp(sRl, 0.04 - fl, cw); sKl = AF.lerp(sKl, 0.22 + 0.2 * Math.sin(f - 0.9), cw); sKr = AF.lerp(sKr, 0.22 - 0.2 * Math.sin(f - 0.9), cw);
+        sp = AF.lerp(sp, 1.3, cw); sroll = Math.sin(S.pc * 2 * PI) * -0.38 * cw; shy = bump(R, 0.55, 0.95) * -0.9 * cw;
       }
-      aLx = angLerp(aLx, sLx, w); aRx = angLerp(aRx, sRx, w); azL = AF.lerp(azL, sLz, w); azR = AF.lerp(azR, sRz, w);
-      lL = AF.lerp(lL, sLl, w); lR = AF.lerp(lR, sRl, w); pitch = AF.lerp(pitch, sp, w); roll = sroll * w;
+      aLx = angLerp(aLx, sLx, w); aRx = angLerp(aRx, sRx, w); azL = AF.lerp(azL, sLz, w); azR = AF.lerp(azR, sRz, w); eL = AF.lerp(eL, sEl, w); eR = AF.lerp(eR, sEr, w);
+      lL = AF.lerp(lL, sLl, w); lR = AF.lerp(lR, sRl, w); kL = AF.lerp(kL, sKl, w); kR = AF.lerp(kR, sKr, w); pitch = AF.lerp(pitch, sp, w); roll = sroll * w;
       hx = AF.lerp(hx, -sp * 0.85, w); hy = AF.lerp(hy, shy, w); cx = AF.lerp(cx, 0, w);
     }
-    P.armL.rotation.set(aLx, 0, -azL); P.armR.rotation.set(aRx, 0, azR);
-    P.legL.rotation.set(lL, 0, 0); P.legR.rotation.set(lR, 0, 0);
+    P.armL.rotation.set(aLx, 0, azL); P.armR.rotation.set(aRx, 0, -azR); P.foreL.rotation.x = eL; P.foreR.rotation.x = eR;
+    const sprd = 0.05 + (1 - w) * 0.12 + (1 - cw) * w * bump(S.pb, 0.45, 0.8) * 0.35;
+    P.legL.rotation.set(lL, 0, sprd); P.legR.rotation.set(lR, 0, -sprd); P.shinL.rotation.x = kL; P.shinR.rotation.x = kR; P.footL.rotation.x = P.footR.rotation.x = 0.35 + 0.45 * w;
     P.chest.rotation.set(cx, 0, 0); P.head.rotation.set(hx, hy, 0); P.hips.position.y = 0.75;
     // the root pivots at the feet: shift it back so the body lies over the collider, shoulders just under the (bobbing) surface
     const s = player.look.height || 1, yaw = player.yaw, back = 0.8 * s * Math.sin(pitch);
@@ -864,15 +857,15 @@ try {
       else if (pb0 < 0.6 && S.pb >= 0.6) sfx('step_water', 0.45, 0.8 + Math.random() * 0.1);
     } else if ((S.sT -= dt) <= 0) { S.sT = 1.8 + Math.random(); sfx('step_water', 0.18, 0.7); }
   };
-  // climb: reach up onto the edge, press down as the body comes up, a knee onto the edge, stand
+  // climb: reach up onto the edge, pull (elbows close, knees up), press down as the hips clear it, a knee onto the edge, stand
   const poseClimb = (P) => {
-    const u = Math.min(1, CL.t / CL.dur), e1 = AF.smooth(0, 0.28, u), e2 = AF.smooth(0.28, 0.62, u), e3 = AF.smooth(0.62, 1, u);
-    const ax = AF.lerp(AF.lerp(AF.lerp(-0.4, -2.75, e1), -0.25, e2), 0, e3), az = AF.lerp(AF.lerp(0.12, 0.28, e1), 0.08, e3);
-    const pitch = AF.lerp(AF.lerp(AF.lerp(0.05, 0.38, e1), 0.62, e2), 0, e3);
-    P.armL.rotation.set(ax, 0, -az); P.armR.rotation.set(ax, 0, az);
-    P.legL.rotation.set(AF.lerp(AF.lerp(0, -1.45, e2), 0, e3), 0, 0); P.legR.rotation.set(AF.lerp(AF.lerp(0.1, 0.35, e2), 0, e3), 0, 0);
-    P.chest.rotation.set(AF.lerp(0.2 * e1, 0.35, e2) * (1 - e3), 0, 0); P.head.rotation.set(AF.lerp(-0.45 * e1, -0.1, e2) * (1 - e3), 0, 0);
-    P.hips.position.y = 0.75 - 0.08 * bump(u, 0.3, 0.9);
+    const u = Math.min(1, CL.t / CL.dur), e1 = AF.smooth(0, 0.22, u), e2 = AF.smooth(0.22, 0.58, u), e3 = AF.smooth(0.6, 1, u), mix = (a, b, c, d) => AF.lerp(AF.lerp(AF.lerp(a, b, e1), c, e2), d, e3);
+    const ax = mix(-0.4, -2.8, -0.55, 0.1), az = mix(0.1, 0.16, 0.3, 0.08), el = mix(-0.4, -0.25, -0.75, -0.2) - 1.3 * bump(u, 0.18, 0.62), pitch = mix(0.02, 0.12, 0.5, 0);
+    P.armL.rotation.set(ax, 0, az); P.armR.rotation.set(ax, 0, -az); P.foreL.rotation.x = P.foreR.rotation.x = el;
+    P.legL.rotation.set(mix(0, -0.5, -1.7, 0), 0, 0.04); P.shinL.rotation.x = mix(0.1, 0.9, 1.9, 0.05); P.legR.rotation.set(mix(0.05, 0.05, 0.1, 0), 0, -0.04); P.shinR.rotation.x = mix(0.1, 0.35, 0.7, 0.05);
+    AV.autoFeet(P); P.footR.rotation.x = mix(0.2, 0.6, 0.5, 0);
+    P.chest.rotation.set(AF.lerp(0.1 * e1, 0.35, e2) * (1 - e3), 0, 0); P.head.rotation.set(AF.lerp(-0.5 * e1, -0.15, e2) * (1 - e3), 0, 0);
+    P.hips.position.y = 0.75 - 0.07 * bump(u, 0.5, 1);
     // leaning in pivots on the feet: until the body is over the edge, hold the shoulders back at the wall
     const back = 0.95 * Math.sin(pitch) * (1 - AF.smooth(0.25, 0.5, u));
     P.root.position.set(body.x - Math.sin(player.yaw) * back, body.y, body.z - Math.cos(player.yaw) * back); P.root.rotation.set(pitch, player.yaw, 0, 'YXZ');
@@ -891,6 +884,104 @@ try {
     SW.posed = true;
     if (CL.on) poseClimb(P); else poseSwim(P, dt);
   });
+
+  // ------------------------------------------------------------------ FIRST PERSON: arms + weapon in eye space, your own body below
+  // Drawn 0.4x the size right in front of the eye (the same picture, but nothing ever reaches into a wall); lit like everything else.
+  // Eye space = the rig's: x + left, y up, z ahead, metres. Hands are placed by IK from the shoulders; the gun is a second mesh of the
+  // held model. State comes from 77-combat (raise, sprint, reload, recoil, swing) and the swim / climb code above.
+  const FV = PL.fpv = { grp: null, body: null, arms: null, gun: null, gunId: null, fig: null, K: 0.4, on: false, muz: new THREE.Vector3(-0.14, -0.12, 0.6), sx: 0, sy: 0, sr: 0, yaw: 0, pit: 0, kz: 0, kzv: 0, kp: 0, kpv: 0, shot: -9, draw: 1, dy: 0, wall: 0, up: 0, y: 0 };
+  const EY = 1.43, EZ = -0.1, GS = 0.5;   // the eye in the arms' rest pose; the held models are chunky for third person
+  // per class: hip [x, y, z, pitch (down +), yaw (left +), roll], how far along the barrel the left hand sits, aimed z
+  const FPH = {
+    pistol: { hip: [-0.135, -0.165, 0.44, -0.02, 0.05, 0], fore: 0, z: 0.5, lx: 0.05, ly: -0.05 }, smg: { hip: [-0.155, -0.19, 0.38, -0.02, 0.06, 0], fore: 0.23, z: 0.38, lx: 0.02, ly: -0.045 },
+    rifle: { hip: [-0.155, -0.185, 0.38, -0.02, 0.055, 0], fore: 0.27, z: 0.38, lx: 0.015, ly: -0.04 }, shotgun: { hip: [-0.155, -0.185, 0.38, -0.02, 0.055, 0], fore: 0.25, z: 0.38, lx: 0.015, ly: -0.04 },
+    lmg: { hip: [-0.175, -0.235, 0.38, -0.02, 0.06, 0], fore: 0.22, z: 0.37, lx: 0.03, ly: -0.01 }, launcher: { hip: [-0.21, -0.16, 0.36, 0, 0.025, 0], fore: 0.16, z: 0.36, lx: 0.09, ly: -0.05 },
+  };
+  const fpLook = (L) => {
+    const G = AV.fpGeo(L), RG = AF.rig;
+    if (!FV.grp) { FV.grp = new THREE.Group(); FV.grp.name = 'fp-view'; FV.grp.visible = false; FV.gun = new THREE.Group(); FV.grp.add(FV.gun); AF.scene.add(FV.grp); }
+    for (const k of ['arms', 'body']) { const o = FV[k]; if (o) { o.mesh.removeFromParent(); o.mesh.geometry.dispose(); } const s = FV[k] = RG.solo(G[k]); s.mesh.frustumCulled = false; s.mesh.castShadow = false; s.mesh.receiveShadow = true; s.mesh.name = 'fp-' + k; }
+    FV.grp.add(FV.arms.mesh); FV.body.mesh.visible = false; FV.body.mesh.matrixAutoUpdate = true; AF.scene.add(FV.body.mesh);
+    FV.fig = new RG.Fig(L, G.A, null);
+  };
+  // the muzzle of the first-person gun in the world, at its true (unscaled) distance: flashes, smoke and tracers start there
+  PL.fpMuzzle = (out) => { const c = cam(); return out.set(-FV.muz.x, FV.muz.y, -FV.muz.z).applyQuaternion(c.quaternion).add(c.position); };
+  const spring = (o, x, v, to, w, dt) => { const n = Math.min(4, Math.ceil(dt * 90)) || 1, h = dt / n; for (let i = 0; i < n; i++) { o[v] += (-(o[x] - to) * w * w - o[v] * 2 * w * 0.82) * h; o[x] += o[v] * h; } };
+  const FH = { rx: 0, ry: 0, rz: 0, lx: 0, ly: 0, lz: 0 };   // hand targets this frame
+  const mixHand = (rx, ry, rz, lx, ly, lz, k) => { FH.rx = AF.lerp(FH.rx, rx, k); FH.ry = AF.lerp(FH.ry, ry, k); FH.rz = AF.lerp(FH.rz, rz, k); FH.lx = AF.lerp(FH.lx, lx, k); FH.ly = AF.lerp(FH.ly, ly, k); FH.lz = AF.lerp(FH.lz, lz, k); };
+  const F3 = V3(), FE = new THREE.Euler(), FQ = new THREE.Quaternion(), FQ2 = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), PI);
+  AF.onTick('fp-view', 886, (dt) => {
+    const G = FV.grp; if (!G) return;
+    const P = player.parts, on = AF.mode === 'walk' && WK.fp && !PL.scope && player.visible && !AF.paused && !!P;
+    if (!on) { if (FV.on) { FV.on = false; G.visible = false; FV.body.mesh.visible = false; FV.up = 0; } return; }
+    const c = cam(), RG = AF.rig, CB = AF.combat, J = FV.fig.P, R = RG.J, M = FV.fig.M, t = AF.clock.t, first = !FV.on, speed = WK.speed || 0; FV.on = true;
+    // look sway: the hands trail the view a little and settle
+    const dyaw = first ? 0 : AF.angDiff(FV.yaw, WK.camYaw), dp = first ? 0 : WK.camPitch - FV.pit; FV.yaw = WK.camYaw; FV.pit = WK.camPitch; const ek = 1 - Math.exp(-dt * 11);
+    FV.sx += (AF.clamp(dyaw / Math.max(dt, 1e-3) * 0.012, -0.05, 0.05) - FV.sx) * ek; FV.sy += (AF.clamp(dp / Math.max(dt, 1e-3) * 0.012, -0.04, 0.04) - FV.sy) * ek; FV.sr += (AF.clamp(dyaw / Math.max(dt, 1e-3) * 0.03, -0.12, 0.12) - FV.sr) * ek;
+    const id = CB && !CB.gallery ? CB.gun() : CB && CB.gallery ? 'rifle' : null, W = id && CB.GUNS[id], water = SW.on || CL.on, cls = W && !water ? (FPH[W.cls] ? W.cls : 'rifle') : null;
+    if (id !== FV.gunId && !(FV.draw < 0.02 && !cls)) {   // switching: the old one drops out of view, the next comes up
+      FV.draw = Math.max(0, FV.draw - dt * 7); if (FV.draw <= 0 || !FV.gunId) { for (const o of FV.gun.children.slice()) FV.gun.remove(o); FV.gunId = id; FV.draw = 0; const g = id && CB.fpGeo(id); if (g) { const m = AF.modelMesh(g); m.castShadow = false; m.frustumCulled = false; m.scale.setScalar(GS); m.name = 'fp-gun'; FV.gun.add(m); } }
+    } else FV.draw = Math.min(1, FV.draw + dt * 4.5);
+    const drawE = 1 - AF.smooth(0, 1, FV.draw);
+    // recoil: each shot kicks a spring back and up
+    if (CB && CB.lastShot !== FV.shot) { if (CB.lastShot > FV.shot && t - CB.lastShot < 0.2 && W) { const k = AF.clamp(W.kick / 0.05, 0.3, 1.8); FV.kzv += 1.5 * k; FV.kpv += 4.2 * k; } FV.shot = CB.lastShot; }
+    spring(FV, 'kz', 'kzv', 0, 20, dt); spring(FV, 'kp', 'kpv', 0, 17, dt);
+    // a wall right ahead: weapon and hands pull in
+    c.getWorldDirection(F3); const rng = 0.95, hit = AF.rayHit(c.position.x, c.position.y - 0.12, c.position.z, F3.x, F3.y, F3.z, 0.05, rng); FV.wall += ((hit < rng ? AF.clamp((rng - hit) / 0.6, 0, 1) : 0) - FV.wall) * (1 - Math.exp(-dt * 10));
+    const aim = cls && PL.aim ? 1 : 0; FV.a = AF.lerp(FV.a || 0, aim, 1 - Math.exp(-dt * 14)); const a = AF.smooth(0, 1, FV.a), wall = FV.wall * (1 - 0.3 * a), spr = (CB && CB.spr || 0) * (1 - a), rk = CB && CB.rk || 0;
+    const ph = AN.phase * PI * 2, mv = AF.clamp(speed / 5.8, 0, 1.3) * (body.onGround ? 1 : 0.2); FV.mv = AF.lerp(FV.mv || 0, mv, 1 - Math.exp(-dt * 8)); const b = FV.mv * (1 - 0.8 * a);
+    const bx = Math.cos(ph) * 0.012 * b, by = -Math.abs(Math.sin(ph)) * 0.02 * b + Math.sin(t * 1.5) * 0.0025, sq = (AN.sq || 0) * 0.35 + (body.onGround ? 0 : AF.clamp(body.vy * 0.004, -0.04, 0.03)); FV.y = AF.lerp(FV.y, sq, 1 - Math.exp(-dt * 14));
+    J.fill(0); let up = 0;
+    if (cls) {
+      const S = FPH[cls], H = S.hip, geo = FV.gun.children[0] && FV.gun.children[0].geometry, bb = geo && (geo.boundingBox || (geo.computeBoundingBox(), geo.boundingBox)), top = geo && geo.userData.sight != null ? geo.userData.sight * GS : bb ? bb.max.z * GS : 0.1, far = cls === 'launcher';
+      let gx = AF.lerp(H[0], far ? -0.15 : 0, a), gy = AF.lerp(H[1], far ? -0.17 : -top - 0.004, a), gz = AF.lerp(H[2], S.z, a), gp = AF.lerp(H[3], 0, a), gw = AF.lerp(H[4], 0, a), gr = 0;
+      gx += bx + FV.sx * (1 - 0.6 * a); gy += by + FV.y - FV.sy * (1 - 0.6 * a); gr += FV.sr * (1 - 0.7 * a) + bx * 1.5;
+      // sprint: across the chest, muzzle up and to the left; pistols point down
+      if (cls === 'pistol') { gp += 0.75 * spr; gy -= 0.05 * spr; } else { gw += 0.95 * spr; gp -= 0.35 * spr; gx += 0.05 * spr; gy -= 0.05 * spr; gr -= 0.25 * spr; }
+      gy += Math.sin(ph * 2) * 0.012 * spr; gx += Math.cos(ph) * 0.03 * spr;
+      // reload: tilted up in front of the face, the left hand to the magazine, the belt and back
+      const u = CB.reloadT > 0 && W ? 1 - CB.reloadT / W.reload : 1, slap = Math.max(0, 1 - Math.abs(u - 0.74) * 14) * rk;
+      gp -= 0.42 * rk; gr -= 0.5 * rk; gx += 0.07 * rk; gy += 0.035 * rk + slap * 0.018; gz -= 0.03 * rk;
+      gz -= FV.kz * (0.75 + 0.25 * a) + 0.2 * wall; gp -= FV.kp * (a > 0.5 ? 0.45 : 1); gy -= 0.05 * wall + 0.34 * drawE; gp += 0.7 * drawE + (cls === 'pistol' ? -0.5 : 0.35) * wall; gw += (cls === 'pistol' ? 0 : 0.7) * wall;
+      FV.gun.position.set(gx, EY + gy, gz + EZ); FV.gun.rotation.set(gp - PI / 2, gw, 0, 'YXZ'); FQ.setFromAxisAngle(F3.set(0, 1, 0), -gr); FV.gun.quaternion.multiply(FQ);   // roll about the barrel (the model's own -y)
+      const cp = Math.cos(gp), dx = Math.sin(gw) * cp, dy = -Math.sin(gp), dz = Math.cos(gw) * cp, tip = geo && geo.userData.tip;
+      if (tip) FV.muz.set(tip[0], tip[1], tip[2]).multiplyScalar(GS).applyQuaternion(FV.gun.quaternion).add(FV.gun.position); else FV.muz.copy(FV.gun.position); FV.muz.y -= EY; FV.muz.z -= EZ;
+      RG.arm(J, M, true, gx - 0.012, EY + gy - 0.045, gz - 0.02 + EZ, -0.5, -0.85, -0.3);
+      const one = cls === 'pistol' && (spr > 0.5 || PL.phoneHand);
+      let ax = S.lx, ay = S.ly, al = S.fore, lk = 0; if (rk > 0.01) { const q = u < 0.18 ? AF.smooth(0, 0.18, u) * 0.5 : u < 0.42 ? 0.5 + 0.5 * AF.smooth(0.18, 0.42, u) : u < 0.68 ? 1 - 0.5 * AF.smooth(0.42, 0.68, u) : u < 0.86 ? 0.5 : 0.5 * (1 - AF.smooth(0.86, 1, u)); lk = Math.max(0, q * 2 - 1) * rk; al = AF.lerp(al, cls === 'pistol' ? 0 : 0.1, Math.min(1, q * 2) * rk); ay -= 0.05 * Math.min(1, q * 2) * rk; }
+      RG.arm(J, M, false, gx + dx * al + ax + 0.12 * lk + (one ? 0.3 : 0), EY + gy + dy * al + ay - 0.32 * lk - (one ? 0.4 : 0), gz + dz * al - 0.02 - 0.1 * lk + EZ, 0.55, -0.85, -0.2);
+      up = 1;
+    } else {
+      // bare hands: out of view at rest; guard + punches, the pumping arms of a sprint, swimming strokes, hands on a ledge
+      const gk = CB && !water ? CB.gk || 0 : 0, sp = !water ? AF.smooth(6.4, 8.5, speed) * (1 - gk) * (WK.running ? 1 : 0) : 0; FV.sp = AF.lerp(FV.sp || 0, sp, 1 - Math.exp(-dt * 6));
+      FH.rx = -0.2; FH.lx = 0.2; FH.ry = FH.ly = -0.62; FH.rz = FH.lz = 0.22;
+      if (FV.sp > 0.01) { const s = Math.cos(ph); mixHand(-0.19 + s * 0.03, -0.27 - s * 0.05, 0.31 + s * 0.13, 0.19 + s * 0.03, -0.27 + s * 0.05, 0.31 - s * 0.13, FV.sp); up = Math.max(up, FV.sp); }
+      if (gk > 0.01) {
+        const k = CB.swing > 0 ? 1 - CB.swing / CB.swingDur : 1, e = k < 0.3 ? -0.4 * AF.smooth(0, 0.3, k) : k < 0.5 ? AF.lerp(-0.4, 1, 1 - (1 - (k - 0.3) / 0.2) ** 3) : 1 - AF.smooth(0.55, 1, k), x = Math.max(0, e), bk = Math.min(0, e) * 0.18, rt = !!CB.side, br = Math.sin(t * 5) * 0.006;
+        mixHand(rt ? AF.lerp(-0.17, -0.015, x) : -0.16, rt ? AF.lerp(-0.2, -0.05, x) : -0.17 + br, rt ? AF.lerp(0.4, 0.74, x) + bk : 0.36, rt ? 0.15 : AF.lerp(0.16, 0.015, x), rt ? -0.16 - br : AF.lerp(-0.19, -0.05, x), rt ? 0.42 : AF.lerp(0.44, 0.74, x) + bk, gk); up = Math.max(up, gk);
+      }
+      if (SW.on) {
+        const q = SW.pb, w = SW.w, out = bump(q, 0.18, 0.62), z = q < 0.4 ? AF.lerp(0.62, 0.34, AF.smooth(0, 0.4, q)) : q < 0.55 ? AF.lerp(0.34, 0.24, (q - 0.4) / 0.15) : AF.lerp(0.24, 0.62, AF.smooth(0.55, 0.85, q)), yy = -0.24 - 0.08 * out;
+        const s = Math.sin(t * 3.4) * 0.05; mixHand(AF.lerp(-0.34 + s, -0.07 - 0.4 * out, w), AF.lerp(-0.3 + s * 0.3, yy, w), AF.lerp(0.4, z, w), AF.lerp(0.34 - s, 0.07 + 0.4 * out, w), AF.lerp(-0.3 - s * 0.3, yy, w), AF.lerp(0.4, z, w), 1);
+        if (SW.crawl > 0.01) { const A = SW.pc * 2 * PI, h = (o) => [Math.sin(A + o), Math.cos(A + o)], [r1, r2] = h(0), [l1, l2] = h(PI); mixHand(-0.15, -0.16 + 0.3 * -r1, 0.4 + 0.3 * r2, 0.15, -0.16 + 0.3 * -l1, 0.4 + 0.3 * l2, SW.crawl); }
+        up = 1;
+      }
+      if (CL.on) { const u = Math.min(1, CL.t / CL.dur), h = AF.clamp(CL.y1 + 0.05 - c.position.y, -0.5, 0.45), k = AF.smooth(0, 0.18, u) * (1 - AF.smooth(0.6, 0.85, u)); mixHand(-0.2, h, 0.42, 0.2, h, 0.42, k); up = Math.max(up, k); }
+      RG.arm(J, M, true, FH.rx + FV.sx + bx, EY + FH.ry - FV.sy + by + FV.y, FH.rz + EZ, -0.6, -0.85, -0.2); RG.arm(J, M, false, FH.lx + FV.sx + bx, EY + FH.ly - FV.sy + by + FV.y, FH.lz + EZ, 0.6, -0.85, -0.2);
+    }
+    const A = FV.arms.array; let ch = false; for (let i = 0; i < 20; i++) { const v = i === R.HY ? 2000.5 : J[i]; if (A[8 + i] !== Math.fround(v)) { A[8 + i] = v; ch = true; } } if (ch) FV.arms.dirty();
+    const vis = up > 0.02; if (G.visible !== vis) G.visible = vis;
+    if (FV.gun.visible !== !!cls) FV.gun.visible = !!cls;
+    // eye space onto the camera, shrunk about the eye
+    c.updateMatrixWorld(); G.quaternion.copy(c.quaternion).multiply(FQ2); G.scale.setScalar(FV.K); F3.set(0, -EY * FV.K, -EZ * FV.K).applyQuaternion(G.quaternion); G.position.copy(c.position).add(F3);
+    // the body under you, a little behind the eye so the chest never fills the view; swimming and climbing hide it
+    const B = FV.body.mesh, bv = !water && WK.camPitch > 0.12; if (B.visible !== bv) B.visible = bv;
+    if (bv) {
+      const r = P.root, s = r.scale.y, back = 0.07 + 0.14 * AN.crouch; B.scale.setScalar(s); B.position.set(r.position.x - Math.sin(player.yaw) * back, r.position.y, r.position.z - Math.cos(player.yaw) * back); B.rotation.set(0, player.yaw, 0);
+      const Q = FV.body.array, S = P.mesh.geometry.attributes.rgA.data.array; let d = false; for (let i = 8; i < 28; i++) if (Q[i] !== S[i]) { Q[i] = S[i]; d = true; } const lean = Math.min(S[8 + R.TX], 0.12); if (Q[8 + R.TX] !== Math.fround(lean)) { Q[8 + R.TX] = lean; d = true; } if (d) FV.body.dirty();
+    }
+  });
+  void FE;
 
   AF.modes.walk = {
     enter(opts = {}, from) {
@@ -920,7 +1011,7 @@ try {
       player.setVisible(true);
       AF.emit('hint', '');
     },
-    exit() { stopSwim(); CL.on = false; player.climbing = false; AF.interactTarget = null; PL.hideMesh = false; player.noise = 0; if (player.crouch) { player.crouch = false; body.h = STAND_H; AF.emit('crouch', false); } AN.crouch = 0; if (player.parts) bentLegs(player.parts, false); player.eyeH = EYE_STAND; if (player.mesh) player.mesh.visible = player.visible; const c = cam(); WK.fov = 50; if (c.fov !== 50) { c.fov = 50; c.updateProjectionMatrix(); } },
+    exit() { stopSwim(); CL.on = false; player.climbing = false; AF.interactTarget = null; PL.hideMesh = PL.fpBody = false; player.noise = 0; if (player.crouch) { player.crouch = false; body.h = STAND_H; AF.emit('crouch', false); } AN.crouch = 0; if (player.parts) bentLegs(player.parts, false); player.eyeH = EYE_STAND; showBody(); const c = cam(); WK.fov = 50; if (c.fov !== 50) { c.fov = 50; c.updateProjectionMatrix(); } },
     update(dt) {
       const I = AF.input, m = I.mouse, modal = inModal() || !!PL.busy;
       const locked = !!document.pointerLockElement;
@@ -979,7 +1070,7 @@ try {
       const bounds = AF.PLAN.world.play, margin = AF.PLAN.world.margin;
       body.x = AF.clamp(body.x, bounds.x0 - margin, bounds.x1 + margin);
       body.z = AF.clamp(body.z, bounds.z0 - margin, AF.PLAN.world.bounds.z1 - margin);
-      if (landed) { AN.land = 0.6; AF.emit('land', -vy0); if (-vy0 > 8.5) { NZ.land = 0.3; NZ.landK = 1; } else if (-vy0 > 5) { NZ.land = 0.2; NZ.landK = 0.5; } }
+      if (landed) { AN.land = AF.clamp(-vy0 / 9, 0.25, 1.7) * 1.9; AF.emit('land', -vy0); if (-vy0 > 8.5) { NZ.land = 0.3; NZ.landK = 1; } else if (-vy0 > 5) { NZ.land = 0.2; NZ.landK = 0.5; } }
       const hs = Math.hypot(body.x - ox, body.z - oz) / Math.max(dt, 1e-4);
       WK.speed = hs;
       AN.crouch += ((player.crouch ? 1 : 0) - AN.crouch) * (1 - Math.exp(-dt * 12));
@@ -999,7 +1090,7 @@ try {
       // what's in hand (77) + how the travel lines up with the facing, for the carry / strafe / backpedal poses
       const cb = AF.combat;
       let hold = 0;
-      if (cb) { const g = cb.gallery ? 'g' : cb.gun ? cb.gun() : null; if (g) { const d = g !== 'g' && cb.GUNS && cb.GUNS[g]; hold = d && d.cls === 'pistol' ? 1 : 2; } else if (cb.held) hold = 3; }
+      AN.vy = body.vy; if (cb) { const g = cb.gallery ? 'g' : cb.gun ? cb.gun() : null; if (g) { const d = g !== 'g' && cb.GUNS && cb.GUNS[g]; hold = d && d.cls === 'pistol' ? 1 : 2; } else if (cb.held) hold = 3; }
       AN.hold = hold; AN.aimK = PL.aim ? 1 : 0;
       AN.fwd = hs > 0.2 ? AF.clamp(((body.x - ox) * Math.sin(player.yaw) + (body.z - oz) * Math.cos(player.yaw)) / (hs * Math.max(dt, 1e-4)), -1, 1) : 1;
       if (player.parts && !SW.on && !CL.on) AV.animate(player.parts, AN, dt, hs, body.onGround);
@@ -1024,31 +1115,8 @@ try {
     player.teleport(s.x, s.y, s.z, s.yaw);
     const v = AF.PLAN.views[0]; setOrbit(orbitFrom(v.pos, v.target), true);
   });
-  // walk camera: a resident who steps between the camera and the player never fills the frame with a head
-  AF.onTick('player-nearfade', 905, () => {
-    const mode = AF.mode, c = cam().position;
-    if (mode !== 'walk') return;
-    const R2 = 1.44;
-    if (AF.people) for (const p of AF.people) {
-      if (!p || !p.root || !p.root.visible) continue;
-      const dx = p.x - c.x, dz = p.z - c.z;
-      if (dx * dx + dz * dz < R2 && c.y > p.y - 0.4 && c.y < p.y + 2.3) p.root.visible = false;
-    }
-    const CR = AF.peopleKit && AF.peopleKit.crowd;
-    if (!CR || !CR.V || c.y > 12) return;
-    for (const V of CR.V) {
-      if (!V || !V.im) continue;
-      for (const f in V.im) {
-        const im = V.im[f], n = im.count; if (!n || !im.visible) continue;
-        const a = im.instanceMatrix.array; let hit = false;
-        for (let i = 0; i < n; i++) {
-          const o = i * 16, dx = a[o + 12] - c.x, dz = a[o + 14] - c.z, y = a[o + 13];
-          if (dx * dx + dz * dz < R2 && c.y > y - 0.4 && c.y < y + 2.3) { for (let j = 0; j < 11; j++) a[o + j] = 0; hit = true; }
-        }
-        if (hit) im.instanceMatrix.needsUpdate = true;
-      }
-    }
-  });
+  // walk camera: people who step between the camera and the player are not drawn right at the lens (54-rig Fig.draw)
+  AF.onTick('player-nearfade', 3, () => { AF.rig.near = AF.mode === 'walk' ? (WK.fp || PL.scope ? 0.42 : 1.15) : 0; });
   // outside walk/aerial (driving, flying, riding): the vehicle owner may seat the avatar via PL.seat = {x,y,z,yaw,roll,pitch,bike}
   AF.onTick('player-idle', 160, (dt) => {
     if (AF.mode !== 'walk') player.noise = 0;
@@ -1059,12 +1127,15 @@ try {
       if (S.stand) {
         AV.sit(player.parts, false);
         player.mesh.position.set(S.x, S.y, S.z); player.mesh.rotation.set(0, S.yaw, 0, 'YXZ');
-        const P = player.parts; P.armL.rotation.set(-1.45, 0, 0.25); P.armR.rotation.set(-1.4, 0, -0.1); P.chest.rotation.set(0.05, 0, 0); P.head.rotation.set(0, 0, 0);
+        AV.animate(player.parts, AN, dt, 0, true);   // braced, knees soft; 77-combat puts the hands on the gun
         return;
       }
       AV.sit(player.parts, true, S.seatH ?? 0.62);
       player.mesh.position.set(S.x, S.y, S.z); player.mesh.rotation.set(S.pitch || 0, S.yaw, S.roll || 0, 'YXZ');
-      const P = player.parts; P.armL.rotation.x = P.armR.rotation.x = -1.2; P.armL.rotation.z = -0.25; P.armR.rotation.z = 0.25; P.chest.rotation.x = S.lean ?? 0.25; P.head.rotation.x = -0.15; P.head.rotation.y = 0;
+      const P = player.parts, q = P.fig.P, M = P.fig.M, R = AF.rig.J, st = S.steer || 0, w = S.wide ?? 0.17;
+      AF.rig.sit(q, M, 0, 0, null, ((S.seatH ?? 0.62) + 0.12) / (P.root.scale.y || 1)); q[R.HY] = ((S.seatH ?? 0.62) + 0.12) / (P.root.scale.y || 1) - 0.75; q[R.TX] = S.lean ?? 0.25; q[R.HX] = -0.12 - (S.lean ?? 0.25) * 0.5; q[R.HD] = 0; q[R.KNR] = PI / 2 - 0.35; q[R.FTR] = 0.2; if (S.bike) q[R.SPR] = 0.3;
+      // hands on the wheel / bars
+      AF.rig.arm(q, M, true, -w, M.sh - 0.26 - st * 0.07, 0.42, -0.6, -0.8, -0.1); AF.rig.arm(q, M, false, w, M.sh - 0.26 + st * 0.07, 0.42, 0.6, -0.8, -0.1); AV.toJoints(P);
       return;
     }
     player.mesh.rotation.set(0, player.yaw, 0);

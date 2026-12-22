@@ -78,8 +78,8 @@ try {
   const MODELS = new Map();
   const heldGeo = (id) => {
     if (MODELS.has(id)) return MODELS.get(id);
-    const c = (hex, o) => AF.col(hex, Object.assign({ jitter: 0.12, edge: 0.3 }, o)), dark = c(0x24262a, { metal: 0.6, rough: 0.4 }), steel = c(0xc4c8ce, { metal: 0.9, rough: 0.25 }), wood = c(0x7a4a26), gold = c(0xd8b04a, { metal: 0.9, rough: 0.3 });
-    const black = c(0x141518, { metal: 0.5, rough: 0.5 }), olive = c(0x4b5338, { rough: 0.7 });
+    const c = (hex, o) => AF.col(hex, Object.assign({ jitter: 0.12, edge: 0.3 }, o)), dark = c(0x3b3f47, { metal: 0.35, rough: 0.42 }), steel = c(0xc4c8ce, { metal: 0.7, rough: 0.3 }), wood = c(0x7a4a26), gold = c(0xd8b04a, { metal: 0.9, rough: 0.3 });
+    const black = c(0x24272c, { metal: 0.25, rough: 0.5 }), olive = c(0x4b5338, { rough: 0.7 });
     let m, anchor = [0.5, 1, 0.5], tipZ = -1;
     const g = GUNS[id];
     if (id === 'spistol') {   // slide + a long suppressor
@@ -164,6 +164,30 @@ try {
     if (tipZ >= 0) geo.userData.tip = [0, -m.h * anchor[1] / 16, (tipZ - m.d * anchor[2]) / 16];
     MODELS.set(id, geo); return geo;
   };
+  // the same gun for the first-person view: twice the voxels with what you see from behind it: a bored muzzle, front post + rear notch
+  // (userData.sight = how high the post stands over the grip: aiming puts it on the crosshair), a trigger in its guard, panel lines
+  const FPM = new Map();
+  const fpGeo = (id) => {
+    if (FPM.has(id)) return FPM.get(id);
+    const g = heldGeo(id), src = g && g.userData.src, W = GUNS[id]; if (!src || !W) return g;
+    const m = src.m, w = m.w * 2, hgt = m.h * 2, d = m.d * 2 + 3, o = new AF.Model(w, hgt, d), k = (h, q) => AF.col(h, q), ink = k(0x101113, { jitter: 0, edge: 0 }), rim = k(0x6b717b, { metal: 0.4, rough: 0.35, jitter: 0.05, edge: 0.1 }), dot = k(0xff5a3c, { emit: 0.8, jitter: 0, edge: 0 }), big = W.cls === 'launcher' || id === 'minigun';
+    for (let x = 0; x < m.w; x++) for (let y = 0; y < m.h; y++) for (let z = 0; z < m.d; z++) { const c = m.get(x, y, z); if (c) o.box(x * 2, y * 2, z * 2, x * 2 + 2, y * 2 + 2, z * 2 + 2, c); }
+    const cx = w >> 1, topAt = (y) => { for (let z = d - 1; z > 0; z--) if (o.get(cx, y, z)) return z + 1; return 0; }, grip = Math.round(src.anchor[1] * m.h) * 2, tz = Math.round((g.userData.tip ? g.userData.tip[2] * 16 + m.d * src.anchor[2] : m.d / 2) * 2);
+    // the bore
+    if (!big) o.box(cx - 1, 0, tz - 1, cx + 1, 1, tz + 1, ink); else if (W.cls === 'launcher') o.box(1, 0, 5, w - 1, 2, 11, ink);
+    let sight = null;
+    if (!big) {
+      const f = topAt(2), ry = Math.max(6, grip - 6), r = topAt(ry), hi = Math.max(f, r) + 2;
+      o.box(cx - 1, 2, f, cx + 1, 4, hi - 1, rim); o.box(cx - 1, 2, hi - 1, cx + 1, 3, hi, dot);
+      o.box(0, ry, r, 1, ry + 1, hi - 1, rim); o.box(w - 1, ry, r, w, ry + 1, hi - 1, rim);
+      sight = (hi / 2 - m.d * src.anchor[2]) / 16;
+      // trigger + guard under the receiver, a light panel line along the top edge
+      const gz = Math.round(src.anchor[2] * m.d) * 2; o.box(cx - 1, grip - 5, gz - 3, cx + 1, grip - 4, gz, ink); for (let y = grip - 8; y < grip - 1; y++) if (!o.get(cx, y, gz - 4)) o.box(cx - 1, y, gz - 4, cx + 1, y + 1, gz - 3, rim); for (let z = gz - 3; z < gz; z++) if (!o.get(cx, grip - 8, z)) o.box(cx - 1, grip - 8, z, cx + 1, grip - 7, z + 1, rim);
+      for (let y = 8; y < grip - 8; y += 3) for (const x of [0, w - 1]) { const z = topAt(y) - 2; if (z > 0 && o.get(x, y, z)) o.set(x, y, z, rim); }
+    }
+    const out = AF.meshModel(o, { vs: 1 / 32, anchor: [src.anchor[0], src.anchor[1], m.d * 2 * src.anchor[2] / d] }); out.userData.tip = g.userData.tip; if (sight != null) out.userData.sight = sight;
+    FPM.set(id, out); return out;
+  };
 
   // ---------------------------------------------------------------- state
   const CB = AF.combat = { slot: 0, aimToggle: false, cd: 0, swing: 0, swingDur: 0.3, side: 0, hitAt: -1, reloadT: 0, mag: S.mag || (S.mag = {}), heat: 0, stars: 0, seenT: 0, engaged: 0, recoil: 0, flinch: 0, held: null, heldId: null, gallery: null,
@@ -203,7 +227,7 @@ try {
   const NPC_ALIAS = { pistol: 'revolver', sidearm: 'revolver', smg: 'tommy', rifle: 'rifle', shotgun: 'shotgun', lmg: 'lmg', silenced: 'spistol', sil: 'spistol' };
   CB.npcGun = (id) => (!id ? null : GUNS[id] ? id : NPC_ALIAS[id] || 'revolver');
   CB.GUN_IDS = GUN_IDS;
-  CB.gun = cur; CB.GUNS = GUNS; CB.melee = melee; CB.heldGeo = heldGeo; CB.pvp = false; CB.owned = owned; CB.magOf = magOf; CB.resOf = resOf;
+  CB.gun = cur; CB.GUNS = GUNS; CB.melee = melee; CB.heldGeo = heldGeo; CB.fpGeo = fpGeo; CB.pvp = false; CB.owned = owned; CB.magOf = magOf; CB.resOf = resOf;
   CB.give = (id) => { S.guns[id] = true; S.ammo[id] = (S.ammo[id] || 0) + GUNS[id].pack; CB.mag[id] = CB.mag[id] || 0; AF.saveSoon(); };
   const select = (slot) => { const o = owned(); CB.slot = ((slot % o.length) + o.length) % o.length; CB.reloadT = 0; attachHeld(); SFX.play('click'); hudPop = 0.35; };
   CB.select = select;
@@ -423,11 +447,11 @@ try {
   const attachHeld = () => {
     const P = AF.player && AF.player.parts; if (!P) return;
     const id = CB.gallery ? 'rifle' : cur() || melee()[4];
-    if (CB.held && CB.heldId === id && CB.held.parent === P.armR) return;
+    if (CB.held && CB.heldId === id && CB.held.parent === P.gun) return;
     if (CB.held) CB.held.removeFromParent();
     CB.held = null; CB.heldId = id;
     const geo = id && heldGeo(id); if (!geo) return;
-    const m = AF.modelMesh(geo); m.position.set(0, -0.52, 0.03); m.castShadow = false; m.frustumCulled = false; m.name = 'held'; P.armR.add(m); CB.held = m;
+    const m = AF.modelMesh(geo); m.castShadow = false; m.frustumCulled = false; m.name = 'held'; P.gun.add(m); P.gunFree = !GUNS[id]; CB.held = m;
   };
   AF.on('look', () => { CB.held = null; attachHeld(); });
   AF.on('friend', () => { CB.slot = 0; attachHeld(); });
@@ -462,11 +486,14 @@ try {
     const w = CB.spawnGoon(P.x, P.y, P.z, { kind: cur() ? 'gun' : 'brawl', weapon: 'pistol', name: 'Thug' });
     if (w) { w.thug = true; say(w, 'You picked the wrong island, pal!'); }
   };
+  // the police radio: where the player was last seen (every officer, squad car and the autogyro reports to it)
+  const KN = CB.known = { x: 0, y: 0, z: 0, t: -99 };
+  const know = (T) => { KN.x = T.x; KN.y = T.y; KN.z = T.z; KN.t = AF.clock.t; };
   CB.crime = (n, src) => {
     if (CB.gallery || H.dead || !(n > 0) || CB.noCops) return;
     if (!CB.inJurisdiction()) { thugs(n); return; }
     if (src !== 'heist' && stealthOwns()) return;
-    CB.heat = Math.min(600, CB.heat + n); CB.seenT = 0;
+    CB.heat = Math.min(600, CB.heat + n); CB.seenT = 0; know(target());
     const s = starsOf(CB.heat);
     if (s > CB.stars) { CB.stars = s; AF.emit('toast', s === 1 ? 'The police are looking for you.' : s >= 4 ? 'Every cop in Port Solace wants a word with you!' : 'Wanted level up!'); }
   };
@@ -479,32 +506,40 @@ try {
   const FIGHT_LINES = ['You wanna go, pal?', 'Put \u2019em up!', 'Why, you\u2026!', 'Big mistake, buster!'], FLEE_LINES = ['Help! Police!', 'Somebody call a cop!', 'Leave me alone!', 'Yikes!'];
   // the fight state of an engaged ped (one object per engagement; the AI fields are reset here so pooled cops / goons start clean)
   const aggOf = (kind, hp, y, w, o) => ({ kind, hp, max: hp, st: 'go', t: 0, cd: 0.5 + Math.random(), f: 'p', lie: false, dy: 0, lead: null, vx: 0, vz: 0, swing: 0, hitDone: false, aimT: 0,
-    side: w.id & 1 ? 1 : -1, gy: y, gyT: 0, reported: false, wpn: 'pistol', tac: 'strafe', thinkT: 0.3 + Math.random() * 0.8, losT: 0, see: false, burst: 0, bt: 0, cx: 0, cz: 0, px: 0, pz: 0,
-    peekT: 0, tacT: 0, flanked: false, role: w.id % 4 === 1 ? 'flank' : 'hold', flinch: 0, fdir: -1, tilt: 0, hurtT: 0, fallA: null, fallTo: -PI / 2, fallT: 1, twist: 0, twist0: 0, ...(o || {}) });
+    side: w.id & 1 ? 1 : -1, gy: y, reported: false, wpn: 'pistol', tac: 'strafe', thinkT: 0.3 + Math.random() * 0.8, losT: 0, see: false, burst: 0, bt: 0, cx: 0, cz: 0, px: 0, pz: 0,
+    peekT: 0, tacT: 0, flanked: false, role: w.id % 4 === 1 ? 'flank' : 'hold', flinch: 0, fdir: -1, tilt: 0, hurtT: 0, fallA: null, fallTo: -PI / 2, fallT: 1, twist: 0, twist0: 0,
+    // what he knows (last sighting), how sure his aim is, his way round things, the pose extras 55 draws
+    lx: NaN, ly: 0, lz: 0, lt: 0, expo: 0, route: null, ri: 0, rx: 0, rz: 0, askT: 0, jam: 0, jt: 0, jx: 0, jz: 0, gx: NaN, gz: 0, lookT: 0, swp: 0, fh: NaN, fhT: 0, offT: 0, low: false, pitch: 0, shotT: -9, sw: 0, cower: 0, ...(o || {}) });
   const engage = (w, cause, force) => {
     if (w.net) return null;
     if (w.agg) return w.agg;
     if (!w.act || (CB.engaged >= G.engagedMax && !force)) return null;
+    if (CB.engaged >= G.engagedMax) sweepBodies();
     const V = lookOf(w);
     let kind = 'flee';
     if (!V.kid && !V.chair && V.L.plan !== 'elder' && cause === 'hit') { const r = AF.hash2(w.id, (AF.clock.t / 60) | 0); kind = r < 0.48 ? 'flee' : r < 0.7 ? 'brawl' : r < 0.85 ? 'melee' : 'gun'; }
     if (kind !== 'flee' && !V.im.work) kind = 'flee';
     CB.engaged++;
     w.agg = aggOf(kind, G.pedHp, w.y, w, { lead: w.lead || null });
-    w.lead = null; w.talk = 0;
+    w.lead = null; w.talk = 0; if (cause === 'panic' && w.id % 4 === 1) w.agg.cower = 4 + (w.id % 5);
     if (cause === 'hit') say(w, kind === 'flee' ? FLEE_LINES[w.id % 4] : FIGHT_LINES[w.id % 4]);
     if (kind === 'flee' && (cause === 'hit' || cause === 'panic' || cause === 'car') && Math.random() < 0.5) scream(w, !!V.L.female);
     return w.agg;
   };
+  // the bounded pool: when it is full the oldest body nobody is looking at goes first
+  const sweepBodies = () => { const C = CR(); let o = null; for (const q of C.walkers) if (q.agg && q.agg.st === 'down' && !q.cop && !q.goon && !inView(q.x, q.z) && (!o || q.agg.t > o.agg.t)) o = q; if (o) o.agg.t = 99; };
+  // could the camera see something there (a cone, no occlusion)?
+  const inView = (x, z, r = 90) => { const c = AF.camera, e = c.matrixWorld.elements, dx = x - e[12], dz = z - e[14], d = Math.hypot(dx, dz); return d < 6 || (d < r && (-e[8] * dx - e[10] * dz) > 0.42 * d * Math.hypot(e[8], e[10])); };
   CB.release = (w) => {
-    const A = w.agg; if (!A) return;
+    const A = w.agg; if (!A) return; if (A.route || A.askT) AF.nav.cancel(w);
     if (w.cop || w.goon) w.act = false; else CB.engaged = Math.max(0, CB.engaged - 1);
     w.lead = A.lead && A.lead.act && !A.lead.agg ? A.lead : null; w.agg = null; w.moving = false;
   };
   // knocked down / killed: the body falls the way the hit pushed it (back when hit from the front, face down from behind), over 0.45 s
   const down = (w, ko, fx, fz, v) => {
     const A = w.agg; if (!A) return;
-    A.st = 'down'; A.t = ko === 'stagger' ? 5 : 0; A.ko = !!ko; A.lie = true; A.f = 'p'; A.vx = fx * v; A.vz = fz * v; A.burst = 0; A.tilt = 0;
+    if (ko !== 'stagger' && CR().scene) CR().scene(w.x, w.y, w.z, 16, 9);
+    A.st = 'down'; A.t = ko === 'stagger' ? 5 : 0; A.ko = !!ko; A.low = false; A.cower = 0; A.route = null; A.lie = true; A.f = 'p'; A.vx = fx * v; A.vz = fz * v; A.burst = 0; A.tilt = 0;
     const fwd = Math.sin(w.yaw) * fx + Math.cos(w.yaw) * fz, prone = fwd > 0.25;
     A.fallTo = prone ? PI / 2 : -PI / 2; A.fallT = 0; A.fallA = 0;
     A.twist0 = AF.clamp(AF.angDiff(w.yaw, prone ? Math.atan2(fx, fz) : Math.atan2(-fx, -fz)), -1.1, 1.1) + (Math.random() - 0.5) * 0.4; A.twist = 0;
@@ -537,7 +572,7 @@ try {
     const fell = A.hp <= 0;
     if (fell) down(w, kind === 'melee' && A.hp > -15 && !head ? 'ko' : null, fx, fz, kind === 'car' || kind === 'boom' ? 6 : head ? 1 : 1.5);
     else {   // flinch toward the push, a burst interrupted, think again (cover)
-      A.flinch = 0.35; A.fdir = Math.sin(w.yaw) * fx + Math.cos(w.yaw) * fz > 0 ? 1 : -1; A.burst = 0; A.hurtT = 3; A.thinkT = Math.min(A.thinkT, 0.15);
+      A.flinch = 0.35; A.fdir = Math.sin(w.yaw) * fx + Math.cos(w.yaw) * fz > 0 ? 1 : -1; A.burst = 0; A.hurtT = 3; A.expo = 0; A.cower = 0; A.thinkT = Math.min(A.thinkT, 0.15);
       if (dmg >= 20) { w.x += fx * 0.25; w.z += fz * 0.25; }
     }
     if (!innocent && !w.goon && (!A.reported || fell)) { A.reported = true; CB.crime(w.cop ? (fell ? G.heat.copKill : G.heat.copHit) : fell ? (A.ko ? G.heat.ko : G.heat.kill) : G.heat.assault); }
@@ -549,7 +584,9 @@ try {
   const flat = (w) => w.lie || (w.agg && w.agg.lie);
   const panic = (x, z, r) => {
     const C = CR();
-    if (C) for (const w of C.walkers) if (w.act && !w.agg && !w.cop && !w.goon && !w.net && (w.x - x) ** 2 + (w.z - z) ** 2 < r * r) { const A = engage(w, 'panic'); if (!A) break; }
+    if (C) for (const w of C.walkers) if (w.act && !w.agg && !w.cop && !w.goon && !w.net && (w.x - x) ** 2 + (w.z - z) ** 2 < r * r) { const A = engage(w, 'panic'); if (!A) { if (C.startle) C.startle(w, x, z, 3.5); } }
+    // further off: heads turn, people freeze a moment; those sitting or working nearby duck
+    if (C && C.startle && r > 12) { const R2 = r * r * 4.4; for (const w of C.walkers) if (w.act && w.gid >= 0 && !w.agg && (w.x - x) ** 2 + (w.z - z) ** 2 < R2) C.startle(w, x, z, 0.9 + (w.id % 5) * 0.3); C.fear.x = x; C.fear.z = z; C.fear.r = r; C.fear.t = AF.clock.t + 6; }
     scareWalkers(x, z, r);
   };
   CB.panic = panic;
@@ -594,7 +631,7 @@ try {
     // through a wall it stands against) to the target's chest or head (a fair picture: only part of the body showing still counts)
     const ty0 = T.y + (T.car ? 0.9 : crouch ? 0.8 : 1.1), ty1 = T.y + (T.car ? 1.3 : crouch ? 1.15 : 1.6);
     if (!los(w.x, w.y + 1.35, w.z, T.x, ty0, T.z) && !los(w.x, w.y + 1.35, w.z, T.x, ty1, T.z)) { A.see = false; A.losT = 0.15; return; }
-    const p = AF.clamp(N[1] + (w.cop ? 0.12 : 0) - d * 0.01 - T.speed * 0.03 - (crouch ? 0.08 : 0) - (A.flinch > 0 ? 0.2 : 0), 0.05, 0.75), hit = Math.random() < p;
+    const p = AF.clamp(N[1] + (w.cop ? 0.12 : 0) - d * 0.01 - T.speed * 0.03 - (crouch ? 0.08 : 0) - (A.flinch > 0 ? 0.2 : 0), 0.05, 0.75) * (0.3 + 0.7 * AF.smooth(0.2, 2.4, A.expo)), hit = Math.random() < p; A.shotT = AF.clock.t;
     const th = crouch ? 0.8 : 1.2, ex = T.x + (hit ? 0 : (Math.random() - 0.5) * 3), ey = T.y + (hit ? th : 0.3 + Math.random() * 1.4), ez = T.z + (hit ? 0 : (Math.random() - 0.5) * 3);
     // misses fly on past the target to whatever they hit
     let fx2 = ex, fy2 = ey, fz2 = ez;
@@ -615,14 +652,23 @@ try {
   const findCover = (w, A, T) => {
     let best = Infinity; const a0 = Math.random() * PI * 2;
     for (let i = 0; i < 10; i++) {
-      const a = a0 + i * PI * 2 / 10, r = 3 + ((i * 7) % 5), x = w.x + Math.sin(a) * r, z = w.z + Math.cos(a) * r;
-      const y = AF.surfaceBelow(x, z, w.y + 1.2, 3); if (!(Math.abs(y - w.y) < 1.1) || AF.boxBlocked(x, y + 0.05, z, 0.25, 1.6)) continue;
-      const dT = Math.hypot(T.x - x, T.z - z); if (dT < 6 || !blocked(x, y, z, T)) continue;
-      const score = r + Math.abs(dT - 14) * 0.3;
-      if (score < best) { best = score; A.cx = x; A.cz = z; }
+      const a = a0 + i * PI * 2 / 10, r = 3 + ((i * 7) % 5), x = w.x + Math.sin(a) * r, z = w.z + Math.cos(a) * r, y = AF.nav.floor(x, z, w.y); if (y !== y) continue;
+      const dT = Math.hypot(T.x - x, T.z - z); if (dT < 6 || taken(w, x, z) || !blocked(x, y, z, T)) continue;
+      const score = r + Math.abs(dT - 14) * 0.3; if (score < best) { best = score; A.cx = x; A.cz = z; }
+    }
+    // the far side of a standing car: down between bursts, up over the bonnet to shoot
+    for (const k of VV.cars) {
+      const ox = k.x - w.x, oz = k.z - w.z; if (ox > 10 || ox < -10 || oz > 10 || oz < -10 || k.active === false || k.dead || k === T.car || Math.abs(k.v || 0) > 0.5 || Math.abs(k.y - w.y) > 1.2) continue;
+      const ux = k.x - T.x, uz = k.z - T.z, u = Math.hypot(ux, uz); if (u < 5) continue; const c = Math.cos(k.yaw), sn = Math.sin(k.yaw), e = (Math.abs(ux * sn + uz * c) * k.halfL + Math.abs(ux * c - uz * sn) * k.halfW) / u + 0.5;
+      const x = k.x + ux / u * e, z = k.z + uz / u * e; if (taken(w, x, z)) continue; const y = AF.nav.floor(x, z, w.y); if (y !== y) continue;
+      const score = Math.hypot(x - w.x, z - w.z) + Math.abs(u - 13) * 0.3 - 1; if (score < best) { best = score; A.cx = x; A.cz = z; }
     }
     return best < Infinity;
   };
+  // everybody in a fight this frame: they keep off each other and out of each other's cover
+  const FT = []; let ftT = -1;
+  const fighters = () => { if (ftT !== AF.clock.t) { ftT = AF.clock.t; FT.length = 0; for (const q of CR().walkers) if (q.act && q.agg && q.agg.st !== 'down') FT.push(q); } return FT; };
+  const taken = (w, x, z) => { for (const q of fighters()) if (q !== w && q.agg && ((q.x - x) ** 2 + (q.z - z) ** 2 < 2.2 || (q.agg.tac === 'cover' && (q.agg.cx - x) ** 2 + (q.agg.cz - z) ** 2 < 2.2))) return true; return false; };
   // the next tactic for a gunner (every 1.2-2.8 s, or at once when hit): advance, flank (one in four), cover + peek, or strafe
   const think = (w, A, T, d, range, want) => {
     A.thinkT = 1.2 + Math.random() * 1.6; A.tacT = 0;
@@ -636,8 +682,38 @@ try {
     A.tac = d > want + 8 ? 'adv' : 'strafe';
   };
   const gunner = (w) => w.agg.kind === 'gun';
-  const MV = { hx: 0, hz: 0, sp: 0, f: 'p' };
-  const goTo = (w, x, z, run) => { const ex = x - w.x, ez = z - w.z, e = Math.hypot(ex, ez); if (e < 0.35) { MV.sp = 0; return true; } MV.hx = ex / e; MV.hz = ez / e; MV.sp = run ? 3.4 : 1.6; MV.f = run ? 'run' : 'walk'; return false; };
+  const MV = { moved: 0, yaw: 0 };
+  // one step toward (x, z), round whatever is in the way; true on arrival. plan: the goal is out of sight, so ask AF.nav for the way at
+  // once; otherwise only after a second without getting anywhere (A.jam counts those seconds)
+  const stepTo = (w, A, x, y, z, sp, dt, plan) => {
+    const M = w.mv || (w.mv = AF.steer.mover(w)), now = AF.clock.t, gx = x, gz = z; MV.moved = 0; if (Math.hypot(x - w.x, z - w.z) < 0.35) { A.jam = 0; return true; }
+    if (A.route) { if (Math.abs(A.rx - x) + Math.abs(A.rz - z) > 5) A.route = null; else { let p = A.route[A.ri]; if (Math.hypot(p.x - w.x, p.z - w.z) < 0.5) p = A.route[++A.ri]; if (p) { x = p.x; z = p.z; } else A.route = null; } }
+    const o = AF.steer(M, w.x, w.y, w.z, x, z, Math.min(Math.hypot(x - w.x, z - w.z), sp * dt), dt, fighters());
+    w.x = o.x; w.z = o.z; w.y += (o.y - w.y) * Math.min(1, dt * 12); MV.moved = o.moved; MV.yaw = o.yaw; w.ph += o.moved * 2.3 / w.s;
+    if ((A.jt += dt) > 1) { A.jam = Math.hypot(w.x - A.jx, w.z - A.jz) < sp * 0.35 ? A.jam + 1 : 0; A.jt = 0; A.jx = w.x; A.jz = w.z; }
+    if (!A.route && now >= A.askT && (plan || A.jam > 0)) { A.askT = now + 2.5; A.rx = gx; A.rz = gz; AF.nav.path(w, w, { x: gx, y, z: gz }, (r) => { if (w.agg === A && r.length) { A.route = r; A.ri = 0; AF.steer.reset(M); } }); }
+    return false;
+  };
+  // a step along a heading (backing off, sidestepping, running away): no errand, no path
+  const stepDir = (w, A, hx, hz, sp, dt) => { A.route = null; const M = w.mv; if (M) M.tx = 1e9; const j = A.jam; stepTo(w, A, w.x + hx * 2.5, w.y, w.z + hz * 2.5, sp, dt, false); A.askT = AF.clock.t + 0.5; if (A.jam > j) A.side = -A.side; };
+  // running away: the clearest of seven headings, away from the danger first
+  const FA = [0, 0.5, -0.5, 1, -1, 1.7, -1.7];
+  const fleeWay = (w, A, T) => {
+    const a0 = Math.atan2(w.x - T.x, w.z - T.z); let best = -1e9;
+    for (const o of FA) { const a = a0 + o, sx = Math.sin(a), sz = Math.cos(a); let r = 0, y = w.y; for (const q of FR) { const f = AF.nav.floor(w.x + sx * q, w.z + sz * q, y); if (f !== f) break; y = f; r = q; } const v = r * 0.6 + Math.cos(o) * 1.7 + (A.fh === A.fh ? Math.cos(a - A.fh) * 0.8 : 0) + (w.id % 7) * 0.02 * o; if (v > best) { best = v; A.fh = a; } }
+    A.fhT = 0.9 + (w.id % 5) * 0.15;
+  }, FR = [1, 2.2, 3.6, 5.5];
+  // nobody in sight: to where he was last seen, then from place to place around it, wider each time, never where a mate is looking
+  const hunt = (w, A, dt) => {
+    if (A.lookT > 0) { A.lookT -= dt; w.yaw += Math.sin(AF.clock.t * 1.8 + w.id) * dt * 1.6; MV.moved = 0; return 0; }
+    if (A.gx !== A.gx || A.huntOf !== A.lt) { if (A.gx !== A.gx || Math.abs(A.gx - A.lx) + Math.abs(A.gz - A.lz) > 3 || !A.swp) { A.gx = A.lx; A.gy = A.ly; A.gz = A.lz; A.swp = 0; } A.huntOf = A.lt; }
+    const sp = A.swp ? 2.1 : 3.3, e = Math.hypot(A.gx - w.x, A.gz - w.z);
+    if (e < 1.4 || A.jam >= 4 || stepTo(w, A, A.gx, A.gy, A.gz, sp, dt, e > 5 || A.jam > 0)) {
+      A.jam = 0; A.swp++; A.lookT = 0.7 + Math.random() * 0.9; A.route = null; A.askT = 0; const r = Math.min(26, 5 + A.swp * 2.5);
+      for (let i = 0; i < 8; i++) { const a = Math.random() * PI * 2, p = AF.nav.spot(A.lx + Math.sin(a) * r, w.y, A.lz + Math.cos(a) * r, SPT, 1); if (!p) continue; let ok = true; for (const q of fighters()) if (q !== w && q.agg.gx === q.agg.gx && (q.agg.gx - p.x) ** 2 + (q.agg.gz - p.z) ** 2 < 25) { ok = false; break; } if (ok || i > 5) { A.gx = p.x; A.gy = p.y; A.gz = p.z; break; } }
+    }
+    return sp;
+  }, SPT = { x: 0, y: 0, z: 0 };
   const WALKF = ['a', 'p', 'b', 'p'];
   // stepped by 55-people's crowd tick for every walker with an .agg; false = calm down, back to the pool
   CB.stepPed = (w, dt) => {
@@ -645,62 +721,83 @@ try {
     const T = target(A), dx = T.x - w.x, dz = T.z - w.z, d = Math.hypot(dx, dz) || 1e-3;
     if (A.st === 'down') {
       if (A.fallT < 1) { A.fallT = Math.min(1, A.fallT + dt / 0.45); const e = A.fallT * A.fallT; A.fallA = A.fallTo * e; A.twist = A.twist0 * e; }
-      if (A.vx || A.vz) { w.x += A.vx * dt; w.z += A.vz * dt; const k = Math.exp(-dt * 4); A.vx *= k; A.vz *= k; if (Math.abs(A.vx) + Math.abs(A.vz) < 0.05) A.vx = A.vz = 0; w.y = AF.surfaceBelow(w.x, w.z, w.y + 0.6, 2); }
-      if (A.ko && A.t > 7) { A.st = 'go'; A.lie = false; A.fallA = null; A.twist = 0; A.kind = 'flee'; A.hp = 8; A.t = 0; }
-      return A.t < 30 && d < G.pedForgetD + 20;
+      if (A.vx || A.vz) {   // slides with the hit, never into a wall
+        const nx = w.x + A.vx * dt, nz = w.z + A.vz * dt; if (AF.boxBlocked(nx, w.y + 0.4, nz, 0.2, 0.5)) A.vx = A.vz = 0; else { w.x = nx; w.z = nz; }
+        const k = Math.exp(-dt * 4); A.vx *= k; A.vz *= k; if (Math.abs(A.vx) + Math.abs(A.vz) < 0.05) A.vx = A.vz = 0; w.y = AF.surfaceBelow(w.x, w.z, w.y + 0.6, 2);
+      }
+      if (A.ko && A.t > 7) { A.st = 'up'; A.t = 0; return true; }
+      return A.t < 30 || (A.t < 90 && d < 60 && inView(w.x, w.z));   // bodies go when nobody is looking
     }
-    if (T.away && A.t > 3) return false;
-    if ((!w.cop && !w.goon || w.thug) && d > G.pedForgetD) return false;
-    if (A.kind === 'flee' && A.t > 8 && d > 40) return false;
-    if (w.cop && !CB.stars && (d > 30 || A.t > 25)) return false;
-    A.hurtT -= dt;
-    if (A.flinch > 0) { A.flinch -= dt; A.tilt = A.fdir * 0.3 * Math.sin(Math.max(0, A.flinch) / 0.35 * PI); } else A.tilt = 0;
-    let sp = 0, hx = dx / d, hz = dz / d, face = Math.atan2(hx, hz), f = 'p', faceT = false;
+    if (A.st === 'up') {
+      A.fallT = Math.max(0, A.fallT - dt / 0.9); const e = AF.smooth(0, 1, A.fallT); A.fallA = A.fallTo * e; A.twist = A.twist0 * e;
+      if (A.fallT <= 0) { A.st = 'go'; A.lie = false; A.fallA = null; A.twist = 0; A.kind = 'flee'; A.hp = 8; A.t = 0; }
+      return true;
+    }
+    if (T.away && A.t > 3 && (!inView(w.x, w.z) || A.t > 20)) return false;
+    const now = AF.clock.t, gone = A.lx === A.lx && !A.see ? now - A.lt : 0, seenByCam = inView(w.x, w.z), civil = !w.cop && !w.goon;
+    if ((civil || w.thug) && (d > G.pedForgetD || (A.t > 8 && d > G.pedCalmD && !seenByCam) || (A.kind !== 'flee' && gone > 9))) return false;
+    if (A.kind === 'flee' && ((A.t > 8 && d > 40) || (A.t > 5 && d > 20 && !seenByCam) || A.jam > 6)) return false;
+    if (w.cop && !CB.stars && ((A.offT += dt) > 45 || d > 70 || (A.offT > 1.5 && d > 12 && !seenByCam))) return false;
+    if (w.cop && A.jam > 7 && !seenByCam) return false;   // wedged somewhere: another officer turns up
+    A.hurtT -= dt; A.low = false;
+    if (A.flinch > 0) { A.flinch -= dt; A.tilt = A.fdir * 0.16 * Math.sin(Math.max(0, A.flinch) / 0.35 * PI); } else A.tilt = 0;
+    // what he sees and knows
+    if (A.lx !== A.lx) { const K = w.cop && KN.t > now - 20 ? KN : T; A.lx = K.x; A.ly = K.y; A.lz = K.z; A.lt = now; }
+    if (A.kind !== 'flee' && (A.losT -= dt) <= 0) {
+      const r = A.wpn === 'lmg' ? 60 : 45, ty = T.y + (T === TG && !T.car && AF.player.crouch ? 0.8 : 1.2); A.losT = 0.2 + Math.random() * 0.1; A.see = !T.away && d < r && los(w.x, w.y + 1.5, w.z, T.x, ty, T.z);
+      if (A.see) { A.lx = T.x; A.ly = T.y; A.lz = T.z; A.lt = now; A.swp = 0; A.gx = NaN; if (w.cop && CB.stars) know(T); }
+      else if (w.cop && KN.t > A.lt + 0.5) { A.lx = KN.x; A.ly = KN.y; A.lz = KN.z; A.lt = KN.t; }
+      else if (w.goon && now - A.lt > 5) { A.lx = T.x + (Math.random() - 0.5) * 6; A.ly = T.y; A.lz = T.z + (Math.random() - 0.5) * 6; A.lt = now - 2; }   // footsteps, a shout: the mob never quite loses you
+    }
+    A.expo = AF.clamp(A.expo + (A.see ? dt : -dt), 0, 3); A.pitch = A.see ? Math.atan2(T.y + 1.2 - (w.y + 1.4), d) : 0;
+    if (w.cop && A.kind === 'brawl' && CB.stars >= 2) A.kind = 'gun';
+    const lost = !A.see && now - A.lt > 1.1;
+    let sp = 0; const hx = dx / d, hz = dz / d; let face = A.see || !lost ? Math.atan2(hx, hz) : NaN, f = 'p', faceT = false; MV.moved = 0;
     // the wanted level is gone: officers stand down at once (no shots, no swings) and stroll off until they are released
-    if (w.cop && !CB.stars) { sp = 1.3; hx = -hx; hz = -hz; f = 'walk'; A.aimT = 0; A.swing = 0; A.burst = 0; }
-    else if (A.kind === 'flee') { sp = 3.3 + (w.id % 3) * 0.3; hx = -hx; hz = -hz; f = 'run'; }
-    else if (gunner(w)) {
-      const N = G.npcGun[A.wpn] || G.npcGun.pistol, range = A.wpn === 'lmg' ? 60 : 45, want = w.cop ? 12 : A.wpn === 'lmg' ? 14 : 9;
-      if ((A.losT -= dt) <= 0) { A.losT = 0.2 + Math.random() * 0.1; A.see = !T.away && d < range && los(w.x, w.y + 1.5, w.z, T.x, T.y + 1.2, T.z); }
-      if ((A.thinkT -= dt) <= 0) think(w, A, T, d, range, want);
-      A.tacT += dt;
-      MV.sp = 0;
-      if (A.tac === 'adv') { if (d > want + 2) { sp = 3.3; f = 'run'; } else A.tac = 'strafe'; }
-      else if (A.tac === 'flank') { if (goTo(w, A.px, A.pz, true) || A.tacT > 6) A.tac = 'strafe'; }
+    if (w.cop && !CB.stars) { A.aimT = A.swing = A.burst = 0; A.see = false; if ((A.fhT -= dt) <= 0 || A.jam > 0) { fleeWay(w, A, T); A.fhT = 4; A.jam = 0; } stepDir(w, A, Math.sin(A.fh), Math.cos(A.fh), sp = 1.35, dt); f = 'walk'; }
+    else if (A.kind === 'flee') {
+      if (A.cower > 0 && d > 3) { A.cower -= dt; A.low = true; face = w.yaw; }   // down on the spot with his arms over his head, then he runs
+      else { A.cower = 0; if ((A.fhT -= dt) <= 0 || A.jam > 0) { fleeWay(w, A, T); A.jam = A.jam > 0 ? A.jam - 0.5 : 0; } stepDir(w, A, Math.sin(A.fh), Math.cos(A.fh), sp = 3.3 + (w.id % 3) * 0.3, dt); f = 'run'; }
+    } else if (gunner(w)) {
+      const N = G.npcGun[A.wpn] || G.npcGun.pistol, range = A.wpn === 'lmg' ? 60 : 45, want = w.cop ? 12 : A.wpn === 'lmg' ? 14 : 9, busy = A.burst > 0 || A.aimT > 0 ? 0.3 : A.flinch > 0 ? 0.2 : 1;
+      A.tacT += dt; if ((A.thinkT -= dt) <= 0 && !lost) think(w, A, T, d, range, want);
+      if (lost && !((A.tac === 'cover' || A.tac === 'peek') && now - A.lt < 7)) { sp = hunt(w, A, dt) * 1; A.tac = 'adv'; A.thinkT = 0; f = sp > 2.5 ? 'run' : 'walk'; }
+      else if (A.tac === 'adv') { if (d > want + 2) { stepTo(w, A, T.x, T.y, T.z, sp = 3.3 * busy, dt, !A.see); f = 'run'; } else A.tac = 'strafe'; }
+      else if (A.tac === 'flank') { if (stepTo(w, A, A.px, w.y, A.pz, sp = 3.4 * busy, dt, false) || A.tacT > 6 || A.jam > 1) A.tac = 'strafe'; f = 'run'; }
       else if (A.tac === 'cover') {
-        if (goTo(w, A.cx, A.cz, true)) {
-          faceT = true;
+        if ((A.cx - w.x) ** 2 + (A.cz - w.z) ** 2 < 0.2 || stepTo(w, A, A.cx, w.y, A.cz, sp = 3.4, dt, false)) {
+          faceT = true; sp = 0; A.low = A.burst <= 0 && (A.cd > 0.3 || !A.see);
           // in cover with no line of fire: lean out to the side, shoot, come back
           if (!A.see && A.burst <= 0 && (A.peekT -= dt) <= 0) { const s = A.side; A.px = A.cx - hz * s * 1.1; A.pz = A.cz + hx * s * 1.1; A.tac = 'peek'; A.tacT = 0; }
-        }
+        } else { f = 'run'; if (A.jam > 1) A.tac = 'strafe'; }
       } else if (A.tac === 'peek') {
-        faceT = true;
-        if (!A.see) goTo(w, A.px, A.pz, false);
+        faceT = true; if (!A.see) stepTo(w, A, A.px, w.y, A.pz, sp = 1.7, dt, false); f = 'walk';
         if ((A.tacT > 3 || (A.tacT > 0.8 && A.burst <= 0 && A.cd > 0.3)) && A.burst <= 0) { A.tac = 'cover'; A.peekT = 1 + Math.random() * 2; A.side = -A.side; }
       } else {   // strafe: hold the range, sidestep, change direction now and then
         faceT = true;
-        if (d > want + 6) { sp = 3.2; f = 'run'; faceT = false; }
-        else if (d < want - 4) { sp = 1.8; hx = -hx; hz = -hz; f = 'walk'; }
-        else { sp = 1.2; const s = A.side, q = hx; hx = -hz * s; hz = q * s; f = 'walk'; if (A.tacT > 1.5 && Math.random() < dt * 0.6) A.side = -A.side; }
+        if (d > want + 6) { stepTo(w, A, T.x, T.y, T.z, sp = 3.2 * busy, dt, false); f = 'run'; faceT = false; }
+        else if (d < want - 4) { stepDir(w, A, -hx, -hz, sp = 1.8 * busy, dt); f = 'walk'; }
+        else { const s = A.side; stepDir(w, A, -hz * s, hx * s, sp = 1.2 * busy, dt); f = 'walk'; if (A.tacT > 1.5 && Math.random() < dt * 0.6) A.side = -A.side; }
       }
-      if (MV.sp) { hx = MV.hx; hz = MV.hz; sp = MV.sp; f = MV.f; }
       // bursts: a short aim, then N rounds; a pause between bursts
       if (A.burst <= 0 && A.see && A.cd <= 0 && A.aimT <= 0 && d < range && A.flinch <= 0) { A.burst = N[2] + Math.floor(Math.random() * (N[3] - N[2] + 1)); A.bt = 0.22 + Math.random() * 0.2; }
       if (A.burst > 0) {
-        faceT = true; sp *= 0.3; f = 'work';
+        faceT = true; f = 'work';
         if ((A.bt -= dt) <= 0) {
           if (A.see && !T.away) pedShoot(w, d, T);
           A.burst--; A.bt = N[4] * (0.85 + Math.random() * 0.3);
           if (A.burst <= 0) A.cd = N[5] * (0.7 + Math.random() * 0.6);
         }
-      } else if (A.aimT > 0) { A.aimT -= dt; f = 'work'; sp *= 0.25; }
-      if (A.flinch > 0) sp *= 0.2;
-    } else {   // brawl / melee / an unarmed cop: close in and swing
-      if (A.flinch > 0) { sp = 0; }
-      else if (d > 1.15 && !(T.car && d < 5)) { sp = d > 4 ? 3.3 : 2.2; f = d > 4 ? 'run' : 'walk'; }
-      if (d < 1.6 && A.cd <= 0 && !T.car && A.swing <= 0 && A.flinch <= 0) { A.swing = 0.45; A.cd = 1 + Math.random() * 0.6; A.hitDone = false; }
+      } else if (A.aimT > 0) { A.aimT -= dt; f = 'work'; }
+    } else {   // brawl / melee / an unarmed cop: close in, swing, circle for the next one
+      faceT = A.see && d < 5;
+      if (A.flinch > 0 || A.swing > 0) sp = 0;
+      else if (lost) { sp = hunt(w, A, dt); f = sp > 2.5 ? 'run' : 'walk'; }
+      else if (d > 1.15 && !(T.car && d < 5)) { stepTo(w, A, T.x, T.y, T.z, sp = d > 4 ? 3.4 : A.cd > 0.5 && d < 2.4 ? 0.9 : 2.3, dt, !A.see); f = d > 4 ? 'run' : 'walk'; }
+      else if (!T.car && A.cd > 0.3) { const s = A.side; stepDir(w, A, -hz * s - hx * (d < 0.9 ? 0.8 : 0), hx * s - hz * (d < 0.9 ? 0.8 : 0), sp = 0.8, dt); f = 'walk'; }
+      if (A.see && d < 1.6 && A.cd <= 0 && !T.car && A.swing <= 0 && A.flinch <= 0) { A.swing = 0.45; A.cd = 1 + Math.random() * 0.6; A.hitDone = false; A.sw++; }
       if (A.swing > 0) {
-        A.swing -= dt; f = A.swing > 0.22 ? 'hail' : 'work'; sp = 0;
+        A.swing -= dt; f = A.swing > 0.22 ? 'hail' : 'work';
         if (A.swing <= 0.22 && !A.hitDone) {
           A.hitDone = true; const dmg = A.kind === 'melee' ? 10 : w.cop ? 8 : 6;
           if (d < 1.8 && T.peer != null) { if (CB.hurtPeer) CB.hurtPeer(T.peer, dmg, 'melee', hx * 3, hz * 3); SFX.play('punch', w.x, w.z); }
@@ -708,17 +805,12 @@ try {
         }
       }
     }
-    if (sp > 0) {
-      let mx = hx * sp * dt, mz = hz * sp * dt;
-      if (AF.boxBlocked(w.x + mx * 4, w.y + 0.35, w.z + mz * 4, 0.22, 1.2)) { const s = A.side, q = mx; mx = -mz * s; mz = q * s; if (AF.boxBlocked(w.x + mx * 4, w.y + 0.35, w.z + mz * 4, 0.22, 1.2)) { A.side = -s; mx = mz = 0; if (A.tac === 'cover' || A.tac === 'flank' || A.tac === 'peek') A.tac = 'strafe'; } }
-      w.x += mx; w.z += mz;
-      if ((A.gyT -= dt) <= 0) { A.gyT = 0.25; A.gy = AF.surfaceBelow(w.x, w.z, w.y + 0.7, 2.5); }
-      w.y += (A.gy - w.y) * Math.min(1, dt * 12); w.ph += dt * sp * 2.3 / w.s;
-      if ((mx || mz) && !faceT) { const my = Math.atan2(mx, mz); if (A.kind === 'flee' || f === 'run' || (w.cop && !CB.stars)) face = my; }
-    }
-    if (f === 'run') f = sp > 0 ? (Math.floor(w.ph) & 1 ? 'runA' : 'runB') : 'p'; else if (f === 'walk') f = sp > 0 ? WALKF[Math.floor(w.ph) & 3] : 'p';
-    w.yaw += AF.angDiff(w.yaw, face) * Math.min(1, dt * 10);
-    w.moving = sp > 0; A.f = f;
+    if (A.jam > 5 && !seenByCam && d > 10) { const p = AF.nav.spot(w.x + (Math.random() - 0.5) * 6, w.y, w.z + (Math.random() - 0.5) * 6, SPT, 2); if (p) { w.x = p.x; w.y = p.y; w.z = p.z; } A.jam = 0; A.route = null; }
+    const moved = MV.moved > sp * dt * 0.2 && sp > 0; if (moved && !faceT && (f === 'run' || lost || A.kind === 'flee' || (w.cop && !CB.stars))) face = MV.yaw;
+    if (!moved && (f === 'run' || f === 'walk')) f = 'p';
+    if (f === 'run') f = Math.floor(w.ph) & 1 ? 'runA' : 'runB'; else if (f === 'walk') f = WALKF[Math.floor(w.ph) & 3];
+    if (face === face) { const da = AF.angDiff(w.yaw, face); w.yaw += Math.sign(da) * Math.min(Math.abs(da) * Math.min(1, dt * 10), dt * 8); }
+    w.moving = moved; A.f = f;
     return true;
   };
   // ---------------------------------------------------------------- the player's attacks
@@ -840,8 +932,8 @@ try {
     if (AF.PL.aim || fp) {   // through the crosshair: from the camera, starting level with the player
       cam.getWorldDirection(DIR); ox = cam.position.x; oy = cam.position.y; oz = cam.position.z;
       t0 = Math.max(0, (p.x - ox) * DIR.x + (p.y + 1.4 - oy) * DIR.y + (p.z - oz) * DIR.z);
-      // first person: the (hidden) gun hand is behind the lens; tracers and the flash leave from just below-right of the view
-      if (fp) { const h = Math.hypot(DIR.x, DIR.z) || 1; MZ.set(ox + DIR.x * 0.55 - DIR.z / h * 0.14, oy + DIR.y * 0.55 - 0.12, oz + DIR.z * 0.55 + DIR.x / h * 0.14); }
+      // first person: the muzzle of the gun in view (through the scope: just below the lens)
+      if (fp) { if (CB.scoped) { const h = Math.hypot(DIR.x, DIR.z) || 1; MZ.set(ox + DIR.x * 0.55 - DIR.z / h * 0.14, oy + DIR.y * 0.55 - 0.12, oz + DIR.z * 0.55 + DIR.x / h * 0.14); } else AF.PL.fpMuzzle(MZ); }
     } else {
       const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw), w = autoTarget(p.x, p.z, fx, fz, W.range);
       ox = MZ.x; oy = MZ.y; oz = MZ.z;
@@ -911,18 +1003,21 @@ try {
     k *= 1 + 0.25 * Math.min(1, sp / 20); if (v && v.air > 0) k *= G.airSpreadK;
     return W.spread * k + CB.bloom;
   };
-  // the seated avatar turns its chest half way to the aim and points the gun arm along it (after 70-player's seat pose, tick 160)
+  // the seated avatar turns its chest half way to the aim and holds the gun along it (after 70-player's seat pose, tick 160)
   const seatAimPose = () => {
-    const P = AF.player.parts, S = AF.PL.seat; if (!P || !S) return;
-    const d = VF.dir, cY = Math.cos(S.yaw), sY = Math.sin(S.yaw), lx = d.x * cY - d.z * sY, lz = d.x * sY + d.z * cY, ly = AF.clamp(d.y, -1, 1);
-    const ang = Math.atan2(lx, lz), cy = AF.clamp(ang * 0.5, -0.9, 0.9), cc = Math.cos(cy), cs = Math.sin(cy), ax = lx * cc - lz * cs, az = lx * cs + lz * cc;
-    P.chest.rotation.y = cy; P.chest.rotation.x = 0.05;
-    P.armR.rotation.set(Math.atan2(-az, -ly) - CB.recoil * 0.12, 0, Math.asin(AF.clamp(ax, -1, 1)));
-    P.head.rotation.y = AF.clamp(ang - cy, -1.1, 1.1); P.head.rotation.x = -Math.asin(ly) * 0.6;
-    if (CB.held) CB.held.rotation.x = 0;
+    const P = AF.player.parts, S = AF.PL.seat, g = cur(); if (!P || !S) return;
+    const RG = AF.rig, F = P.fig, J = F.P, R = RG.J, d = VF.dir, cY = Math.cos(S.yaw), sY = Math.sin(S.yaw), lx = d.x * cY - d.z * sY, lz = d.x * sY + d.z * cY, ly = AF.clamp(d.y, -1, 1);
+    const ang = Math.atan2(lx, lz), tw = AF.clamp(ang * 0.55, -1.0, 1.0), H2 = RG.H, W = GUNS[g], one = !S.stand && (!W || !W.two || Math.abs(ang) > 0.7);
+    J[R.TX] = 0.05; J[R.TY] = tw; H2.cls = one ? 'pistol' : W.cls; H2.w = 1; H2.aim = 1; H2.run = 0; H2.rk = CB.rk || 0; H2.ru = W && CB.reloadT > 0 ? 1 - CB.reloadT / W.reload : 1; H2.pitch = Math.asin(ly); H2.rec = CB.recoil * CB.recoil; H2.sway = 0;
+    // the arms reach along the aim: solved with the trunk turned to it, the rest of the angle in the shoulders
+    const rest = AF.clamp(ang - tw, -1.1, 1.1); RG.hold(F, H2); J[R.TY] = tw + rest * 0.45; F.gunY = ang - J[R.TY];
+    const M = F.M, U = M.U1 + M.U2, a = ang - J[R.TY], gx = Math.sin(a) * U * 0.82 + (one ? 0 : -0.1), gz = Math.cos(a) * U * 0.82, gy = M.sh - 0.05 + Math.sin(H2.pitch) * 0.3;
+    if (one) { RG.arm(J, M, true, gx - 0.06, gy, gz, -0.5, -0.85, -0.2); if (Math.abs(a) < 0.5 && !VF.driver) RG.arm(J, M, false, gx + 0.02, gy - 0.04, gz * 0.98, 0.6, -0.8, -0.1); }
+    J[R.HD] = AF.clamp(ang - J[R.TY], -1.1, 1.1); J[R.HX] = -H2.pitch * 0.7;
+    P.gun.rotation.x = F.gun; P.gun.rotation.y = F.gunY; P.gunFree = false; AF.avatar.toJoints(P);
     VF.posed = true;
   };
-  const seatUnpose = () => { const P = AF.player.parts; if (P) { P.chest.rotation.y = 0; P.armR.rotation.y = 0; } if (CB.held) CB.held.rotation.x = 0; VF.posed = false; };
+  const seatUnpose = () => { const P = AF.player.parts; if (P) P.chest.rotation.y = 0; VF.posed = false; };
   const fireSeat = (g) => {
     const W = GUNS[g], S = AF.PL.seat, p = AF.player, cam = AF.camera, v = VF.veh;
     if (!(magOf(g) > 0)) { if (resOf(g) > 0) reload(); else { if (!AU('dry')) SFX.play('click'); CB.cd = 0.3; if (AF.clock.t - emptyT > 4) { emptyT = AF.clock.t; AF.emit('toast', LEND[g] ? 'Out of ammo.' : 'Out of ammo \u2014 a gun counter sells more.'); } } return; }
@@ -957,9 +1052,10 @@ try {
   CB.fireSeat = fireSeat;
   // melee: a wind-up, the strike (the hit lands ~55 % in), a follow-through
   const swing = () => {
-    const W = melee(); CB.cd = W[3]; CB.swing = CB.swingDur = W[5] ? 0.46 : 0.3; CB.side ^= 1; CB.hitAt = CB.swingDur * (W[5] ? 0.55 : 0.45);
+    const W = melee(); CB.cd = W[3]; CB.swing = CB.swingDur = W[5] ? 0.46 : 0.34; CB.side ^= 1; CB.hitAt = CB.swingDur * (W[5] ? 0.55 : 0.46);
     SFX.play('swing');
   };
+  CB.overlay = (dt, g) => overlay(dt, g);
   const resolveMelee = () => {
     const W = melee(), p = AF.player, fx = Math.sin(p.yaw), fz = Math.cos(p.yaw), C = CR();
     let best = null, bd = W[2];
@@ -1015,7 +1111,7 @@ try {
     if (AF.mode === 'walk' && meToo) { const p = AF.player, dx = p.x - x, dz = p.z - z, d = Math.hypot(dx, dz); if (d < R) { H.hurt(G.boomDmg * (1 - d / R), 'boom'); AF.PL.push(dx / (d || 1) * 8, dz / (d || 1) * 8, 6); } }
     for (const c of VV.cars) if (c !== SELF && !c.dead && c.net == null && (!remote || (c.player && meToo)) && Math.abs(c.x - x) < R && Math.abs(c.z - z) < R) { const d = Math.hypot(c.x - x, c.z - z); if (d < R) dmgCar(c, 70 * (1 - d / R), byPlayer && !remote); }
     if (byPlayer && !remote) CB.crime(G.heat.carBoom);
-    panic(x, z, 35);
+    panic(x, z, 35); if (C && C.scene) C.scene(x, y, z, 60, 25);
   };
   CB.blast = blast;
   const explode = (car) => {
@@ -1051,8 +1147,13 @@ try {
       const v = Math.abs(car.v || 0); if (v < 3.5 || car.active === false || car.static || car.dead) continue;
       if ((car.x - p.x) ** 2 + (car.z - p.z) ** 2 > 3600) continue;
       RO.car = car; RO.s = Math.sin(car.yaw); RO.c = Math.cos(car.yaw); RO.R = car.halfL + 0.6; RO.hx = car.halfW + 0.3; RO.hl = car.halfL + 0.3;
-      const fx = RO.s, fz = RO.c, rogue = car.player || car.squad || car.net != null;
+      const fx = RO.s, fz = RO.c, rogue = car.player || car.squad || car.net != null, warn = rogue && v > 7 && C.dive ? Math.min(22, v * 1.05) + car.halfL : 0;
       for (const w of C.walkers) {
+        if (warn && w.act && w.gid >= 0 && !w.agg && !(w.fright > 0)) {   // someone in its path: most jump clear, a few freeze
+          const rx = w.x - car.x, rz = w.z - car.z, f = rx * fx + rz * fz, sd = rx * fz - rz * fx;
+          if (f > car.halfL && f < warn && sd < car.halfW + 1.3 && sd > -car.halfW - 1.3 && Math.abs(w.y - car.y) < 1.5) C.dive(w, sd < 0 ? -fz : fz, sd < 0 ? fx : -fx, car.x, car.z);
+          else if (f > 0 && f < warn * 0.7 && sd < 5 && sd > -5 && v > 14) C.startle(w, car.x, car.z, 0.8);
+        }
         // traffic keeps to its lanes: only a player / squad car, or a ped already running loose, gets hit
         if (!w.act || flat(w) || (!rogue && !w.agg) || Math.abs(w.y - car.y) > 1.5 || !underCar(w.x, w.z)) continue;
         if (exempt(w)) { engage(w, 'panic', true); continue; }
@@ -1105,13 +1206,13 @@ try {
   let copCd = 0, squadCd = 0;
   const pl = () => AF.player;
   const spawnPoint = (rMin, rMax) => {
-    const p = target(), cam = AF.camera; cam.getWorldDirection(DIR);
-    for (let i = 0; i < 12; i++) {
+    const T0 = target(), p = CB.stars && KN.t < AF.clock.t - 3 ? KN : T0, cam = AF.camera; cam.getWorldDirection(DIR);
+    for (let i = 0; i < 14; i++) {
       const a = Math.random() * PI * 2, r = rMin + Math.random() * (rMax - rMin), x = p.x + Math.sin(a) * r, z = p.z + Math.cos(a) * r;
-      if ((Math.sin(a) * DIR.x + Math.cos(a) * DIR.z) > 0.4 && i < 8) continue;   // prefer behind the camera
       const y = AF.surfaceBelow(x, z, p.y + 8, 20);
-      if (!Number.isFinite(y) || Math.abs(y - p.y) >= 6) continue;
+      if (!Number.isFinite(y) || Math.abs(y - p.y) >= (i < 11 ? 1.7 : 6) || AF.nav.floor(x, z, y) !== AF.nav.floor(x, z, y)) continue;   // on the street, not on an awning
       if (AF.PL && AF.PL.waterAt && AF.PL.waterAt(x, z) > y + 0.3) continue;   // never on a sea / river bed
+      if (i < 12 && inView(x, z, 70) && los(cam.position.x, cam.position.y, cam.position.z, x, y + 1.3, z)) continue;   // nobody appears out of thin air
       if (!AF.boxBlocked(x, y + 0.05, z, 0.3, 1.7)) return TMP.set(x, y, z);
     }
     return null;
@@ -1154,21 +1255,41 @@ try {
     return null;
   };
   const SQ_IN = { up: false, down: false, left: 0, right: 0, brake: false, thr: 1 };
+  // the way along the streets (51 VV.graph, both ways: sirens on), as node indices in Q.way; re-planned every few seconds
+  let sqG = null, sqP = null, sqD = null, sqId = null;
+  const squadWay = (Q, x0, z0, x1, z1) => {
+    const N = VV.graph && VV.graph.nodes; Q.way.length = 0; Q.wi = 0; if (!N || N.length < 2) return;
+    if (!sqG || sqG.length !== N.length) { sqG = new Float64Array(N.length); sqP = new Int32Array(N.length); sqD = new Uint8Array(N.length); sqId = new Map(); N.forEach((n, i) => sqId.set(n, i)); }
+    let s = -1, e = -1, bs = 1e18, be = 1e18; for (let i = 0; i < N.length; i++) { const a = (N[i].x - x0) ** 2 + (N[i].z - z0) ** 2, b = (N[i].x - x1) ** 2 + (N[i].z - z1) ** 2; if (a < bs) { bs = a; s = i; } if (b < be) { be = b; e = i; } }
+    if (s === e) return; sqG.fill(1e18); sqD.fill(0); sqP.fill(-1); sqG[s] = 0;
+    for (;;) {
+      let u = -1, b = 1e18; for (let i = 0; i < N.length; i++) if (!sqD[i] && sqG[i] < 1e17) { const f = sqG[i] + Math.hypot(N[i].x - N[e].x, N[i].z - N[e].z); if (f < b) { b = f; u = i; } } if (u < 0) return; if (u === e) break; sqD[u] = 1;
+      for (const l of N[u].outL) { const v = sqId.get(l.B); if (v == null || sqD[v]) continue; const g = sqG[u] + Math.hypot(l.B.x - N[u].x, l.B.z - N[u].z); if (g < sqG[v]) { sqG[v] = g; sqP[v] = u; } }
+    }
+    for (let u = e; u >= 0; u = sqP[u]) Q.way.push(u); Q.way.reverse();
+    if (Q.way.length > 1) { const a = N[Q.way[0]], b = N[Q.way[1]]; if ((x0 - a.x) * (b.x - a.x) + (z0 - a.z) * (b.z - a.z) > 0) Q.wi = 1; }   // already past the first corner
+  };
+  const stepOut = (car) => { for (const s of [1, -1]) spawnCop(TMP.set(car.x + Math.cos(car.yaw) * (car.halfW + 0.8) * s, car.y, car.z - Math.sin(car.yaw) * (car.halfW + 0.8) * s)); car.squad = null; car.parked = true; car.v = car.vx = car.vz = 0; };
   const driveSquad = (car, dt) => {
-    const Q = car.squad, T = target(), dx = T.x - car.x, dz = T.z - car.z, d = Math.hypot(dx, dz);
-    let diff = AF.angDiff(car.yaw, Math.atan2(dx, dz));
+    const Q = car.squad, T0 = target(), T = KN.t < AF.clock.t - 2.5 ? KN : T0, d = Math.hypot(T.x - car.x, T.z - car.z); let gx = T.x, gz = T.z;
+    if (!Q.way) { Q.way = []; Q.wi = 0; Q.planT = 0; Q.fail = 0; }
+    if (d > 38) {
+      if ((Q.planT -= dt) <= 0) { Q.planT = 4; squadWay(Q, car.x, car.z, T.x, T.z); }
+      const N = VV.graph && VV.graph.nodes; while (Q.wi < Q.way.length && Math.hypot(N[Q.way[Q.wi]].x - car.x, N[Q.way[Q.wi]].z - car.z) < 9) Q.wi++;
+      if (Q.wi < Q.way.length) { const n = N[Q.way[Q.wi]]; gx = n.x; gz = n.z; }
+    }
+    const dx = gx - car.x, dz = gz - car.z; let diff = AF.angDiff(car.yaw, Math.atan2(dx, dz)); const sharp = Math.abs(diff) > 0.7 && Math.abs(car.v) > 9;
     if (Q.rev > 0) { Q.rev -= dt; diff = -diff; }
     SQ_IN.left = diff > 0.05 ? Math.min(1, diff * 2) : 0; SQ_IN.right = diff < -0.05 ? Math.min(1, -diff * 2) : 0;
-    SQ_IN.up = Q.rev <= 0 && d > 9; SQ_IN.down = Q.rev > 0; SQ_IN.brake = d < 9 && Math.abs(car.v) > 1.5;
-    if (SQ_IN.up && Math.abs(car.v) < 0.6) { if ((Q.stuck += dt) > 1.5) { Q.stuck = 0; Q.rev = 1.2; } } else Q.stuck = 0;
+    SQ_IN.up = Q.rev <= 0 && d > 9; SQ_IN.down = Q.rev > 0; SQ_IN.brake = (d < 9 && Math.abs(car.v) > 1.5) || sharp;
+    if (SQ_IN.up && Math.abs(car.v) < 0.6) { if ((Q.stuck += dt) > 1.3) { Q.stuck = 0; Q.rev = 1.2; Q.planT = 0; Q.fail++; } } else { Q.stuck = 0; if (Math.abs(car.v) > 6) Q.fail = 0; }
+    // wedged for good: the crew carries on on foot, or (far off, unseen) the car drops out of the chase
+    if (Q.fail > 3) { if (d < 70) stepOut(car); else if (!inView(car.x, car.z)) { car.squad = null; VV.forget(car); return; } else Q.fail = 2; if (!car.squad) return; }
     const n = Math.min(4, Math.ceil(dt * 60 - 0.01)) || 1; for (let i = 0; i < n; i++) VV.physics(car, dt / n, SQ_IN);
     VV.placeMesh(car); if (car.interact) car.sync();
     const blink = (AF.clock.t * 4 | 0) & 1; FX.glow.spawn(car.x + Math.cos(car.yaw) * (blink ? 0.35 : -0.35), car.y + 1.75, car.z - Math.sin(car.yaw) * (blink ? 0.35 : -0.35), 0, 0, 0, 0.05, 0.9, 0, 0, blink ? 3 : 0.3, 0.2, blink ? 0.3 : 3);
     // pulled up: two officers step out; the car stays as a temp car (forgotten later)
-    if (d < 11 && Math.abs(car.v) < 1.5 && !T.away) {
-      for (const s of [1, -1]) spawnCop(TMP.set(car.x + Math.cos(car.yaw) * (car.halfW + 0.8) * s, car.y, car.z - Math.sin(car.yaw) * (car.halfW + 0.8) * s));
-      car.squad = null; car.parked = true; car.v = car.vx = car.vz = 0;
-    }
+    if (d < 11 && Math.abs(car.v) < 1.5 && !T0.away) stepOut(car);
   };
   // the wanted level cleared mid-chase: a squad car brakes to a stop and parks (it used to keep coming and drop off officers)
   const SQ_STOP = { up: false, down: false, left: 0, right: 0, brake: true, thr: 0 };
@@ -1571,13 +1692,13 @@ try {
     CB.copsUp = copsUp;
     for (let i = SQUADS.length - 1; i >= 0; i--) {
       const c = SQUADS[i]; if (!c.squad || c.dead || c.player || c.active === false) { SQUADS.splice(i, 1); continue; }
-      const d = Math.hypot(c.x - T.x, c.z - T.z); if (d < 40) seen = true; sirenK = Math.max(sirenK, 1 / (1 + d / 40));
+      const d = Math.hypot(c.x - T.x, c.z - T.z); if (!seen && CB.stars && (d < 12 || (d < 45 && los(c.x, c.y + 1.4, c.z, T.x, T.y + 1.2, T.z)))) seen = true; sirenK = Math.max(sirenK, 1 / (1 + d / 40));
       if (d < 45 && AF.clock.t > (CB.megaT || 0)) { CB.megaT = AF.clock.t + 14 + Math.random() * 8; AU(T.car ? 'mega_stop' : 'mega_police', { x: c.x, y: c.y + 1.5, z: c.z }); }
     }
     if (HELI.on && !HELI.fall && CB.stars >= 3 && !(AF.buildingAt && AF.buildingAt(T.x, T.y + 1, T.z))) seen = true;
     SFX.siren(CB.stars ? sirenK : 0);
     if (!CB.stars) return;
-    if (seen) CB.seenT = 0; else CB.seenT += dt;
+    if (seen) { CB.seenT = 0; know(T); } else CB.seenT += dt;
     if (CB.seenT > G.evadeS[CB.stars]) { clearWanted('You gave the police the slip.'); return; }
     if (T.away) return;
     if (copsUp < G.cops[CB.stars] && (copCd -= dt) <= 0) { copCd = 2.5; spawnCop(); }
@@ -1685,71 +1806,40 @@ try {
     }
   };
   // ---------------------------------------------------------------- the player's animation overlay (after the walk mode animates)
-  // poses per weapon class: carry (low ready / across the body), aim (raised, both hands), sprint (lowered), reload; recoil on the arms.
-  // [right x, right z, left x, left z, chest yaw, held-gun pitch]
-  const CARRY = { pistol: [-0.72, -0.1, -0.68, 0.42, 0.06, 0.15], smg: [-0.5, -0.38, -1.1, 0.72, 0.18, -0.65], shotgun: [-0.5, -0.38, -1.1, 0.72, 0.18, -0.6], rifle: [-0.45, -0.38, -1.05, 0.72, 0.18, -0.6], lmg: [-0.36, -0.42, -0.95, 0.76, 0.22, -0.9], launcher: [-0.6, -0.4, -1.1, 0.7, 0.2, -0.75] };
-  const SPRINT = { pistol: [-0.28, 0.12, 0, 0, 0, 0.1], two: [-0.78, -0.58, -1.3, 0.88, 0.1, -1.05] };
-  const KICK_ARM = { pistol: 0.38, smg: 0.12, shotgun: 0.45, rifle: 0.32, lmg: 0.1, launcher: 0.35 };
-  const PO = { rx: 0, rz: 0, lx: 0, lz: 0, cy: 0, gx: 0 }, PA = { rx: 0, rz: 0, lx: 0, lz: 0, cy: 0, gx: 0 }, PB = { rx: 0, rz: 0, lx: 0, lz: 0, cy: 0, gx: 0 };
-  const poseSet = (o, a) => { o.rx = a[0]; o.rz = a[1]; o.lx = a[2]; o.lz = a[3]; o.cy = a[4]; o.gx = a[5]; return o; };
-  const poseLerp = (a, b, k, o) => { o.rx = a.rx + (b.rx - a.rx) * k; o.rz = a.rz + (b.rz - a.rz) * k; o.lx = a.lx + (b.lx - a.lx) * k; o.lz = a.lz + (b.lz - a.lz) * k; o.cy = a.cy + (b.cy - a.cy) * k; o.gx = a.gx + (b.gx - a.gx) * k; return o; };
-  const poseAim = (cls, pitch, cx, o) => {
-    const lmg = cls === 'lmg', cy = cls === 'pistol' ? 0.12 : lmg ? 0.3 : 0.32;
-    o.cy = cy; o.rx = -PI / 2 + (lmg ? 0.35 : 0) + pitch * (lmg ? 0.85 : 0.9) - cx; o.rz = -cy * 0.9 - 0.04; o.gx = lmg ? -0.35 : 0;
-    o.lx = o.rx + (cls === 'pistol' ? 0.08 : lmg ? -0.1 : 0.12); o.lz = -cy + (cls === 'pistol' ? 0.48 : lmg ? 0.72 : 0.62);
-    return o;
-  };
-  // reload: left hand to the magazine, down to the belt (the old mag drops), back up, a slap; the gun tilts up to the chest
-  const RL = [[0, 0, 0], [0.18, -0.95, 0.55], [0.42, -0.12, 0.25], [0.68, -0.98, 0.56], [0.78, -1.15, 0.5], [0.9, -0.95, 0.55], [1, 0, 0]];
-  const poseReload = (cls, u, base, o) => {
-    o.rx = base.rx - (cls === 'pistol' ? 0.35 : 0.3); o.rz = base.rz; o.cy = base.cy * 0.6; o.gx = base.gx + 0.35;
-    let i = 1; while (i < RL.length - 1 && RL[i][0] < u) i++;
-    const a = RL[i - 1], b = RL[i], e0 = AF.clamp((u - a[0]) / (b[0] - a[0] || 1), 0, 1), e = e0 * e0 * (3 - 2 * e0);
-    const ax = i - 1 === 0 ? base.lx : a[1], az = i - 1 === 0 ? base.lz : a[2], bx = i === RL.length - 1 ? base.lx : b[1], bz = i === RL.length - 1 ? base.lz : b[2];
-    o.lx = ax + (bx - ax) * e; o.lz = az + (bz - az) * e;
-    return o;
-  };
-  const meleePose = (P) => {
-    const k = 1 - CB.swing / CB.swingDur;
-    if (melee()[5]) {   // overhead diagonal swing: wind-up, strike across the body, follow-through
-      let rx, rz, cy, cx = 0;
-      if (k < 0.35) { const e = k / 0.35, s = e * e * (3 - 2 * e); rx = AF.lerp(-0.45, -2.75, s); rz = AF.lerp(0.1, 0.55, s); cy = -0.55 * s; }
-      else if (k < 0.62) { const e = (k - 0.35) / 0.27, s = e * e; rx = AF.lerp(-2.75, -0.35, s); rz = AF.lerp(0.55, -0.6, s); cy = AF.lerp(-0.55, 0.6, s); cx = 0.2 * s; }
-      else { const e = (k - 0.62) / 0.38, s = e * e * (3 - 2 * e); rx = AF.lerp(-0.35, -0.45, s); rz = AF.lerp(-0.6, 0.06, s); cy = AF.lerp(0.6, 0, s); cx = 0.2 * (1 - s); }
-      P.armR.rotation.set(rx, 0, rz); P.armL.rotation.set(-0.7 + cy * 0.4, 0, -0.25); P.chest.rotation.y = cy; P.chest.rotation.x += cx; P.head.rotation.y = -cy * 0.7;
-    } else {             // fists: a jab / cross from a guard, shoulders turning into it
-      const s = CB.side ? 1 : -1, arm = CB.side ? P.armR : P.armL, other = CB.side ? P.armL : P.armR, ext = Math.sin(Math.min(1, k / 0.4) * PI * 0.5) * (k < 0.4 ? 1 : 1 - (k - 0.4) / 0.6);
-      arm.rotation.set(AF.lerp(-1.15, -1.62, ext), 0, -s * AF.lerp(0.12, 0.3, ext)); other.rotation.set(-1.3, 0, s * 0.38);
-      P.chest.rotation.y = s * 0.4 * ext; P.head.rotation.y = -s * 0.3 * ext; P.chest.rotation.x += 0.08 * ext;
-    }
-  };
+  // 54-rig holds the weapon (RIG.hold: carry / aim / sprint / reload per class, both hands on it by IK); this feeds it eased states.
+  // Fists: a guard that stays up a moment after a punch; a punch = load the shoulder, snap out, follow through.
   const ease = (v, to, r, dt) => v + (to - v) * (1 - Math.exp(-dt * r));
+  const PQ = new Float32Array(32);
+  CB.holdCls = (g) => { const W = g && GUNS[g]; return !W ? null : W.cls; };
+  const punch = (F, k, right, w) => {
+    const RG = AF.rig, J = F.P, R = RG.J, M = F.M, U = M.U1 + M.U2, s = right ? -1 : 1;
+    const e = k < 0.3 ? -0.4 * AF.smooth(0, 0.3, k) : k < 0.5 ? AF.lerp(-0.4, 1, 1 - (1 - (k - 0.3) / 0.2) ** 3) : 1 - AF.smooth(0.55, 1, k), x = Math.max(0, e);
+    const tw = -s * 0.55 * e, c = Math.cos(tw), n = Math.sin(tw);
+    J[R.TY] = AF.lerp(J[R.TY], tw, w); J[R.TX] += (0.06 + 0.16 * x) * w; J[R.HY] -= 0.035 * w * (1 - 0.4 * x); J[R.HD] = AF.lerp(J[R.HD], -tw * 0.9, w); J[R.HX] = AF.lerp(J[R.HX], 0.02, w);
+    PQ.set(J);
+    const put = (r2, px, py, pz) => RG.arm(PQ, M, r2, c * px - n * pz, py, n * px + c * pz, r2 ? -0.6 : 0.6, -0.8, -0.15);
+    put(right, AF.lerp(s * 0.13, s * 0.03, x), M.sh - 0.06 * U - 0.05 * x, U * (e < 0 ? 0.5 + e * 0.5 : AF.lerp(0.5, 1.12, x)));
+    put(!right, -s * 0.12, M.sh - 0.02 * U, 0.46 * U);
+    RG.blendArms(J, PQ, w);
+  };
   const overlay = (dt, g) => {
-    const P = AF.player.parts; if (!P) return;
-    CB.recoil = Math.max(0, CB.recoil - dt * 8); CB.flinch = Math.max(0, CB.flinch - dt);
-    if (CB.flinch > 0) { P.chest.rotation.x -= CB.flinch * 0.8; P.head.rotation.x -= CB.flinch * 0.6; }
-    const W = g && GUNS[g], gal = CB.gallery, cls = gal ? 'rifle' : W ? W.cls : null, aim = !!AF.PL.aim && !!cls;
-    const firing = AF.clock.t - CB.lastShot < 0.55, reloading = CB.reloadT > 0 && !gal && !!W;
-    CB.raise = ease(CB.raise, (aim || firing) && !reloading ? 1 : 0, 16, dt);
-    CB.spr = ease(CB.spr || 0, AF.PL.walk.running && !aim && !firing && !reloading ? 1 : 0, 8, dt);
-    CB.rk = ease(CB.rk || 0, reloading ? 1 : 0, 12, dt);
-    if (CB.swing > 0) { meleePose(P); return; }
-    if (!cls) { if (CB.held) CB.held.rotation.x = 0; return; }
-    if (CB.raise > 0.3) P.chest.rotation.x = Math.min(P.chest.rotation.x, 0.2);
-    const cx = P.chest.rotation.x, pitch = AF.PL.walk.camPitch;
-    poseLerp(poseSet(PA, CARRY[cls]), poseAim(cls, pitch, cx, PB), CB.raise, PO);
-    if (CB.spr > 0.01) {
-      poseSet(PA, cls === 'pistol' ? SPRINT.pistol : SPRINT.two);
-      if (cls === 'pistol') { PA.rx += Math.sin(AF.clock.t * 9) * 0.25; PA.lx = P.armL.rotation.x; PA.lz = P.armL.rotation.z; }
-      poseLerp(PO, PA, CB.spr, PO);
+    const P = AF.player.parts; if (!P || P.sitting) return;
+    const RG = AF.rig, F = P.fig, J = F.P, R = RG.J, H2 = RG.H, W = g && GUNS[g], gal = CB.gallery, cls = gal ? 'rifle' : W ? W.cls : null, aim = !!AF.PL.aim && !!cls, WK = AF.PL.walk;
+    CB.recoil = Math.max(0, CB.recoil - dt * 7); CB.flinch = Math.max(0, CB.flinch - dt);
+    const firing = AF.clock.t - CB.lastShot < 0.7, reloading = CB.reloadT > 0 && !gal && !!W;
+    CB.raise = ease(CB.raise, (aim || firing) && !reloading ? 1 : 0, firing ? 22 : 13, dt); CB.spr = ease(CB.spr || 0, WK.running && WK.speed > 6 && !aim && !firing && !reloading ? 1 : 0, 8, dt); CB.rk = ease(CB.rk || 0, reloading ? 1 : 0, 11, dt);
+    CB.hw = ease(CB.hw || 0, cls && !(CB.swing > 0) ? 1 : 0, 12, dt); if (cls) CB.hcls = cls;
+    // hit: the trunk snaps away from the blow and recovers
+    if (CB.flinch > 0) { const f = Math.min(1, CB.flinch / 0.25), k = Math.sin(Math.min(1, f) * PI) * 0.8 + f * 0.2; J[R.TX] -= k * 0.22; J[R.HX] -= k * 0.2; J[R.TZ] += (CB.flinchS || 1) * k * 0.12; J[R.HY] -= k * 0.03; }
+    if (CB.swing > 0) CB.guard = 1.3; else CB.guard = Math.max(0, (CB.guard || 0) - dt);
+    CB.gk = ease(CB.gk || 0, !cls && (CB.guard > 0 || CB.swing > 0) ? 1 : 0, CB.swing > 0 ? 26 : 7, dt);
+    if (CB.gk > 0.01) punch(F, CB.swing > 0 ? 1 - CB.swing / CB.swingDur : 1, !!CB.side, CB.gk);
+    if (CB.hw > 0.01 && CB.hcls) {
+      H2.cls = CB.hcls; H2.w = CB.hw; H2.aim = CB.raise; H2.run = CB.spr; H2.rk = CB.rk; H2.ru = W && reloading ? 1 - CB.reloadT / W.reload : 1; H2.pitch = -WK.camPitch; H2.rec = CB.recoil * CB.recoil * (AF.PL.aim ? 0.7 : 1);
+      H2.sway = Math.sin(AF.clock.t * 1.7) * 0.006 * (1 - 0.5 * CB.raise) + (W && W.heavy ? (Math.random() - 0.5) * 0.012 * CB.recoil : 0);
+      RG.hold(F, H2); P.gun.rotation.x = F.gun; P.gun.rotation.y = F.gunY; P.gunFree = false;
     }
-    if (CB.rk > 0.01) { poseReload(cls, W ? 1 - CB.reloadT / W.reload : 0, PO, PA); poseLerp(PO, PA, CB.rk, PO); P.chest.rotation.x += 0.1 * CB.rk; P.head.rotation.x += 0.3 * CB.rk; }
-    const kk = CB.recoil * (KICK_ARM[cls] || 0.2) * (AF.PL.aim ? 0.7 : 1), jit = W && W.heavy ? (Math.random() - 0.5) * 0.05 * CB.recoil : 0;
-    P.armR.rotation.set(PO.rx - kk, 0, PO.rz + jit);
-    P.armL.rotation.set(PO.lx - kk * 0.8, 0, PO.lz + jit);
-    P.chest.rotation.y = PO.cy; P.chest.rotation.x -= CB.recoil * 0.04;
-    if (CB.raise > 0.5) { P.head.rotation.x = pitch * 0.6 - P.chest.rotation.x; P.head.rotation.y = -PO.cy * 0.8; }
-    if (CB.held) CB.held.rotation.x = PO.gx;
+    AF.avatar.toJoints(P);
   };
 
   // ---------------------------------------------------------------- the sniper scope (GUNS[g].scope): aiming with it = looking through it
@@ -1819,7 +1909,7 @@ try {
     }
     let g = cur();
     if (!busy) {
-      if (CB.heldId !== (CB.gallery ? 'rifle' : g || melee()[4]) || (CB.held && CB.held.parent !== AF.player.parts.armR)) attachHeld();
+      if (CB.heldId !== (CB.gallery ? 'rifle' : g || melee()[4]) || (CB.held && CB.held.parent !== AF.player.parts.gun)) attachHeld();
       if (!CB.gallery) {
         // X: a tap is the next weapon, held it opens the wheel; the mouse (or 1-5) picks, letting go takes it
         if (I.hit('KeyX')) xT = 0;
@@ -1882,7 +1972,7 @@ try {
     }
     magUpdate(dt);
   });
-  AF.on('hurt', () => { CB.flinch = 0.25; });
+  AF.on('hurt', () => { CB.flinch = 0.3; CB.flinchS = Math.random() < 0.5 ? 1 : -1; });
   // drive-by: after the vehicle, the seat (80-coop places a passenger at 155) and 70-player's seated pose (160) for this frame
   AF.onTick('combat-seat', 161, () => {
     const g = VF.can && AF.PL.seat ? cur() : null, on = VF.on = !!g && !UI.modalOpen();
@@ -1966,7 +2056,7 @@ try {
     const heat = CB.heat, stars = CB.stars;
     hitPed(w, 5, 'melee', 1, 0); const engaged = !!w.agg && w.agg.hp === G.pedHp - 5;
     hitPed(w, 99, 'gun', 1, 0); const isDown = w.agg && w.agg.st === 'down' && w.agg.lie;
-    w.agg.t = 31; const calm = CB.stepPed(w, 0.016) === false; CB.release(w);
+    w.agg.t = 91; const calm = CB.stepPed(w, 0.016) === false; CB.release(w);
     const crime = CB.heat > heat; CB.heat = heat; CB.stars = stars;
     return { ok: engaged && isDown && calm && !w.agg && crime, info: `engaged ${engaged}, down ${isDown}, calm ${calm}, crime ${crime}` };
   });

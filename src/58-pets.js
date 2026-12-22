@@ -51,8 +51,8 @@ try {
     head.position.set(0, (SP.lh + SP.bh - 2 + (SP.neck || 0)) * VS, (SP.len / 2 - 1) * VS); root.add(head);
     let tail = null; if (kit.T) { tail = mesh(kit.T); tail.position.set(0, (SP.lh + SP.bh - 1) * VS, -(SP.len / 2 + 0.5) * VS); tail.rotation.x = -(SP.tail.up ?? 2.2); root.add(tail); }
     root.visible = false; root.name = 'pet-' + id; AF.scene.add(root);
-    const p = { id, def, kit, root, body, head, tail, leader, x: 0, y: 0, z: 0, yaw: 0, ph: 0, idle: 0, wag: 0, away: true, stuck: 0, hop: 0,
-      b: { x: 0, y: 0, z: 0, vy: 0, r: def.cat ? 0.16 : 0.22, h: def.cat ? 0.32 : 0.5, onGround: true }, parts: { root: { scale: { y: 0.33 } } }, first: def.name, name: def.name, id2: 'pet:' + id };
+    const p = { id, def, kit, root, body, head, tail, leader, x: 0, y: 0, z: 0, yaw: 0, ph: 0, idle: 0, wag: 0, away: true, stuck: 0, jam: 0, hop: 0,
+      b: { x: 0, y: 0, z: 0, r: def.cat ? 0.16 : 0.22, h: def.cat ? 0.32 : 0.5 }, parts: { root: { scale: { y: 0.33 } } }, first: def.name, name: def.name, id2: 'pet:' + id };
     followers.push(p);
     return p;
   };
@@ -60,8 +60,9 @@ try {
   const place = (p, L) => {
     const s = Math.sin(L.yaw), c = Math.cos(L.yaw), x = L.x - s * 1.3 + c * 0.8, z = L.z - c * 1.3 - s * 0.8;
     const y = AF.surfaceBelow(x, z, L.y + 1.2, 4), ok = Number.isFinite(y) && Math.abs(y - L.y) < 1.2 && !AF.boxBlocked(x, y + 0.02, z, p.b.r, p.b.h);
-    p.x = p.b.x = ok ? x : L.x; p.z = p.b.z = ok ? z : L.z; p.y = p.b.y = ok ? y : L.y; p.b.vy = 0; p.yaw = L.yaw; p.away = false; p.stuck = 0;
+    p.x = p.b.x = ok ? x : L.x; p.z = p.b.z = ok ? z : L.z; p.y = p.b.y = ok ? y : L.y; p.yaw = L.yaw; p.away = false; p.stuck = 0; p.idle = 0;
   };
+  const seen = (x, y, z, cam) => { const e = AF.camera.matrixWorld.elements, dx = x - cam.x, dz = z - cam.z, d = Math.hypot(dx, dz) || 1; return (-e[8] * dx - e[10] * dz) / d > 0.35 && AF.segClear(cam.x, cam.y, cam.z, x, y + 0.4, z); };
   const step = (p, dt, t, cam) => {
     const L = p.leader();
     if (!L || !L.walk) { if (p.root.visible) p.root.visible = false; p.away = true; return; }
@@ -69,21 +70,26 @@ try {
     const near = (p.x - cam.x) ** 2 + (p.z - cam.z) ** 2 < 150 * 150; if (p.root.visible !== near) p.root.visible = near;
     if (!near) { p.x = L.x; p.z = L.z; p.y = L.y; p.away = true; return; }
     const s = Math.sin(L.yaw), c = Math.cos(L.yaw), tx = L.x - s * 1.3 + c * 0.8, tz = L.z - c * 1.3 - s * 0.8;
-    const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz);
-    if (d > 16 || Math.abs(p.y - L.y) > 3.5) { place(p, L); return; }
+    const d = Math.hypot(tx - p.x, tz - p.z), M = p.mv || (p.mv = AF.steer.mover(p)), now = AF.clock.t;
+    // left behind (a ledge, a door, a lift): it looks for a way round, and turns up at your heels again only while you aren't looking
+    p.stuck = d > 3.5 || Math.abs(p.y - L.y) > 1.4 ? p.stuck + dt : p.jam > 0.6 ? p.stuck : 0;
+    if (d > 40 || ((d > 18 || p.stuck > 4) && (!seen(p.x, p.y, p.z, cam) || p.stuck > 12))) { place(p, L); p.route = null; p.jam = 0; return; }
     let moving = false;
-    if (d > 0.45) {
-      const sp = Math.min(10.5, Math.max(1.6, d * 2.6)), k = Math.min(d, sp * dt) / d, x0 = p.b.x, z0 = p.b.z;
-      AF.moveBody(p.b, dx * k, dz * k, dt, { step: 0.55 });
-      const moved = Math.hypot(p.b.x - x0, p.b.z - z0); moving = moved > 0.002;
-      p.stuck = moved < sp * dt * 0.2 ? p.stuck + dt : 0; if (p.stuck > 1.2) { place(p, L); return; }
-      p.yaw += AF.angDiff(p.yaw, Math.atan2(dx, dz)) * Math.min(1, dt * 10); p.ph += dt * Math.min(16, sp * 4.2); p.idle = 0;
-    } else { AF.moveBody(p.b, 0, 0, dt, { step: 0.55 }); p.idle += dt; p.yaw += AF.angDiff(p.yaw, L.yaw) * Math.min(1, dt * 2); }
-    p.x = p.b.x; p.y = p.b.y; p.z = p.b.z;
+    if (p.go ? d > 0.3 : d > 0.75) {   // sets off late, stops on the spot: no shuffling at your heels
+      p.go = true; let gx = tx, gz = tz, g = d;
+      if (p.route) { let q = p.route[p.ri]; if (q && Math.hypot(q.x - p.x, q.z - p.z) < 0.45) q = p.route[++p.ri]; if (q && Math.abs(p.rx - tx) + Math.abs(p.rz - tz) < 6) { gx = q.x; gz = q.z; g = Math.hypot(gx - p.x, gz - p.z); } else p.route = null; }
+      const want = Math.min(10.5, Math.max(1.3, d * 2.4)), sp = p.sp = AF.lerp(p.sp || 0, want, 1 - Math.exp(-dt * 7)), o = AF.steer(M, p.x, p.y, p.z, gx, gz, Math.min(g, sp * dt), dt, null);
+      moving = o.moved > sp * dt * 0.15; p.jam = moving ? Math.max(0, p.jam - dt) : p.jam + dt; if (M.stuck > 1.2) p.jam = Math.max(p.jam, 0.7);
+      if ((p.jam > 0.6 || p.stuck > 2) && !p.route && now > (p.askT || 0)) { p.askT = now + 2; p.rx = tx; p.rz = tz; AF.nav.path(p, p, { x: tx, y: L.y, z: tz }, (r) => { if (r.length) { p.route = r; p.ri = 0; AF.steer.reset(M); } }); }
+      p.x = o.x; p.z = o.z; p.y += (o.y - p.y) * Math.min(1, dt * 14);
+      if (moving) p.yaw += AF.angDiff(p.yaw, o.yaw) * Math.min(1, dt * 10); p.ph += o.moved / 0.24; p.idle = 0;
+    } else { p.go = false; p.sp = 0; p.jam = 0; p.idle += dt; const f = AF.surfaceBelow(p.x, p.z, p.y + 0.6, 3); if (Number.isFinite(f)) p.y += (f - p.y) * Math.min(1, dt * 10); if (p.idle < 5) p.yaw += AF.angDiff(p.yaw, L.yaw) * Math.min(1, dt * 2); }
+    p.b.x = p.x; p.b.y = p.y; p.b.z = p.z;
+    p.sit = AF.lerp(p.sit || 0, p.idle > 3.5 && p.hop <= 0 ? 1 : 0, 1 - Math.exp(-dt * 5));   // waits sitting down
     const g = moving ? (Math.floor(p.ph) % 2 ? p.kit.B : p.kit.C) : p.kit.A; if (p.body.geometry !== g) p.body.geometry = g;
     if (p.hop > 0) p.hop = Math.max(0, p.hop - dt);
-    p.root.position.set(p.x, p.y + Math.sin(Math.min(1, p.hop / 0.5) * PI) * 0.35, p.z); p.root.rotation.y = p.yaw;
-    p.head.rotation.y = moving ? 0 : Math.sin(t * 0.7 + p.x) * 0.45; p.head.rotation.x = p.idle > 4 ? 0.25 : 0;
+    p.root.position.set(p.x, p.y + Math.sin(Math.min(1, p.hop / 0.5) * PI) * 0.35, p.z); p.root.rotation.set(-0.44 * p.sit, p.yaw, 0, 'YXZ');
+    p.head.rotation.y = moving ? 0 : Math.sin(t * 0.7 + p.x) * 0.45; p.head.rotation.x = 0.4 * p.sit;
     if (p.wag > 0) p.wag -= dt;
     if (p.tail) p.tail.rotation.z = Math.sin(t * (p.wag > 0 || moving ? 16 : 3)) * (p.wag > 0 ? 0.8 : moving ? 0.45 : 0.18);
   };

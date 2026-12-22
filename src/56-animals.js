@@ -396,7 +396,7 @@ try {
   } catch (e) { console.warn('[af] dog walkers', e); } });
   // ------------------------------------------------------------ tick
   const playerPos = () => { const P = AF.player; if (AF.mode === 'walk' && P && P.x != null) return { x: P.x, y: P.y, z: P.z, walk: true }; const c = AF.camera.position; return { x: c.x, y: c.y, z: c.z, walk: false }; };
-  const V = new THREE.Vector3();
+  const V = new THREE.Vector3(), HANDM = new THREE.Matrix4();
   function moveQuad(a, tx, tz, sp, dt) {
     const dx = tx - a.x, dz = tz - a.z, d = Math.hypot(dx, dz);
     if (d < 0.15) return false;
@@ -504,7 +504,7 @@ try {
           a.root.position.set(a.x, a.y, a.z); a.root.rotation.y = a.yaw;
           a.head.rotation.y = Math.sin(a.t * 0.8) * 0.4; if (a.tail) a.tail.rotation.z = Math.sin(a.t * 14) * 0.5;
           if (vis && o.parts) { // leash from the owner's right hand to the collar
-            o.parts.armR.updateWorldMatrix(true, false); V.set(0, -o.parts.B.ah * VS + 0.05, 0.05).applyMatrix4(o.parts.armR.matrixWorld);
+            V.setFromMatrixPosition(AF.rig.hand(o.fig, true, HANDM));
             const arr = a.leash.geometry.attributes.position.array; arr[0] = V.x; arr[1] = V.y; arr[2] = V.z;
             a.head.updateWorldMatrix(true, false); V.set(0, 0.08, 0.05).applyMatrix4(a.head.matrixWorld); arr[3] = V.x; arr[4] = V.y; arr[5] = V.z;
             a.leash.geometry.attributes.position.needsUpdate = true;

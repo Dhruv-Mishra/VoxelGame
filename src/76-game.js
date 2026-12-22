@@ -25,7 +25,7 @@ try {
     // stale sweep (AF.forget): anything a player touched and left returns home / is dropped staleS s after the last touch, checked
     // every staleEvery s, never within staleNearD m of the camera (its spot or its home) so nothing pops in view
     staleS: 300, staleEvery: 5, staleNearD: 60,
-    pedHp: 30, copHp: 60, engagedMax: 12, pedForgetD: 85, panicR: 26,
+    pedHp: 30, copHp: 60, engagedMax: 12, pedForgetD: 70, pedCalmD: 32, panicR: 26,
     // gunplay (77): headshot multiplier, stance spread multipliers, recoil recovery; silenced shots only panic / report within these
     headK: 2.5, aimSpreadK: 0.28, crouchSpreadK: 0.5, moveSpreadK: 0.7, sprintSpreadK: 1.8, airSpreadK: 2.2, adsKickK: 0.5,
     silencedPanicR: 7, witnessR: 22, copWitnessR: 45,
@@ -187,7 +187,7 @@ try {
       DEAD.t += dt;
       const p = AF.player, b = p.body, P = p.parts, e = Math.min(1, DEAD.t / 0.7) ** 2;
       if (p.mesh) { p.mesh.visible = true; p.mesh.position.set(b.x, b.y + e * 0.1, b.z); p.mesh.rotation.set(-e * PI * 0.49, DEAD.yaw, 0, 'YXZ'); }
-      if (P) { P.armL.rotation.set(-0.3 * e, 0, -1.3 * e); P.armR.rotation.set(-0.3 * e, 0, 1.3 * e); P.legL.rotation.x = 0.15 * e; P.legR.rotation.x = -0.1 * e; P.head.rotation.set(0.2 * e, 0.4 * e, 0); }
+      if (P) { AF.rig.fall(P.fig.P, P.fig.M, Math.min(1, DEAD.t / 0.8), 4, false); AF.avatar.toJoints(P); }
       const a = DEAD.yaw + PI + DEAD.t * 0.16, r = 2.5 + DEAD.t * 0.9;
       DEAD.look.set(b.x, b.y + 0.3, b.z);
       DEAD.cam.set(b.x + Math.sin(a) * r, b.y + 1.8 + DEAD.t * 1.3, b.z + Math.cos(a) * r);
