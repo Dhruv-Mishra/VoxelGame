@@ -212,9 +212,10 @@ try {
   };
 
   // ------------------------------------------------------------ ROADS (order 150)
+  AF.onBuild('streets-free', 906, () => { ST.mask = null; });      // 10 MB, only used while building
   AF.onBuild('streets-roads', 150, () => {
     const k = pal(), H = W.H, C = W.C, S = W.S;
-    const mask = ST.mask = new Uint8Array(W.NX * W.NZ);   // 1 asphalt, 2 sidewalk
+  const mask = ST.mask = new Uint8Array(W.NX * W.NZ);   // 1 asphalt, 2 sidewalk
     const eachP = (p, e0, e1, band, fn) => {
       const x0 = p.hor ? p.t0 - e0 : p.c - band, x1 = p.hor ? p.t1 + e1 : p.c + band, z0 = p.hor ? p.c - band : p.t0 - e0, z1 = p.hor ? p.c + band : p.t1 + e1;
       W.eachCol(x0, z0, x1, z1, (bx, bz, i, x, z) => fn(i, p.hor ? x : z, p.hor ? z - p.c : x - p.c, bx, bz, x, z));

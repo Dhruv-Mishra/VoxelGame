@@ -1746,7 +1746,9 @@ AF.onBuild('prop-source-memory', 905, () => {
       geo.setAttribute('position', new THREE.BufferAttribute(packed, 3)); geo.userData.positionScale = 1 / K; return;
     }
   };
-  for (const prop of AF.world.props) { shrink(prop.geo); shrink(prop.geo.userData.glass); shrink(prop.geo.userData.lod); }
+  // a model's voxels are only kept to build its distant version: things that are never drawn from afar (indoor furniture, clutter) drop them
+  const keep = new Set(); for (const prop of AF.world.props) if (prop.geo.userData.src && !farSkipOf(prop)) keep.add(prop.geo);
+  for (const prop of AF.world.props) { const g = prop.geo; if (g.userData.src && !keep.has(g) && !seen.has(g)) { g.userData.lod = null; delete g.userData.src; } shrink(g); shrink(g.userData.glass); shrink(g.userData.lod); }
 });
 AF.memStats = () => {
   const chunkBuffers = new Set(), staticBuffers = new Set(), sceneBuffers = new Set(), propBuffers = new Set(), modelBuffers = new Set(), sourceGeometries = new Set();

@@ -134,7 +134,8 @@ try {
     const t = new THREE.DataTexture(data, nx, nz, THREE.RGBAFormat, THREE.UnsignedByteType);
     t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true;
     WQ.shoreMs = Math.round(performance.now() - t0);
-    WQ.shoreData = data; WQ.shoreN = [nx, nz];
+    let foamy = 0; for (let i = 0; i < data.length; i += 4) if (data[i] > 0 && data[i] < 40) foamy++;
+    WQ.shoreFoamy = foamy; WQ.shoreN = [nx, nz]; t.onUpdate = () => { t.image.data = null; t.onUpdate = null; };      // the GPU has it: 10 MB back
     return t;
   }
 
@@ -455,7 +456,7 @@ try {
 
   AF.test('water2: shader water on sea/lake/pond with shore texture', () => {
     const kinds = (WQ.mats || []).map((m) => m.userData.kind);
-    let foamy = 0; if (WQ.shoreData) { const d = WQ.shoreData; for (let i = 0; i < d.length; i += 4) if (d[i] > 0 && d[i] < 40) foamy++; }
+    const foamy = WQ.shoreFoamy || 0;
     return { ok: kinds.includes('sea') && kinds.includes('lake') && !!WQ.shoreTex && foamy > 1000, info: `mats ${kinds.join(',')} shore cells near edge ${foamy}, shore ${WQ.shoreMs} ms, total ${WQ.ms} ms, lamp candidates ${(WQ.cands || []).length}` };
   });
 }
