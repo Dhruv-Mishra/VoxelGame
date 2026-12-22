@@ -3,7 +3,8 @@ try {
 // ===== 44-farms: Westmoor crops and farm life. Fields come from 07-outland's field function (re-derived in field space, so
 //       rows follow the painted stripes): wheat, corn, sunflowers, vineyards, vegetables (cabbage / pumpkin / lavender /
 //       lettuce), fallow and meadows. Crops are four shared near InstancedMeshes (one 4 x 2.5 m row segment per instance,
-//       wind sway) plus one shared box "canopy" InstancedMesh to the far range; dithered hand-over, selection in idle slots,
+//       wind sway) plus one shared box "canopy" InstancedMesh to the far range; the hand-over cross-fades over time on 44-flora's LOD
+//       eye (never by distance: nothing stays half dithered), the canopy sinks into its field at the far end; selection in idle slots,
 //       no shadows. Farm machines (combines, tractors) are merged props when parked and two instanced batches when working.
 //       Scarecrows, bales, troughs, hives, sheds, bins, wind pumps, coops: merged outland props (zero extra draws).
 const O = AF.outland, hash = AF.hash2, noise = AF.noise2, smooth = AF.smooth;
@@ -145,19 +146,18 @@ function remap(geo) {
   geo.setAttribute('aPal', new THREE.BufferAttribute(values, 1)); return geo;
 }
 const uniforms = { cropFar: { value: 180 } };
-// near: keep inside the per-instance radius; mid (canopy box): complementary dither outside it, fading out at cropFar
+// near: shown inside the per-instance radius; mid (canopy box): outside it, sinking away toward cropFar
 function material(lod) {
   const mat = AF.mat.patchVoxel(AF.mat.voxelInst.clone(), 'crops-' + lod), compile = mat.onBeforeCompile;
   mat.onBeforeCompile = (shader, renderer) => {
-    compile(shader, renderer); shader.uniforms.cropFar = uniforms.cropFar;
-    shader.vertexShader = 'attribute vec4 cropPal; attribute float cropR; uniform float uAfTime; varying float cropD; varying float cropN;\n' + shader.vertexShader;
+    compile(shader, renderer); shader.uniforms.cropFar = uniforms.cropFar; Object.assign(shader.uniforms, AF.flora.eye);
+    shader.vertexShader = 'attribute vec4 cropPal; attribute float cropR; uniform float uAfTime; uniform float cropFar; uniform vec3 floraA; uniform vec3 floraB; uniform float floraK; varying float cropV;\n' + shader.vertexShader;
     shader.vertexShader = shader.vertexShader.replace('vec2 pUV =', 'float cropP = aPal < -3.5 ? cropPal.w : aPal < -2.5 ? cropPal.z : aPal < -1.5 ? cropPal.y : aPal < -0.5 ? cropPal.x : aPal;\nvec2 pUV =')
       .replace('mod(aPal,', 'mod(cropP,').replace('floor(aPal /', 'floor(cropP /')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n{vec3 cropO = (modelMatrix * instanceMatrix * vec4(0., 0., 0., 1.)).xyz; cropD = distance(cropO, cameraPosition); cropN = cropR;'
-        + (lod === 'near' ? 'if (aPal < -0.5) { float k = min(max(position.y - 0.3, 0.), 0.9) * 0.07; transformed.x += sin(uAfTime * 1.7 + cropO.x * 0.31 + cropO.z * 0.23 + position.x * 0.9) * k; transformed.z += cos(uAfTime * 1.3 + cropO.z * 0.27 + position.z * 0.8) * k; }' : '') + '}');
-    shader.fragmentShader = 'uniform float cropFar; varying float cropD; varying float cropN;\n' + shader.fragmentShader;
-    shader.fragmentShader = shader.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n{float cropT = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))); float cropA = 1. - smoothstep(cropN - 5., cropN + 5., cropD);'
-      + (lod === 'near' ? 'if (cropT >= cropA) discard;' : 'float cropF = 1. - smoothstep(cropFar - 35., cropFar, cropD); if (cropT < cropA || cropT >= cropF) discard;') + '}');
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n{vec3 cropO = (modelMatrix * instanceMatrix * vec4(0., 0., 0., 1.)).xyz; float cropA = ' + (lod === 'near' ? '1. - ' : '') + 'step(cropR, distance(cropO, floraA)), cropB = ' + (lod === 'near' ? '1. - ' : '') + 'step(cropR, distance(cropO, floraB)); cropV = cropB > .5 ? mix(cropA, 1., floraK) : -(cropA * (1. - floraK));'
+        + (lod === 'near' ? 'if (aPal < -0.5) { float k = min(max(position.y - 0.3, 0.), 0.9) * 0.07; transformed.x += sin(uAfTime * 1.7 + cropO.x * 0.31 + cropO.z * 0.23 + position.x * 0.9) * k; transformed.z += cos(uAfTime * 1.3 + cropO.z * 0.27 + position.z * 0.8) * k; }' : 'transformed.y *= 1. - smoothstep(cropFar * .72, cropFar, distance(cropO, cameraPosition));') + 'if (abs(cropV) < .001) transformed = vec3(0.);}');
+    shader.fragmentShader = 'varying float cropV;\n' + shader.fragmentShader;
+    shader.fragmentShader = shader.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (abs(cropV) < .999) { float cropT = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))); if (cropV > 0. ? cropT >= cropV : cropT < 1. + cropV) discard; }');
   };
   mat.customProgramCacheKey = () => 'crops-' + lod; return mat;
 }
@@ -250,11 +250,11 @@ function* select(eye = AF.camera.position, cull = true) {
       if (d2 > far2) continue;
       if (cull && d2 > 6400) { sphere.center.set(REC[r], REC[r + 1] + 1, REC[r + 2]); sphere.radius = 3.5; if (!frustum.intersectsSphere(sphere)) continue; }
       const kind = KINDS[index], spec = KS[kind], radius = radii[kind], pal = PALI[index], sx = REC[r + 5], sz = REC[r + 6];
-      if (d2 < (radius + 6) ** 2) {
+      if (d2 < (radius + 15) ** 2) {
         const q = kind === 0 ? PALS.wheat[pal] : kind === 1 ? PALS.corn[0] : kind === 2 ? PALS.sunflower[pal] : kind === 3 ? PALS.vine[pal] : PALS.veg[pal];
         put(batches[spec.mesh], index, sx, kind === 1 || kind === 2 ? 0.92 + hash(index, 17) * 0.16 : 1, sz, 0, q[0], q[1], q[2], q[3], radius);
       }
-      if (d2 > (radius - 6) ** 2) {
+      if (d2 > (radius - 15) ** 2) {
         const two = (kind === 0 ? PALS.wheatSlab : kind === 1 ? PALS.cornSlab : kind === 2 ? PALS.sunflowerSlab : kind === 3 ? PALS.vineSlab : PALS.vegSlab)[pal];
         put(batches.slab, index, sx, spec.h * 2, spec.w * (kind === 3 ? 1 : sz), spec.y, two[0], two[1], two[0], two[0], radius);
       }

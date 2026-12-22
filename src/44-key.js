@@ -9,7 +9,7 @@ try {
   AF.onBuild('key-sites', 496.45, () => {
     const kit = AF.island && AF.island.kit; if (!kit || !K) return;
     const { geometry, block, site, prop, sign, canopy, openCanopy, paint } = kit, C = kit.col;
-    const terra = paint(0xc8643a), cream = paint(0xf2e6cc), rust = paint(0x9a4a32), navy = paint(0x23384f), sand = paint(0xd9c49a);
+    const terra = paint(0xc8643a), cream = paint(0xf2e6cc), rust = AF.col(0x9a4a32, { jitter: 0.25, edge: 0.15, pat: 'none' }), navy = paint(0x23384f), sand = paint(0xd9c49a);
     const ky = (x, z) => Math.round(O.h(x, z) * 4) / 4;
     // ---- the airstrip apron + hangar (open-fronted look: a dark door panel), a windsock and the name board
     const strip = K.airstrip, H = K.hangar;
@@ -43,8 +43,7 @@ try {
       for (let x = 6; x < 36; x += 6) m.box(x, 1, 0, x + 1, 8, 1, C.white); m.box(4, 8, 0, 36, 9, 2, C.white); m.box(17, 1, 2, 23, 7, 3, C.wood);
     }));
     AF.addLight({ x: V.x, y: villa.y + 3, z: V.z - 9, color: 0xffd8a0, intensity: 1.2, range: 16, kind: 'street' });
-    // a gravel walk down the hill from the villa to the apron (stepping stones, props)
-    for (let i = 1; i < 24; i++) { const u = i / 24, x = AF.lerp(V.x + 4, H.x - 40, u), z = AF.lerp(V.z - 14, strip.z + strip.w / 2 + 3, u); O.addProp(block('key-step', 6, 1, 6, sand), x, ky(x, z) + 0.04, z, 0, { collide: false }); }
+    // (the walk down the hill to the apron is worn ground: 05-plan key.paths)
     // ---- the cove jetty (north-east): marched out from the shore to deep water
     let jx = K.dock.x, jz = K.dock.z; for (let i = 0; i < 60 && O.h(jx, jz) > -1.9; i++) { jx += 0.6; jz += 0.8; }
     const deck = block('island-jetty-deck', 16, 1, 16, C.wood);
