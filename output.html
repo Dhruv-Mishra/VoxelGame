@@ -965,9 +965,9 @@ AF.mat = {};
   const vsHead = `
     attribute vec2 aBU;
     #ifdef AF_PACKED
-      attribute vec2 aPA;      // 02-voxel packG: palette index, aAN
+      attribute vec2 aPA;      // 02-voxel packG: palette index, aAN + the corner's direction
       #define aPal aPA.x
-      #define aAN aPA.y
+      #define aAN mod(aPA.y, 256.0)
     #else
       attribute float aPal; attribute float aAN;
     #endif
@@ -1016,7 +1016,13 @@ AF.mat = {};
       vec3 n2 = afWN * afWN;
       vec3 afA = n2.x * (afWN.x > 0.0 ? uAmb[0] : uAmb[1]) + n2.y * (afWN.y > 0.0 ? uAmb[2] : uAmb[3]) + n2.z * (afWN.z > 0.0 ? uAmb[4] : uAmb[5]);
       vAfAmb = mix(afA, uAmbIn * (0.9 + 0.1 * afWN.y + 0.06 * afWN.x), vAfI);
-      gl_Position = projectionMatrix * viewMatrix * afWP;
+      vec4 afVP = viewMatrix * afWP;
+      #ifdef AF_PACKED
+        // merged quads meet in T-junctions: every face reaches a twelfth of a pixel past its edges, at any distance
+        float afC = floor(aPA.y / 256.0);
+        if (afC > 0.5) { vec2 afS = vec2(mod(afC, 4.0), floor(afC / 4.0)) * 2.0 - 3.0; afVP.xyz += mat3(viewMatrix) * (nIdx < 1.5 ? vec3(0.0, afS) : nIdx < 3.5 ? vec3(afS.x, 0.0, afS.y) : vec3(afS, 0.0)) * max(-afVP.z, 0.0) * 1e-4; }
+      #endif
+      gl_Position = projectionMatrix * afVP;
     }
   `;
   const fsHead = `
@@ -1132,9 +1138,10 @@ AF.mat = {};
         vec3 rc0 = wall * 0.9; float lk = 1.05, depthShade = 0.62;
         // beyond 140 m a room is a few pixels: same lit / dark / TV state and wall colour, no ray march through the furniture
         if (dot(vAfWP - cameraPosition, vAfWP - cameraPosition) < 19600.0) {
-        vec3 rdd = rd; rdd.z = max(rdd.z, 1e-3);
-        float tx = ((rdd.x > 0.0 ? 1.0 : 0.0) - s0.x) / (abs(rdd.x) > 1e-5 ? rdd.x : 1e-5);
-        float ty = ((rdd.y > 0.0 ? 1.0 : 0.0) - s0.y) / (abs(rdd.y) > 1e-5 ? rdd.y : 1e-5);
+        // a ray level with the floor (or square to the glass) must not divide by the wrong sign: it drew a dark line at eye height
+        vec3 rdd = rd; rdd.z = max(rdd.z, 1e-3); if (abs(rdd.x) < 1e-4) rdd.x = 1e-4; if (abs(rdd.y) < 1e-4) rdd.y = 1e-4;
+        float tx = ((rdd.x > 0.0 ? 1.0 : 0.0) - s0.x) / rdd.x;
+        float ty = ((rdd.y > 0.0 ? 1.0 : 0.0) - s0.y) / rdd.y;
         float tz = 1.0 / rdd.z;
         float t = min(min(tx, ty), tz);
         vec3 hp = s0 + rdd * t;
@@ -2441,8 +2448,10 @@ function* packG(src, o = {}) {
   const D = new Int16Array(n * 32); yield;
   for (let q = 0; q < n; q++) {
     const b = q * 4, a = an[b], d = a & 64 ? 2 : a & 7, w = put[segOf ? segOf[q] : 0], fl = inside && inside[q] ? 128 : 0; let o2 = w[d]++ * 32;
+    // which way each corner points along the face (bits 8-11 of aAN): the shader closes the pinholes between merged quads with it
+    const u = d < 2 ? 1 : 0, w2 = d < 4 ? 2 : 1, mu = (p[b * 3 + u] + p[b * 3 + 6 + u]) / 2, mw = (p[b * 3 + w2] + p[b * 3 + 6 + w2]) / 2, flat = !(a & 64);
     const r = ix[q * 6] - b;      // 1 when the mesher flipped the diagonal: start the quad one corner later
-    for (let k = 0; k < 4; k++, o2 += 8) { const v = b + ((k + r) & 3), i = v * 3; D[o2] = Math.round((p[i] - cx) * inv); D[o2 + 1] = Math.round((p[i + 1] - cy) * inv); D[o2 + 2] = Math.round((p[i + 2] - cz) * inv); D[o2 + 4] = uv[v * 2]; D[o2 + 5] = uv[v * 2 + 1]; D[o2 + 6] = pal[v]; D[o2 + 7] = an[v] | fl; }
+    for (let k = 0; k < 4; k++, o2 += 8) { const v = b + ((k + r) & 3), i = v * 3; D[o2] = Math.round((p[i] - cx) * inv); D[o2 + 1] = Math.round((p[i + 1] - cy) * inv); D[o2 + 2] = Math.round((p[i + 2] - cz) * inv); D[o2 + 4] = uv[v * 2]; D[o2 + 5] = uv[v * 2 + 1]; D[o2 + 6] = pal[v]; D[o2 + 7] = an[v] | fl | (flat ? (p[i + u] < mu ? 256 : 512) | (p[i + w2] < mw ? 1024 : 2048) : 0); }
     if ((q & 2047) === 2047) yield;
   }
   const geo = new THREE.BufferGeometry(), ib = new THREE.InterleavedBuffer(D, 8), S = 32767 / inv;
@@ -29594,10 +29603,19 @@ AF.onBuild('outland-lake', 498, () => {
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uAfTime = AF.mat.uniforms.uAfTime;
       shader.vertexShader = 'attribute vec2 fallUV; varying vec2 vFall; varying float vFallN;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvFall = fallUV; vFallN = normal.y;');
-      // strands a quarter of a metre wide, each with its own pace, in blocks of white, pale and deep water; frayed at the sides
-      shader.fragmentShader = 'uniform float uAfTime; varying vec2 vFall; varying float vFallN;\nfloat fallH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n' + shader.fragmentShader.replace('vec4 diffuseColor = vec4( diffuse, opacity );',
-        'float fallC = floor(vFall.x * 4.0), fallR = fallH(vec2(fallC, 3.0)), fallS = vFall.y * 1.6 - uAfTime * (2.6 + fallR * 1.6) + fallR * 9.0, fallB = fallH(vec2(fallC, floor(fallS))), fallE = smoothstep(0.55, 1.0, abs(vFall.x) / 1.7);\n'
-        + 'vec3 fallCol = mix(vec3(0.16, 0.44, 0.52), vec3(0.42, 0.7, 0.76), step(0.3, fallB)); fallCol = mix(fallCol, vec3(0.86, 0.94, 0.96), step(0.58 - 0.25 * fallE, fallB)); if (vFallN > 0.6) fallCol = mix(fallCol, vec3(0.3, 0.56, 0.62), 0.45);\nvec4 diffuseColor = vec4(fallCol * 0.82, 1.0);');
+      // strands an eighth of a metre wide, each with its own pace, torn into long white streaks that thin to clear water; frayed white at
+      // the sides. The pattern fades to its mean before a streak gets smaller than a pixel
+      shader.fragmentShader = `uniform float uAfTime; varying vec2 vFall; varying float vFallN;
+        float fallH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float fallV(float c, float y) { float i = floor(y), f = y - i; f = f * f * (3.0 - 2.0 * f); return mix(fallH(vec2(c, i)), fallH(vec2(c, i + 1.0)), f); }
+        ` + shader.fragmentShader.replace('vec4 diffuseColor = vec4( diffuse, opacity );', `
+        float fallX = vFall.x * 8.0, fallC = floor(fallX), fallR = fallH(vec2(fallC, 3.0)), fallT = uAfTime * (3.4 + fallR * 1.3);
+        float fallA = fallV(fallC, vFall.y * 0.55 - fallT * 0.55 + fallR * 40.0), fallB = fallV(floor(fallX * 0.34) + 91.0, vFall.y * 0.3 - uAfTime * 0.9), fallG = fallV(fallC + 37.0, vFall.y * 2.1 - fallT * 2.1);
+        float fallE = smoothstep(0.5, 1.0, abs(vFall.x) / 1.7), fallK = 1.0 - smoothstep(0.35, 1.1, fwidth(fallX));
+        float fallF = mix(0.56, fallA * 0.5 + fallB * 0.3 + fallG * 0.2, fallK) + 0.16 * fallE;
+        vec3 fallCol = mix(vec3(0.2, 0.47, 0.58), vec3(0.56, 0.78, 0.86), smoothstep(0.34, 0.56, fallF)); fallCol = mix(fallCol, vec3(0.93, 0.97, 1.0), smoothstep(0.54, 0.74, fallF));
+        if (vFallN > 0.6) fallCol = mix(fallCol, vec3(0.3, 0.56, 0.64), 0.45);
+        vec4 diffuseColor = vec4(fallCol * vec3(0.62, 0.74, 0.86), 1.0);`);
     };
     mat.customProgramCacheKey = () => 'outland-falls';
     const falls = new THREE.Mesh(fg, mat); falls.name = 'outland-falls'; falls.receiveShadow = true; AF.scene.add(falls);
@@ -49073,7 +49091,7 @@ try {
 //         me (host 0, guests 1..3), role 'off' | 'host' | 'guest', peers: slot -> { slot, name, friend, look, rtt, x, z }, live()
 // Rate tiers: snapshots between players more than 250 m apart go at 1/2 rate, beyond 500 m at 1/4 (only the map dot needs them).
 {
-  const N = AF.net = { role: 'off', me: 0, code: '', status: '', peers: new Map(), build: "84f82f23ec9c", rate: AF.MOBILE ? 15 : 20, ice: null,
+  const N = AF.net = { role: 'off', me: 0, code: '', status: '', peers: new Map(), build: "3737664db9e3", rate: AF.MOBILE ? 15 : 20, ice: null,
     stats: { up: 0, down: 0, upK: 0, downK: 0 }, hello: null, welcomeExtra: null, mine: { x: 0, z: 0 } };
   const ALPH = 'ABCDEFGHJKMNPQRSTVWXYZ23456789';
   // the deployed signaling Worker; ?signal=wss://... or localStorage 'portSolace.signal' override it, localhost uses tools/serve.mjs

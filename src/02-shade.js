@@ -122,9 +122,9 @@ AF.mat = {};
   const vsHead = `
     attribute vec2 aBU;
     #ifdef AF_PACKED
-      attribute vec2 aPA;      // 02-voxel packG: palette index, aAN
+      attribute vec2 aPA;      // 02-voxel packG: palette index, aAN + the corner's direction
       #define aPal aPA.x
-      #define aAN aPA.y
+      #define aAN mod(aPA.y, 256.0)
     #else
       attribute float aPal; attribute float aAN;
     #endif
@@ -173,7 +173,13 @@ AF.mat = {};
       vec3 n2 = afWN * afWN;
       vec3 afA = n2.x * (afWN.x > 0.0 ? uAmb[0] : uAmb[1]) + n2.y * (afWN.y > 0.0 ? uAmb[2] : uAmb[3]) + n2.z * (afWN.z > 0.0 ? uAmb[4] : uAmb[5]);
       vAfAmb = mix(afA, uAmbIn * (0.9 + 0.1 * afWN.y + 0.06 * afWN.x), vAfI);
-      gl_Position = projectionMatrix * viewMatrix * afWP;
+      vec4 afVP = viewMatrix * afWP;
+      #ifdef AF_PACKED
+        // merged quads meet in T-junctions: every face reaches a twelfth of a pixel past its edges, at any distance
+        float afC = floor(aPA.y / 256.0);
+        if (afC > 0.5) { vec2 afS = vec2(mod(afC, 4.0), floor(afC / 4.0)) * 2.0 - 3.0; afVP.xyz += mat3(viewMatrix) * (nIdx < 1.5 ? vec3(0.0, afS) : nIdx < 3.5 ? vec3(afS.x, 0.0, afS.y) : vec3(afS, 0.0)) * max(-afVP.z, 0.0) * 1e-4; }
+      #endif
+      gl_Position = projectionMatrix * afVP;
     }
   `;
   const fsHead = `
@@ -289,9 +295,10 @@ AF.mat = {};
         vec3 rc0 = wall * 0.9; float lk = 1.05, depthShade = 0.62;
         // beyond 140 m a room is a few pixels: same lit / dark / TV state and wall colour, no ray march through the furniture
         if (dot(vAfWP - cameraPosition, vAfWP - cameraPosition) < 19600.0) {
-        vec3 rdd = rd; rdd.z = max(rdd.z, 1e-3);
-        float tx = ((rdd.x > 0.0 ? 1.0 : 0.0) - s0.x) / (abs(rdd.x) > 1e-5 ? rdd.x : 1e-5);
-        float ty = ((rdd.y > 0.0 ? 1.0 : 0.0) - s0.y) / (abs(rdd.y) > 1e-5 ? rdd.y : 1e-5);
+        // a ray level with the floor (or square to the glass) must not divide by the wrong sign: it drew a dark line at eye height
+        vec3 rdd = rd; rdd.z = max(rdd.z, 1e-3); if (abs(rdd.x) < 1e-4) rdd.x = 1e-4; if (abs(rdd.y) < 1e-4) rdd.y = 1e-4;
+        float tx = ((rdd.x > 0.0 ? 1.0 : 0.0) - s0.x) / rdd.x;
+        float ty = ((rdd.y > 0.0 ? 1.0 : 0.0) - s0.y) / rdd.y;
         float tz = 1.0 / rdd.z;
         float t = min(min(tx, ty), tz);
         vec3 hp = s0 + rdd * t;

@@ -1017,8 +1017,10 @@ function* packG(src, o = {}) {
   const D = new Int16Array(n * 32); yield;
   for (let q = 0; q < n; q++) {
     const b = q * 4, a = an[b], d = a & 64 ? 2 : a & 7, w = put[segOf ? segOf[q] : 0], fl = inside && inside[q] ? 128 : 0; let o2 = w[d]++ * 32;
+    // which way each corner points along the face (bits 8-11 of aAN): the shader closes the pinholes between merged quads with it
+    const u = d < 2 ? 1 : 0, w2 = d < 4 ? 2 : 1, mu = (p[b * 3 + u] + p[b * 3 + 6 + u]) / 2, mw = (p[b * 3 + w2] + p[b * 3 + 6 + w2]) / 2, flat = !(a & 64);
     const r = ix[q * 6] - b;      // 1 when the mesher flipped the diagonal: start the quad one corner later
-    for (let k = 0; k < 4; k++, o2 += 8) { const v = b + ((k + r) & 3), i = v * 3; D[o2] = Math.round((p[i] - cx) * inv); D[o2 + 1] = Math.round((p[i + 1] - cy) * inv); D[o2 + 2] = Math.round((p[i + 2] - cz) * inv); D[o2 + 4] = uv[v * 2]; D[o2 + 5] = uv[v * 2 + 1]; D[o2 + 6] = pal[v]; D[o2 + 7] = an[v] | fl; }
+    for (let k = 0; k < 4; k++, o2 += 8) { const v = b + ((k + r) & 3), i = v * 3; D[o2] = Math.round((p[i] - cx) * inv); D[o2 + 1] = Math.round((p[i + 1] - cy) * inv); D[o2 + 2] = Math.round((p[i + 2] - cz) * inv); D[o2 + 4] = uv[v * 2]; D[o2 + 5] = uv[v * 2 + 1]; D[o2 + 6] = pal[v]; D[o2 + 7] = an[v] | fl | (flat ? (p[i + u] < mu ? 256 : 512) | (p[i + w2] < mw ? 1024 : 2048) : 0); }
     if ((q & 2047) === 2047) yield;
   }
   const geo = new THREE.BufferGeometry(), ib = new THREE.InterleavedBuffer(D, 8), S = 32767 / inv;

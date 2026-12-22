@@ -470,10 +470,19 @@ AF.onBuild('outland-lake', 498, () => {
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uAfTime = AF.mat.uniforms.uAfTime;
       shader.vertexShader = 'attribute vec2 fallUV; varying vec2 vFall; varying float vFallN;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvFall = fallUV; vFallN = normal.y;');
-      // strands a quarter of a metre wide, each with its own pace, in blocks of white, pale and deep water; frayed at the sides
-      shader.fragmentShader = 'uniform float uAfTime; varying vec2 vFall; varying float vFallN;\nfloat fallH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n' + shader.fragmentShader.replace('vec4 diffuseColor = vec4( diffuse, opacity );',
-        'float fallC = floor(vFall.x * 4.0), fallR = fallH(vec2(fallC, 3.0)), fallS = vFall.y * 1.6 - uAfTime * (2.6 + fallR * 1.6) + fallR * 9.0, fallB = fallH(vec2(fallC, floor(fallS))), fallE = smoothstep(0.55, 1.0, abs(vFall.x) / 1.7);\n'
-        + 'vec3 fallCol = mix(vec3(0.16, 0.44, 0.52), vec3(0.42, 0.7, 0.76), step(0.3, fallB)); fallCol = mix(fallCol, vec3(0.86, 0.94, 0.96), step(0.58 - 0.25 * fallE, fallB)); if (vFallN > 0.6) fallCol = mix(fallCol, vec3(0.3, 0.56, 0.62), 0.45);\nvec4 diffuseColor = vec4(fallCol * 0.82, 1.0);');
+      // strands an eighth of a metre wide, each with its own pace, torn into long white streaks that thin to clear water; frayed white at
+      // the sides. The pattern fades to its mean before a streak gets smaller than a pixel
+      shader.fragmentShader = `uniform float uAfTime; varying vec2 vFall; varying float vFallN;
+        float fallH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float fallV(float c, float y) { float i = floor(y), f = y - i; f = f * f * (3.0 - 2.0 * f); return mix(fallH(vec2(c, i)), fallH(vec2(c, i + 1.0)), f); }
+        ` + shader.fragmentShader.replace('vec4 diffuseColor = vec4( diffuse, opacity );', `
+        float fallX = vFall.x * 8.0, fallC = floor(fallX), fallR = fallH(vec2(fallC, 3.0)), fallT = uAfTime * (3.4 + fallR * 1.3);
+        float fallA = fallV(fallC, vFall.y * 0.55 - fallT * 0.55 + fallR * 40.0), fallB = fallV(floor(fallX * 0.34) + 91.0, vFall.y * 0.3 - uAfTime * 0.9), fallG = fallV(fallC + 37.0, vFall.y * 2.1 - fallT * 2.1);
+        float fallE = smoothstep(0.5, 1.0, abs(vFall.x) / 1.7), fallK = 1.0 - smoothstep(0.35, 1.1, fwidth(fallX));
+        float fallF = mix(0.56, fallA * 0.5 + fallB * 0.3 + fallG * 0.2, fallK) + 0.16 * fallE;
+        vec3 fallCol = mix(vec3(0.2, 0.47, 0.58), vec3(0.56, 0.78, 0.86), smoothstep(0.34, 0.56, fallF)); fallCol = mix(fallCol, vec3(0.93, 0.97, 1.0), smoothstep(0.54, 0.74, fallF));
+        if (vFallN > 0.6) fallCol = mix(fallCol, vec3(0.3, 0.56, 0.64), 0.45);
+        vec4 diffuseColor = vec4(fallCol * vec3(0.62, 0.74, 0.86), 1.0);`);
     };
     mat.customProgramCacheKey = () => 'outland-falls';
     const falls = new THREE.Mesh(fg, mat); falls.name = 'outland-falls'; falls.receiveShadow = true; AF.scene.add(falls);
