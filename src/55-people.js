@@ -703,6 +703,9 @@ try {
   // walker: choose a destination spot, route there via the graph
   let PUBLIC = [], HOMESPOT = new Map();
   let SHOPDOORS = [];
+  // where someone looking at a shop window stands: beside its door, wherever a person fits
+  const BESIDE = [[1.3, 1.8], [1.3, -1.8], [1.7, 1.2], [1.7, -1.2], [2.2, 0.8], [1.3, 2.6], [1.3, -2.6], [2.4, 0]];
+  const windowSpot = (dx, dz, yw) => { const s = Math.sin(yw), c = Math.cos(yw); for (const [o, k] of BESIDE) { const x = dx - s * o + c * k, z = dz - c * o - s * k, g = AF.W.groundY(x, z), y = standY(x, z, 0.25); if (Math.abs(y - g) < 0.7 && !AF.boxBlocked(x, y + 0.55, z, 0.22, 0.9)) return [x, z]; } return null; };
   const centreBias = (x, z) => Math.min(Math.abs(x) * 0.6 + Math.abs(z) * 0.08, Math.abs(z) * 0.6 + Math.abs(x) * 0.08, Math.hypot(x + 40, z + 40), Math.hypot(x - 20, z - 150) * 1.2);
 
   // ------------------------------------------------------------ residents on the shared world clock (01-core)
@@ -730,11 +733,11 @@ try {
       const pts = [[from.x, from.z]].concat(fp.map((q) => [q[0], q[1]]), lane, tp ? tp.slice(1).map((q) => [q[0], q[1]]) : [], [[to.x, to.z]]);
       const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
       const dur = cum[cum.length - 1] / p.speed;
-      legs.push({ pts, cum, t0: T, dur, to }); T += dur + to.dwell;
+      legs.push({ pts, cum, t0: T, dur, to, top: Math.max(from.s ? from.s.y ?? 0 : 0, to.s ? to.s.y ?? 0 : 0) }); T += dur + to.dwell;
     }
     return { legs, P: Math.max(1, T) };
   }
-  const RPOS = { x: 0, z: 0, yaw: 0, moving: false, stop: null };
+  const RPOS = { x: 0, z: 0, yaw: 0, moving: false, stop: null, top: 0 };
   function walkerAt(p, W, out) {
     const PLN = p.plan || (p.plan = planWalker(p)), P = PLN.P, tau = ((W + AF.whash(p.id, 1953) * P) % P + P) % P;
     let k = PLN.legs.length - 1; while (k > 0 && PLN.legs[k].t0 > tau) k--;
@@ -742,7 +745,7 @@ try {
     if (e < L.dur) {
       const d = e * p.speed; let i = 1; while (i < L.cum.length - 1 && L.cum[i] < d) i++;
       const a = L.pts[i - 1], b = L.pts[i], seg = L.cum[i] - L.cum[i - 1] || 1, u = Math.min(1, Math.max(0, (d - L.cum[i - 1]) / seg));
-      out.x = a[0] + (b[0] - a[0]) * u; out.z = a[1] + (b[1] - a[1]) * u; out.yaw = Math.atan2(b[0] - a[0], b[1] - a[1]); out.moving = true; out.stop = null;
+      out.x = a[0] + (b[0] - a[0]) * u; out.z = a[1] + (b[1] - a[1]) * u; out.yaw = Math.atan2(b[0] - a[0], b[1] - a[1]); out.moving = true; out.stop = null; out.top = L.top;
     } else { out.x = L.to.x; out.z = L.to.z; out.yaw = L.to.yaw; out.moving = false; out.stop = L.to; }
     return out;
   }
@@ -757,7 +760,8 @@ try {
       if (p.spot) { releaseSpot(p.spot); p.spot = null; }
       if (p.pose === 'sit') setPose(p, 'stand');
       p.state = 'walk'; p.x = RPOS.x; p.z = RPOS.z; if (!hold) p.tyaw = RPOS.yaw;
-      const gy = AF.surfaceBelow(p.x, p.z, p.y + 0.6, 3); if (Number.isFinite(gy)) p.y += (gy - p.y) * Math.min(1, dt * 14);
+      // steps up as far as this walk calls for (a stoop, a terrace), never onto what it brushes past
+      const gy = AF.surfaceBelow(p.x, p.z, Math.min(p.y, Math.max(AF.W.groundY(p.x, p.z), RPOS.top) + 0.35) + 0.6, 3); if (Number.isFinite(gy)) p.y += (gy - p.y) * Math.min(1, dt * 14);
       return hold ? 0 : p.speed * (p.lag > 0 ? 1.4 : 1);
     }
     if (s) { if (p.spot !== s || p.state === 'walk') { if (p.spot && p.spot !== s) releaseSpot(p.spot); takeSpot(s); placeAtSpot(p, s); } }
@@ -786,8 +790,8 @@ try {
   // the leg from last slot's place to this one: straight, or round one corner when something stands in between (a function of the two
   // places and the static world only; worked out once, kept on the target)
   const legFree = (x0, z0, y, x1, z1) => {
-    const n = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 0.35);
-    for (let i = 1; i <= n; i++) { const x = x0 + (x1 - x0) * i / n, z = z0 + (z1 - z0) * i / n, f = AF.surfaceBelow(x, z, y + 0.6, 2); if (!(Math.abs(f - y) < 0.6) || AF.boxBlocked(x, f + 0.55, z, 0.2, 0.7)) return false; y = f; }
+    const n = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 0.35), h0 = y;
+    for (let i = 1; i <= n; i++) { const x = x0 + (x1 - x0) * i / n, z = z0 + (z1 - z0) * i / n, f = AF.surfaceBelow(x, z, y + 0.6, 2); if (!(Math.abs(f - y) < 0.6) || Math.abs(f - h0) > 1 || AF.boxBlocked(x, f + 0.55, z, 0.2, 0.7)) return false; y = f; }
     return true;
   };
   const viaOf = (A, B, y) => {
@@ -801,7 +805,7 @@ try {
     if (f < tw && p.talkT <= 0) {
       const s = f * sp, P = M && s < d1 ? A : M || A, Q = M && s < d1 ? M : B, e = M ? (s < d1 ? s / d1 : (s - d1) / Math.max(1e-3, d - d1)) : f / tw;
       p.x = P.x + (Q.x - P.x) * e; p.z = P.z + (Q.z - P.z) * e; p.tyaw = Math.atan2(Q.x - P.x, Q.z - P.z); p.state = 'walk';
-      const gy = AF.surfaceBelow(p.x, p.z, p.y + 0.6, 3); if (Number.isFinite(gy)) p.y += (gy - p.y) * Math.min(1, dt * 14);
+      const gy = AF.surfaceBelow(p.x, p.z, Math.min(p.y, (p.y0 ?? p.y) + 0.5) + 0.6, 3); if (Number.isFinite(gy)) p.y += (gy - p.y) * Math.min(1, dt * 14);
       return sp;
     }
     p.x = B.x; p.z = B.z; p.state = work ? 'work' : 'idle'; if (B.yaw != null && p.talkT <= 0) p.tyaw = B.yaw;
@@ -821,7 +825,7 @@ try {
     const townHouses = houses.filter((b) => Math.abs(b.doors[0].x) < 260 && Math.abs(b.doors[0].z) < 260 && famOf(b));
     for (const h of houses) { const s = S.find((q) => q.building === h.id && q.kind === 'sit' && q.path && q.path.length); if (s) HOMESPOT.set(h.id, s); }
     PUBLIC = S.filter((s) => s.path && s.path.length && ['browse', 'sit', 'stand', 'bench'].includes(s.kind) && !/^house|^halt|^lake|^farm|^mill|bijou|hotel/.test(s.building || '') && Math.abs(s.x) < 260 && Math.abs(s.z) < 260 && (s.y ?? 0.25) < 2.2);
-    SHOPDOORS = B.filter((b) => /shop|civic|hotel/.test(b.kind) && b.doors && b.doors.length && Math.abs(b.doors[0].x) < 260 && Math.abs(b.doors[0].z) < 260).map((b) => { const d = b.doors[0], yw = d.yaw || 0; return { x: d.x, z: d.z, yaw: yw, wx: d.x - Math.sin(yw) * 1.3 + Math.cos(yw) * 1.8, wz: d.z - Math.cos(yw) * 1.3 - Math.sin(yw) * 1.8 }; });
+    SHOPDOORS = B.filter((b) => /shop|civic|hotel/.test(b.kind) && b.doors && b.doors.length && Math.abs(b.doors[0].x) < 260 && Math.abs(b.doors[0].z) < 260).map((b) => { const d = b.doors[0], yw = d.yaw || 0; const w = windowSpot(d.x, d.z, yw); return w && { x: d.x, z: d.z, yaw: yw, wx: w[0], wz: w[1] }; }).filter(Boolean);
     const benchesPark = S.filter((s) => s.kind === 'bench' && !s.building && ((s.x > -75 && s.x < -7 && s.z > -75 && s.z < -7) || (s.z < -170 && s.z > -295 && s.x > -150 && s.x < 75)));
     const benchesAll = S.filter((s) => s.kind === 'bench' && !s.building && Math.abs(s.x) < 260 && Math.abs(s.z) < 260);
     for (const b of benchesAll) if (!b.path || !b.path.length) { const q = nearestEdge(b.x, b.z); if (q && q.d < 6) b.path = [[q.x, q.z]]; }
