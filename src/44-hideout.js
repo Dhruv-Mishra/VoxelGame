@@ -107,6 +107,7 @@ try {
   const setCell = (iu, iv, h, c) => { const i = iu * MD + iv; MAP.heights[i] = h; MAP.colors[i] = c; MAP.done[i] = 1; };
 
   // ---------------------------------------------------------------- the site: pads, colliders, lights and spots at build
+  { const B = [0, 0, 0, 0, 0, 0, 1]; (AF.rooms = AF.rooms || []).push((x, y, z) => { if (x < X(0) || x > X(16) || z < Z(0) || z > Z(12) || y < FY - 0.5 || y > FY + 3.6) return null; B[0] = X(0); B[1] = FY; B[2] = Z(0); B[3] = X(16); B[4] = FY + 3.6; B[5] = Z(12); return B; }); }
   const collide = (lx0, y0, lz0, lx1, y1, lz1) => { AF.addCollider(X(lx0), y0, Z(lz0), X(lx1), y1, Z(lz1), TAG); HO.stats.colliders++; };
   function roadNear(x, z) {
     let best = null;

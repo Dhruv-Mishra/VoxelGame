@@ -1,9 +1,11 @@
 # Port Solace — notes for agents
 
-Single-page three.js (r160, CDN importmap) voxel city game. **Edit `src/` + `shell.html`, never `output*.html`.**
+Single-page three.js (r187, vendored) voxel city game. **Edit `src/` + `shell.html`, never `output*.html`.**
 Read `PERF.md` before any change: it is the performance contract (locked items, budgets, harnesses).
 
 ## Build / run / deploy
+- `npm install && node tools/vendor.mjs` once, and again whenever `src/` starts using a new `THREE.Name`: it tree-shakes three.js into
+  `assets/vendor/three-r<rev>-<hash>.js` (one small source patch: multi-draw ranges on plain meshes). No CDN and no import map (Safari < 16.4).
 - `node tools/build.mjs --check` — syntax-checks parts, concatenates `shell.html` + `src/*.js` (sorted) into `output.html`.
   `--min --out=output-min.html` = esbuild whitespace/syntax minify (identifiers kept: worker sources come from `Function.toString()`).
 - `node tools/serve.mjs 8765` → http://127.0.0.1:8765/output.html. `?test` runs `AF.test` self-tests (title `passed/total`, ~35 s;
@@ -12,7 +14,7 @@ Read `PERF.md` before any change: it is the performance contract (locked items, 
   `serve.mjs` also serves dev signaling at `/signal/*` (same protocol as the Worker), so co-op works on localhost with no Worker.
 - Deploy: rebuild both `output.html` and `output-min.html`, commit, `vercel --prod`. Vercel serves `/` → `output-min.html`
   (`vercel.json`; `.vercelignore` ships only the HTML, `assets/` and config).
-- World map = baked images in `assets/` (`node tools/map-bake.mjs`, server running, `playwright` resolvable); re-bake after
+- World map = baked images in `assets/map-{mainland,city,islands}.webp` (one per zoom level; `node tools/map-bake.mjs`, server running, `playwright` resolvable); re-bake after
   terrain / road / building edits.
 - Sounds = `assets/sfx/*.mp3` + `CREDITS.txt`, built by `node tools/sfx-build.mjs [--list] [--only=a,b] [--force] [--reencode]` (Freesound CC0
   picks, Kenney packs, flite TTS for PA / radio lines; needs ffmpeg + flite; caches in `tools/tmp-sfx/`; `--reencode` rebuilds every
@@ -43,10 +45,12 @@ Read `PERF.md` before any change: it is the performance contract (locked items, 
 
 ## Parts map
 - Engine: 00 prologue · 01 core/input/pointer lock · 01-stream (streaming engine, preload, travel veil, shader warm-up) ·
-  02 voxels, region LOD, mesher workers · 03 renderer, tiers, LOD table, resolution · 04 `AF.Vehicle` base class ·
+  02 voxels, region LOD, mesher workers, packed static geometry (`packG`) · 02-shade (the one voxel shader + `AF.VoxelMaterial`, patterns,
+  tone curve) · 03 renderer, tiers, LOD table, resolution, `AF.gfx.setQuality` · 03-shadow (cached static cascades + moving casters) ·
+  03-skymaps (sky / haze maps, street-lamp grid) · 03-visibility (`AF.cull`: frustum, facing, occlusion, rooms) · 04 `AF.Vehicle` base class ·
   04-camfx (`AF.camfx`: `shake(amp, s, freq)`, `rumble(key, amp, freq)`, `fov(deg)`, `wind(k)` DOM speed overlay; applied after the
   camera owners, undone next frame; `portSolace.shake` / menu "Camera shake") ·
-  60 atmosphere · 61 post (bloom, AO, grade, upscale) · 62 water · 63 sky.
+  60 atmosphere · 61 post (AO, shafts, bloom, combine, upscale, generated frames) · 62 water · 63 sky.
 - World: 05 plan · 07 outland height/colour + tile mesher (workers) · 10 terrain/coast · 11 streets · 12 nature ·
   13–43 districts · 44-farms/flora/island/sites/wayside · 44-key (Corsair Key: Silas's island east of Serena — airstrip, hangar,
   villa, jetty, lighthouse, a flyable Cub; built from Serena's cached kit; the heist's finale) ·
@@ -66,14 +70,20 @@ Read `PERF.md` before any change: it is the performance contract (locked items, 
   crew stairs; deck 3 promenade, Palm Court, Starlight Lounge; deck 4 sun deck + High Rollers' Salon; boarding pontoon; the shore
   launch `AF.liner.tender` from the Pleasure Pier head, mode `tender`; `AF.liner.where/room/tables/spots`) ·
   49 outland quadtree · 49-roads.
-- Actors: 50 vehicles · 51 traffic · 52 planes · 53 air traffic · 54 path walkers · 55 pedestrians · 56 animals ·
+- Actors: 50 vehicles · 50-physics (fixed-step driving) · 50-cockpit (first-person interiors, `AF.cockpit`; a new vehicle type needs a `fit`
+  from its builder) · 51 traffic · 52 planes · 53 air traffic · 54 path walkers ·
+  54-rig (`AF.rig`: the one jointed body every human uses, drawn every frame; set `fig.lx = NaN` after a teleport) · 54-steer (`AF.steer` /
+  `AF.nav`: steering + time-sliced local paths, never for the scheduled crowd) · 55 pedestrians · 56 animals ·
   56-wild outland fauna · 57 friends (cast, dialogue) · 58 pets (`AF.pets`: Paws & Claws store on Friends Lane, a following pet per
   friend in `AF.save.pets`; Hun starts with Coco the toy poodle).
   Cast labels Ruv, Hun, Tan, Dee, Kai, Div, Bee and Nir are display names only: keep the original IDs for homes, saves and co-op.
   The title studio edits `AF.friends.custom` (`custom1`–`custom3` in `AF.save.custom`), not the NPC cast. Custom IDs are local
   slots, not exclusive characters: peers can use the same slot. Use `AF.friends.validName` and `AF.net.cleanLook` on incoming profiles.
 - Player/UI: 70 avatar + walk/aerial (walk swims in water > 1.25 m deep — `AF.player.swimming`, surface `AF.PL.waterAt(x, z)`;
-  Space climbs / mantles a ledge ≤ 1.6 m (≤ 1.9 m out of the water) — `AF.player.climbing`) · 71 UI (title, minimal HUD, stacked toasts, menu, dialogue) · 72 touch ·
+  Space climbs / mantles a ledge ≤ 1.6 m (≤ 1.9 m out of the water) — `AF.player.climbing`) · 71-ui (minimal HUD, one toast
+  line, menu, dialogue) · 71-icons (`UI.icon(name)`, `UI.interact(it)`: every control is an icon plus 1–3 words; give an interactable an
+  `icon` only when its label's verb can't pick one) · 71-welcome (title roster + character studio round one live 3D character, `UI.face`
+  portraits) · 72 touch (contextual: what a button does follows the mode, weapon and nearby interaction) ·
   73 mission kit (`AF.mission`: `blip/unblip` map + minimap blips with world markers (one instanced draw), `objective`, `bar`,
   `shard` big-message cards, `cut` cutscene player; GPS `AF.mission.gps`: the primary blip's A* route over 51's road graph, drawn on
   the minimap + map, and a turn-by-turn / compass guidance line under the objective; `AF.ui.placeAt(x, z)` names a place) · 74 map (`map.overlays`, `map.miniOverlays`) ·
@@ -88,7 +98,8 @@ Read `PERF.md` before any change: it is the performance contract (locked items, 
   `CB.lend/unlend/has`, `'gunshot'` events, engaged peds + goon AI, run-overs, police/wanted, autogyro, vehicle damage) · 78 jobs (jobs,
   counters, Body Works / Motor Exchange zones, carnival games, carousel, wardrobe, Westgate check-in) · 78-casino (`AF.casino`:
   slots, roulette, blackjack, craps, baccarat at the liner's tables) · 81 heist (`AF.heist`: "The Harbour Trust Job", a co-op
-  story mission from Vera at the Blue Heron — plane, island, mob ambush, jet skis, casino lift, night bank stealth, getaway).
+  story mission from Vera at the Blue Heron — plane, island, mob ambush, jet skis, casino lift, night bank stealth, getaway) ·
+  81-heist-cuts (staging + cameras of every cutscene; nothing in a scene may matter if it is skipped).
 - Co-op: 79 net (`AF.net`: lobby, WebRTC links, reliable `send/on`, binary `fast/onFast`) · 80 coop (`AF.coop`: snapshots,
   remote avatars / vehicles / peds, `passenger` mode, hit forwarding, tags, lobby UI).
 
@@ -168,7 +179,8 @@ Read `PERF.md` before any change: it is the performance contract (locked items, 
   with the lent Minigun (`minigun`; 80-coop `standSeat/standHook` hooks, a free all-round over-the-shoulder camera, `PL.seat.stand`); no police
   (`CB.noCops`); the car's hit points live with its driver's client (`chp`/`cdm`/`cph` ops, top HP bar), a wreck fails the job. Every
   client spawns the armoured car at the same spot (netKey-matched). The getaway's `jets` step lends the launchers and runs `CB.jetMission`
-  (`jk` op). In-session retries restore the clock, outfit, completed objectives, partial crew tasks and lent guns
+  (`jk` op). Every step is a checkpoint and must work from `restore(step)` alone: a reload offers it again (`AF.heist.saved()/resume()`,
+  `AF.save.heist`), so state a later step needs is rebuilt there, never only by playing the step before. In-session retries restore the clock, outfit, completed objectives, partial crew tasks and lent guns
   (`H.cpGuns`, `CB.snapLent/relend`). Use the attempt-scoped `later`, `current` and `play` helpers for callbacks that must
   not outlive a failed, skipped or abandoned attempt. On disconnect, free the departed slot's tasks and claims; a guest
   continuing solo remaps its own progress to slot 0 (`end` supplies the previous slot). A spare officer can cover a lost role.
@@ -200,14 +212,20 @@ Read `PERF.md` before any change: it is the performance contract (locked items, 
   one with `seatno {h, s, alt}` (another free seat, or -1 = full → out).
 
 ## Rules of thumb
-- Settings live in `localStorage['portSolace.*']` (gfx, fps, resH, lod, shadows, bright2, stars, view, sound; game state in `save`).
+- Settings live in `localStorage['portSolace.*']` (`quality` = the one graphics choice; gfx, fps, resH, lod, shadows, bright3 are developer
+  overrides; stars, view, sound; game state in `save`).
   Tiers (`TIER`, 03): `low` / Laptop (`high` + `AF.GFX.lite`) / `high` Balanced / `ultra` High.
+- `AF.mat.patchVoxel(mat, key)` returns the material to use. No three.js lights reach voxel surfaces: lamps go through `AF.addLight` (their
+  position / intensity may change every frame). A scene child that never moves sets `userData.afStatic = true` (cached shadow maps).
 - Title avatar turntable uses the main renderer (viewport + scissor); never add a second WebGLRenderer.
 - Pointer lock persists across modes; Escape releases + pauses and never exits vehicles (E/F do).
 - Streaming + boot preload are off in `?test/?shot/?near/?nostream`; harnesses measuring play wait for `__af.preloaded`.
+- A lost WebGL context (iOS) reloads the page and puts the player back (`AF.comeBack`, 03-render).
 - No shader program may link during play (PERF.md §3b): graphics changes that swap programs go through `AF.stream.regfx(apply)`,
-  late objects through `AF.stream.compileAhead(obj)` (both light-pool variants) while hidden. `tools/hitch-probe.js` +
+  late objects through `AF.stream.compileAhead(obj)` while hidden. `tools/hitch-probe.js` +
   `tools/play-scenario.js` list every runtime link with its stack, and every long frame with its cause.
+- Interiors are lit as rooms: buildings by their `AF.buildings` box, anything else (ship, depot, tunnels) pushes a function to `AF.rooms`
+  (`(x, y, z) → [x0, y0, z0, x1, y1, z1, level] | null`, 60-atmos); lamps that burn all day set `night: false`.
 - World matrices update once per frame for visible subtrees only (03 `updWorld`); a hidden object whose `matrixWorld` is read
   sets `userData.liveMatrix = true` (or call `updateWorldMatrix` yourself).
 - One module script only (the original export ran the game twice).

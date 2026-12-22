@@ -7,10 +7,9 @@ try {
   const T = AF.time, W = AF.W;
   const V3 = THREE.Vector3;
   const clamp = AF.clamp, lerp = AF.lerp, smooth = AF.smooth;
-  // player brightness (exposure multiplier, saved per browser). Default = the slider's maximum (owner request, Oct 2026); the key
-  // was bumped to '.bright2' so earlier saved values don't hide the new default. ?shot / ?test keep 1.0 for comparable captures.
-  AF.brightness = (() => { try { const v = parseFloat(localStorage.getItem('portSolace.bright2')); if (v >= 0.6 && v <= 2) return v; } catch (e) { /* storage blocked */ } return AF.SHOT || AF.TEST ? 1.0 : 2.0; })();
-  AF.setBrightness = (v) => { AF.brightness = clamp(+v || 1, 0.6, 2); try { localStorage.setItem('portSolace.bright2', String(AF.brightness)); } catch (e) { /* storage blocked */ } };
+  // player brightness (exposure multiplier, saved per browser as portSolace.bright3)
+  AF.brightness = (() => { try { const v = parseFloat(localStorage.getItem('portSolace.bright3')); if (v >= 0.6 && v <= 1.6) return v; } catch (e) { /* storage blocked */ } return 1.0; })();
+  AF.setBrightness = (v) => { AF.brightness = clamp(+v || 1, 0.6, 1.6); try { localStorage.setItem('portSolace.bright3', String(AF.brightness)); } catch (e) { /* storage blocked */ } };
   // boot at night: the lit city, neon and light pools are the best first look
   AF.time.set({ hours: AF.Q.has('hour') ? +AF.Q.get('hour') : 20.6, speed: AF.Q.has('speed') ? +AF.Q.get('speed') : T.speed }, true);
   // v2 dusk pacing: minute one runs a little fast (17.7 -> ~18.05: the sunset band deepens, lamps and the first windows come on),
@@ -96,7 +95,7 @@ try {
     // what the dome shows in direction d (y = d.y), and what the far fog and the rim of the world melt into
     vec3 afSkyCol(vec3 d, float y) { return y >= 0.0 ? afSkyUp(d, y) : afFarSea(d); }
   `;
-  SK.GLSL = AF_SKY_GLSL;
+  SK.GLSL = AF_SKY_GLSL; Object.assign(AF.mat.uniforms, FU);   // the voxel shader has its own copy of the fog (02-shade)
   {
     const C = THREE.ShaderChunk;
     C.fog_pars_vertex = `#ifdef USE_FOG
@@ -193,12 +192,12 @@ try {
   const SUNC = ramp([[-0.03, 0xff5a28, 0], [0.02, 0xff7a3c, 0.7], [0.08, 0xff9a52, 1.8], [0.2, 0xffb266, 2.5], [0.4, 0xffc88a, 2.8], [0.55, 0xffe2bc, 2.9], [0.75, 0xffeed8, 2.95]]);
   const HEMI_SKY = ramp([[-0.3, 0x4a60a0, 0.62], [-0.05, 0x6a6a9a, 0.62], [0.05, 0xd8a890, 0.78], [0.2, 0xc8d8f0, 0.92], [0.6, 0xd2e4ff, 0.98]]);
   const HEMI_GND = ramp([[-0.3, 0x1c1a24], [0.0, 0x4a3a34], [0.2, 0x6b5a3e], [0.6, 0x74613f]]);
-  const tmpC = new THREE.Color(), tmpC2 = new THREE.Color();
+  const tmpC = new THREE.Color(), tmpC2 = new THREE.Color(), tmpC3 = new THREE.Color(), tmpQ = new V3();
   const GOLD_SUN = lin(0xffb468), GOLD_HOR = lin(0xf0d2a4), GOLD_HEMI = lin(0xf2d8b4);
   // R2 painterly-physical sky ramps (s = sin(sun elevation)); k = azimuth sharpness / glow strength
-  const Z2 = ramp([[-0.4, 0x02040c], [-0.2, 0x050a1e], [-0.1, 0x0f1a44], [-0.03, 0x22336e], [0.02, 0x34508f], [0.08, 0x3a64aa], [0.2, 0x3a70c0], [0.45, 0x3572c8], [0.8, 0x2c66c0]]);
-  const HA = ramp([[-0.4, 0x0c1428], [-0.2, 0x151e3c], [-0.1, 0x2c2e58], [-0.04, 0x55497a], [0.0, 0x9a7690], [0.04, 0xc8988a], [0.1, 0xe0b890], [0.2, 0xe2c6a2], [0.4, 0xdccbb2], [0.6, 0xc8d2d6], [0.8, 0xb4cae0]]);
-  const HS = ramp([[-0.4, 0x0e1630, 1.5], [-0.2, 0x1e2244, 1.5], [-0.1, 0x5a3e66, 1.6], [-0.04, 0xa8586a, 2.0], [0.0, 0xf07a4a, 2.6], [0.04, 0xffa050, 2.8], [0.1, 0xffbe78, 2.6], [0.2, 0xf8d6a8, 2.2], [0.4, 0xeadcc6, 1.8], [0.8, 0xd6e0e6, 1.4]]);
+  const Z2 = ramp([[-0.4, 0x02040c], [-0.2, 0x050a1e], [-0.1, 0x0f1a44], [-0.03, 0x22336e], [0.02, 0x34508f], [0.08, 0x3a64aa], [0.2, 0x336ec4], [0.42, 0x2a6cd0], [0.8, 0x2464c8]]);
+  const HA = ramp([[-0.4, 0x0c1428], [-0.2, 0x151e3c], [-0.1, 0x2c2e58], [-0.04, 0x55497a], [0.0, 0x9a7690], [0.04, 0xc8988a], [0.1, 0xe0b890], [0.2, 0xdccbb4], [0.34, 0xc6d6e2], [0.55, 0xb4d2ea], [0.8, 0xa8ccee]]);
+  const HS = ramp([[-0.4, 0x0e1630, 1.5], [-0.2, 0x1e2244, 1.5], [-0.1, 0x5a3e66, 1.6], [-0.04, 0xa8586a, 2.0], [0.0, 0xf07a4a, 2.6], [0.04, 0xffa050, 2.8], [0.1, 0xffbe78, 2.6], [0.2, 0xf6dab2, 2.2], [0.36, 0xe4e4da, 1.8], [0.6, 0xd2e4f0, 1.5], [0.8, 0xcce2f2, 1.4]]);
   const GL2 = ramp([[-0.1, 0x401830, 0], [-0.03, 0xc04a30, 0.5], [0.0, 0xff6a28, 1.1], [0.05, 0xff8c3a, 1.25], [0.12, 0xffa850, 1.05], [0.25, 0xffc890, 0.75], [0.5, 0xffe6c8, 0.5], [0.8, 0xfff2e0, 0.4]]);
   const FOGD = [[-0.4, 0.00038], [-0.1, 0.00038], [0.0, 0.00045], [0.08, 0.00039], [0.2, 0.0003], [0.5, 0.00024], [0.8, 0.00023]];   // a touch more distance haze so far LOD melts into the air
   const sampleNum = (R, s) => { if (s <= R[0][0]) return R[0][1]; for (let i = 1; i < R.length; i++) if (s <= R[i][0]) { const a = R[i - 1], b = R[i]; return lerp(a[1], b[1], (s - a[0]) / (b[0] - a[0])); } return R[R.length - 1][1]; };
@@ -300,6 +299,26 @@ try {
       amb.intensity = lerp(ak, ak * lerp(0.62, 0.38, n) + 0.03, ind);
       if (ind > 0) amb.color.lerp(INDOOR_AMB, ind);
     }
+    // ---- 02-shade: sun and the 6-axis ambient (divided by pi). Sides take the sky's own colour in their direction plus light bounced off
+    // sunlit ground; the undersides only the bounce. Independent of where the camera is: rooms have their own level (uAmbIn).
+    if (AF.mat && AF.mat.uniforms) {
+      const U = AF.mat.uniforms, ip = 1 / Math.PI, day = 1 - n, q = tmpQ;
+      U.uSunC.value.copy(sun.color).multiplyScalar(sun.intensity * ip * 1.18);
+      const hk = sampleRamp(HEMI_SKY, s, tmpC3), sr = tmpC3.r * hk, sg = tmpC3.g * hk, sb = tmpC3.b * hk, lumS = sr * 0.2126 + sg * 0.7152 + sb * 0.0722;
+      const ar = lerp(0.17, 0.085, n), ag = lerp(0.165, 0.105, n), ab = lerp(0.16, 0.19, n), b0 = Math.max(0, s > -0.035 ? s : 0) * sun.intensity * 0.17;
+      const br = sun.color.r * b0 * 0.95 + sr * 0.16 + 0.05 * n, bg = sun.color.g * b0 * 0.86 + sg * 0.16 + 0.03 * n, bb = sun.color.b * b0 * 0.72 + sb * 0.15 + 0.016 * n;
+      U.uAmb.value[2].set((sr * 1.06 + ar) * ip, (sg * 1.06 + ag) * ip, (sb * 1.08 + ab) * ip);
+      U.uAmb.value[3].set((br * 1.5 + ar * 0.6) * ip, (bg * 1.5 + ag * 0.6) * ip, (bb * 1.5 + ab * 0.6) * ip);
+      for (let i = 0; i < 4; i++) {
+        const ax = i < 2 ? (i ? -1 : 1) : 0, az = i < 2 ? 0 : i === 2 ? 1 : -1; q.set(ax, 0.3, az).normalize(); SK.skyAt(q, tmpC2);
+        const lh = tmpC2.r * 0.2126 + tmpC2.g * 0.7152 + tmpC2.b * 0.0722, k = 0.5 * Math.min(2.2, 0.55 + 0.45 * lumS / Math.max(lh, 0.02));
+        U.uAmb.value[i < 2 ? i : i + 2].set((sr * 0.34 + tmpC2.r * k * 0.8 + br + ar) * ip, (sg * 0.34 + tmpC2.g * k * 0.8 + bg + ag) * ip, (sb * 0.34 + tmpC2.b * k * 0.8 + bb + ab) * ip);
+      }
+      U.uAmbIn.value.set(lerp(0.235, 0.19, n) + 0.05 * day * sr, lerp(0.21, 0.145, n) + 0.05 * day * sg, lerp(0.18, 0.1, n) + 0.05 * day * sb);
+      if (A.roomK !== 1) U.uAmbIn.value.multiplyScalar(lerp(1, A.roomK, ind));
+      const B = A.indoorBox; U.uIndoor.value.set(B ? ind : 0, B ? B[1] - 0.5 : 0, B ? B[4] : 0, 0); if (B) U.uIndoorBox.value.set(B[0], B[2], B[3], B[5]);
+      if (AF.skyMaps) AF.skyMaps.ground.setRGB(U.uAmb.value[2].x * 0.3 + sun.color.r * b0 * 0.35, U.uAmb.value[2].y * 0.29 + sun.color.g * b0 * 0.33, U.uAmb.value[2].z * 0.27 + sun.color.b * b0 * 0.3);
+    }
     // ---- R2 sky + atmospheric fog uniforms
     {
       const pmk = pm;
@@ -342,7 +361,7 @@ try {
       AF.mat.uniforms.uNight.value = A.cityLights;
       AF.mat.uniforms.uEmitBoost.value = lerp(1.0, 0.85, ind);
     }
-    if (AF.renderer) AF.renderer.toneMappingExposure = lerp(lerp(1.0, 1.45, n), 1.0, ind) * AF.brightness;
+    if (AF.renderer) AF.renderer.toneMappingExposure = lerp(lerp(2.0, 2.3, n), 2.0, ind) * AF.brightness;
   };
 
   // ------------------------------------------------------------ sky dome
@@ -524,20 +543,20 @@ try {
   // ------------------------------------------------------------ voxel clouds
   function makeCloudModel(seed) {
     const r = AF.rng(seed * 131 + 7);
-    const w = 40, h = 11, d = 26;
+    const w = 40, h = 15, d = 26;
     const m = new AF.Model(w, h, d);
-    const top = AF.col(0xfdfcf8, { jitter: 0.12, edge: 0.3 }), mid = AF.col(0xeef0f3, { jitter: 0.15, edge: 0.3 });
-    const low = AF.col(0xcfd5de, { jitter: 0.2, edge: 0.3 }), base = AF.col(0xb4bcc8, { jitter: 0.2, edge: 0.3 });
+    const top = AF.col(0xfdfcf8, { smooth: true, jitter: 0 }), mid = AF.col(0xf2f4f7, { smooth: true, jitter: 0 });
+    const low = AF.col(0xdde2ea, { smooth: true, jitter: 0 }), base = AF.col(0xc6cdd8, { smooth: true, jitter: 0 });
     const blobs = [];
     const nb = 7 + Math.floor(r() * 6);
     for (let i = 0; i < nb; i++) {
       const cx = 8 + r() * (w - 16), cz = 7 + r() * (d - 14);
       const dc = 1 - Math.min(1, Math.hypot((cx - w / 2) / (w / 2), (cz - d / 2) / (d / 2)));
-      blobs.push({ cx, cz, cy: 0.5 + r() * 1.5 + dc * 2.0, rad: 3.8 + r() * 3 + dc * 4 });
+      blobs.push({ cx, cz, cy: 0.5 + r() * 2 + dc * 4.0, rad: 3.8 + r() * 3 + dc * 4 });
     }
     for (let x = 0; x < w; x++) for (let y = 0; y < h; y++) for (let z = 0; z < d; z++) {
       let inside = false;
-      for (const b of blobs) { const dx = x + 0.5 - b.cx, dy = (y + 0.5 - b.cy) * 1.7, dz = z + 0.5 - b.cz; if (dx * dx + dy * dy + dz * dz < b.rad * b.rad) { inside = true; break; } }
+      for (const b of blobs) { const dx = x + 0.5 - b.cx, dy = (y + 0.5 - b.cy) * 1.35, dz = z + 0.5 - b.cz; if (dx * dx + dy * dy + dz * dz < b.rad * b.rad) { inside = true; break; } }
       if (!inside) continue;
       m.set(x, y, z, y === 0 ? base : y === 1 ? low : y < 4 ? mid : top);
     }
@@ -571,8 +590,7 @@ try {
   A.cloudU = CLOUDU;
   const CLOUD_CODE = `
     {
-      vec3 cwn = normalize(normal * mat3(viewMatrix));
-      vec3 cwv = normalize(vViewPosition * mat3(viewMatrix));
+      vec3 cwn = afG, cwv = afV;
       float ctone = clamp(dot(diffuseColor.rgb, vec3(0.3333)), 0.0, 1.0);
       float cndl = dot(cwn, uCSunDir);
       float cwrap = clamp(cndl * 0.55 + 0.45, 0.0, 1.0);
@@ -644,16 +662,10 @@ try {
       }
     }
 
-    // ---- point-light pool: the count only changes with the graphics tier (Low 4 · Balanced 6 · High 12), so shaders rarely recompile
-    {
-      A.pool = [];
-      A.setLights = (n) => {
-        n = Math.max(0, Math.min(12, n | 0));
-        while (A.pool.length < n) { const pl = new THREE.PointLight(0xffc67a, 0, 12, 2); pl.castShadow = false; pl.position.set(0, -500, 0); pl.userData.src = null; S.add(pl); A.pool.push(pl); }
-        while (A.pool.length > n) { const pl = A.pool.pop(); S.remove(pl); pl.dispose && pl.dispose(); }
-      };
-      A.setLights(AF.gfx && AF.gfx.tierCfg ? AF.gfx.tierCfg().lights : 12);
-    }
+    // ---- lamps lit per pixel (02-shade uPL): the nearest indoor fixtures and moving lights. Street lamps, signs and shop fronts are in the
+    // lamp grid (03-skymaps), so no three.js PointLight exists and the shaders never change with the time of day
+    A.pool = []; A.setLights = (n) => { n = Math.max(0, Math.min(4, n | 0)); while (A.pool.length < n) A.pool.push({ userData: { src: null }, position: new V3(), distance: 0, intensity: 0 }); A.pool.length = n; };
+    A.setLights(AF.gfx.tierCfg().lights);
 
     // ---- water
     {
@@ -793,6 +805,9 @@ try {
   let frameN = 0;
   // interior detection: inside a registered building box with a roof overhead, or boxed in by solid voxels
   const solidVox = (x, y, z) => { const c = W.getM(x, y, z); return c && AF.PAL.solid[c] && AF.PAL.opaque[c]; };
+  // rooms that are not city voxels (the liner, the desert depot, the smugglers' tunnels): fn(x, y, z) -> [x0, y0, z0, x1, y1, z1, level] | null, pushed to AF.rooms
+  A.roomK = 1;
+  A.roomAt = (x, y, z) => { for (const f of AF.rooms || []) { const b = f(x, y, z); if (b) return b; } return null; };
   A.probeIndoor = (x, y, z) => {
     let roof = false;
     for (let yy = y + 0.6; yy < y + 14; yy += 0.5) if (solidVox(x, yy, z)) { roof = true; break; }
@@ -813,11 +828,12 @@ try {
     const n = T.night, ind = A.indoor;
     const nightK = smooth(0.25, 0.75, n);
     let cnt = 0;
-    const L = AF.lights;
+    const L = AF.lights, grid = AF.lampGrid && AF.lampGrid.kinds;
     const cx = camP.x, cy = camP.y, cz = camP.z, cam = AF.camera;
     lPM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); lFr.setFromProjectionMatrix(lPM);
     for (let i = 0; i < L.length; i++) {
       const l = L[i];
+      if (l.enabled === false || (grid && l.night !== false && grid.has(l.kind))) continue;   // lamps that burn day and night (tunnels) stay per pixel
       const interior = l.kind === 'interior';
       let k = interior ? Math.max(nightK, ind) : nightK;
       if (l.night === false && !interior) k = 1;
@@ -833,22 +849,13 @@ try {
       while (j > 0 && selD[j - 1] > d2) { selD[j] = selD[j - 1]; selL[j] = selL[j - 1]; selK[j] = selK[j - 1]; j--; }
       selD[j] = d2; selL[j] = l; selK[j] = k;
     }
-    const NP = A.pool.length;
-    const far = cnt > NP ? Math.sqrt(selD[NP]) : 200;
-    // no lit fixture nearby (daylight outdoors): hide the whole pool so the world shader skips every point light. All-or-nothing
-    // keeps it to two shader variants (both compiled at boot).
-    const anyOn = cnt > 0;
-    for (let i = 0; i < NP; i++) if (A.pool[i].visible !== anyOn) A.pool[i].visible = anyOn;
-    for (let i = 0; i < NP; i++) {
-      const pl = A.pool[i];
-      if (i >= cnt) { pl.intensity = 0; pl.userData.src = null; continue; }
-      const l = selL[i], d = Math.sqrt(selD[i]);
-      if (pl.userData.src !== l) { pl.position.set(l.x, l.y, l.z); pl.color.set(l.color); pl.distance = (l.range ?? 10) * 1.6; pl.decay = 1.7; pl.userData.src = l; }
-      const boost = l.kind === 'interior' ? lerp(0.6, 0.62 + 0.18 * n, ind) : 1;   // indoor fill is cut, so fixtures carry the room
-      // fade lights near the edge of the pool so re-assignment never pops
-      const edge = clamp((far - d) / 6, 0, 1);
-      pl.intensity = (l.intensity ?? 1) * 17 * selK[i] * boost * (0.35 + 0.65 * edge);
+    const NP = A.pool.length, far = cnt > NP ? Math.sqrt(selD[NP]) : 200, U = AF.mat.uniforms, PLp = U.uPL.value, PLc = U.uPLC.value; let m = 0;
+    for (let i = 0; i < NP && i < cnt; i++) {
+      const l = selL[i], boost = l.kind === 'interior' ? lerp(0.75, 1, ind) : 1.1, edge = clamp((far - Math.sqrt(selD[i])) / 6, 0, 1);   // fades at the edge of the pool: re-assignment never pops
+      const k = (l.intensity ?? 1) * 1.75 * selK[i] * boost * edge; if (k < 0.004) continue;
+      tmpC2.set(l.color); PLp[m].set(l.x, l.y, l.z, (l.range ?? 10) * 1.35); PLc[m].set(tmpC2.r * k, tmpC2.g * k, tmpC2.b * k); A.pool[m].userData.src = l; m++;
     }
+    U.uPLN.value = m; for (let i = m; i < NP; i++) A.pool[i].userData.src = null;
     for (let i = 0; i < KP; i++) selL[i] = null;
   }
 
@@ -1008,7 +1015,7 @@ try {
     frameN++;
     const cam = AF.camera; camP.copy(cam.position);
     // interior probe
-    if (frameN % 6 === 1) A.indoorTarget = A.probeIndoor(camP.x, camP.y, camP.z);
+    if (frameN % 6 === 1) { const q = A.roomAt(camP.x, camP.y, camP.z); A.indoorTarget = q ? 1 : A.probeIndoor(camP.x, camP.y, camP.z); if (A.indoorTarget) { const b = q ? null : AF.buildingAt(camP.x, camP.y, camP.z); A.indoorBox = q || (b ? b.box : null); A.roomK = q ? q[6] || 1 : 1; } }
     const rate = dt > 0 ? 1 - Math.exp(-dt * 3.0) : 0;
     A.indoor += (A.indoorTarget - A.indoor) * (AF.SHOT && dt > 0 ? Math.max(rate, 0.5) : rate);
     if (Math.abs(A.indoor - A.indoorTarget) < 0.002) A.indoor = A.indoorTarget;
@@ -1032,12 +1039,13 @@ try {
       CLOUDU.uCBot.value.setRGB(H.x * 0.5 + Z.x * 0.3, H.y * 0.5 + Z.y * 0.3, H.z * 0.5 + Z.z * 0.3).multiplyScalar(0.62).lerp(tmpC2.setRGB(Sx.x, Sx.y * 0.7, Sx.z * 0.8), 0.45 * sset);
     }
     if (A.cloudMat && A.cloudMat !== AF.mat.voxel) {
-      const e = A.cloudMat.emissive, dayL = smooth(-0.1, 0.3, sunVec.y);
+      const e = A.cloudMat.emissive || tmpC3, dayL = smooth(-0.1, 0.3, sunVec.y);
       e.setRGB(0.1, 0.1, 0.11).multiplyScalar(dayL).add(tmpC2.copy(SU.uGlow.value).multiplyScalar(0.32 * SU.uSunset.value)).add(tmpC2.copy(SU.uZen.value).multiplyScalar(0.25 * T.night));
     }
     // clouds drift east, wrap around the town
     if (A.clouds) for (const c of A.clouds) { c.position.x += c.userData.v * dt; if (c.position.x > 1000) c.position.x -= 2000; }
     if (frameN % 3 === 1 || AF.SHOT) updatePool();
+    else for (let i = 0; i < A.pool.length; i++) { const l = A.pool[i].userData.src; if (l) { const q = AF.mat.uniforms.uPL.value[i]; q.x = l.x; q.y = l.y; q.z = l.z; } }   // moving lamps (torches, the tram)
     updateLeaves(t); updateSmoke(dt, t); if (AF.PLAN.falls.x > -900) updateMist(dt, t); if (A.mist) A.mist.visible = AF.PLAN.falls.x > -900; updateDust(dt, t); if (A.fireflies) A.fireflies.visible = false;
   });
 
@@ -1052,7 +1060,7 @@ try {
   });
   AF.test('atmos: point light pool <= 12', () => {
     let n = 0; AF.scene.traverse((o) => { if (o.isPointLight) n++; });
-    return { ok: n <= 12 && A.pool && A.pool.length === n, info: 'point lights in scene ' + n + ', registered lights ' + AF.lights.length };
+    return { ok: n === 0 && A.pool.length <= 4 && AF.mat.uniforms.uPL.value.length === 4, info: 'three.js point lights ' + n + ', per-pixel lamps ' + A.pool.length + ', registered lights ' + AF.lights.length };
   });
   AF.test('atmos: sun rises east, sets west, south at noon', () => {
     const m = A.sunAt(9), e = A.sunAt(12.25), w = A.sunAt(16.5), nn = A.sunAt(0);

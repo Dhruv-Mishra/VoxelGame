@@ -21,9 +21,11 @@ let code = toc + parts.map((f) => fs.readFileSync(path.join(dir, f), 'utf8').rep
 code = code.replace("'%%BUILD_HASH%%'", JSON.stringify(crypto.createHash('sha1').update(code).digest('hex').slice(0, 12)));
 // --min (deploys): esbuild strips comments/whitespace and simplifies syntax; identifiers keep their names because worker sources are
 // rebuilt from Function.toString() and must still match the constants they name
-if (process.argv.includes('--min')) code = execFileSync('npx', ['--yes', 'esbuild', '--minify-whitespace', '--minify-syntax', '--format=esm', '--target=es2022', '--loader=js', '--log-level=warning'], { input: code, maxBuffer: 64 << 20, shell: true }).toString();
-code = code.replace(/<\/script/gi, '<\\/script');
-const html = fs.readFileSync(path.join(root, 'shell.html'), 'utf8').replace(/\r\n/g, '\n').replace('/*@@PARTS@@*/', () => code);
+if (process.argv.includes('--min')) code = execFileSync(process.execPath, [path.join(root, 'node_modules', 'esbuild', 'bin', 'esbuild'), '--minify-whitespace', '--minify-syntax', '--format=esm', '--target=es2022', '--loader=js', '--log-level=warning'], { input: code, maxBuffer: 64 << 20 }).toString();
+const vendor = path.join(root, 'assets', 'vendor'), three = fs.existsSync(vendor) && fs.readdirSync(vendor).find((f) => /^three-.*\.js$/.test(f));
+if (!three) { console.error('assets/vendor/three-*.js is missing: npm install && node tools/vendor.mjs'); process.exit(1); }
+code = code.replaceAll('%%THREE%%', three).replace(/<\/script/gi, '<\\/script');
+const html = fs.readFileSync(path.join(root, 'shell.html'), 'utf8').replace(/\r\n/g, '\n').replaceAll('%%THREE%%', three).replace('/*@@PARTS@@*/', () => code);
 const outArg = process.argv.find((a) => a.startsWith('--out='));
 const out = path.join(root, outArg ? path.basename(outArg.slice(6)) : 'output.html');
 fs.writeFileSync(out, html);

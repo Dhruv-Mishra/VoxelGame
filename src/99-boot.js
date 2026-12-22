@@ -36,6 +36,12 @@ AF.loader = (f, msg) => {
   if (!AF.TEST) { try { await AF.stream.preload((f, msg) => AF.loader(0.85 + 0.15 * f, msg)); } catch (e) { console.error('[af] preload threw:', e); AF.errors.push({ part: 'preload', msg: String(e && e.stack || e) }); } }
   AF.preloaded = true; AF.emit('preloaded');
   if (!AF.TEST && AF.stream.drainFirstDraws) { try { await AF.stream.drainFirstDraws(); } catch (e) { console.error('[af] first draws threw:', e); } }
+  // back from a graphics reset (03-render comeBack): straight into the game, where the player stood
+  const back = !AF.TEST && !AF.SHOT && AF.comeBack.take();
+  if (back && AF.ui && AF.ui.go) try {
+    AF.ui.go(back.who || undefined); if (AF.time.set) AF.time.set({ hours: back.hours });
+    await AF.stream.travel({ label: 'where you left off', go: () => AF.setMode('walk', { x: back.x, y: back.y, z: back.z, yaw: back.yaw, snap: true }) });
+  } catch (e) { console.error('[af] come back threw:', e); }
   const ld = document.getElementById('loader'); if (ld) ld.classList.add('done');
   if (AF.TEST) {
     AF.step(3);

@@ -2,12 +2,13 @@
 try {
 // ===== 76-game: the gameplay core shared by 77-combat + 78-jobs  (OWNER: game) =====
 // AF.G       every tuning number of the gameplay layer (economy, health, damage, wanted, forget policy) — balance here only
-// AF.save    the ONLY hard-persisted gameplay state: money, guns + ammo, outfits owned, a look per friend (localStorage)
+// AF.save    the ONLY hard-persisted gameplay state: money, guns + ammo, outfits owned, a look per friend, the heist's checkpoint
+//            (localStorage, versioned: tidy() repairs or drops what doesn't belong; writes are debounced and flushed when the page hides)
 // AF.money   add(n) / spend(n, what) -> bool          AF.health  hurt(n, src) / heal(n) / kill(src); 0 hp -> 'dead' mode -> wake at home
-// AF.shop    open({ title, sub, tabs?, items(tab) -> [{ name, desc, price, tag, sw, off, act() }] }) — every counter + wardrobe
+// AF.shop    open({ title, sub, tabs? ['name' | { name, icon }], items(tab) -> [{ name, desc, price, tag, sw, off, act() }] }) — every counter + wardrobe
 // AF.fx      pooled particles, 2 draws (additive glow + dithered opaque smoke), nothing per frame while empty:
 //            burst(kind, x, y, z, n, o) kinds flash|fire|spark|smoke|steam|dust|hit|glow, line(x0..z1) for tracers
-// AF.sfx     synthesised one-shots + a siren (WebAudio, no files)     AF.hud  panel under the minimap, job line, crosshair, meter
+// AF.sfx     synthesised one-shots + a siren (WebAudio, no files)     AF.hud  health ring, cash, stars, meter
 // Forget policy: runtime cars (taken from the kerb, police, wrecks) are dropped G.forgetS s after the player is G.forgetD away;
 // engaged peds calm down past G.pedForgetD (77). AF.forget sweeps whatever a player touched and left for G.staleS (cars, wrecks,
 // planes, jet skis, rowing boats) back home or away. Only AF.save survives a reload.
@@ -19,13 +20,13 @@ try {
     fallSafe: 13, fallK: 6,                       // landing faster than 13 m/s (a ~4 m drop) costs 6 hp per extra m/s
     carHitMin: 4, carHitK: 5,                     // a car hitting you on foot: (v - 4) * 5 hp
     crashMin: 9, crashK: 3,                       // a hard crash hurts the driver too
-    deathFee: 0.1, deathFeeMax: 400, respawnS: 5,
+    deathFee: 0.1, deathFeeMax: 400, respawnS: 5, missionRespawnS: 3,
     vehHp: 100, vehDmgMin: 3, vehDmgK: 3.2, vehSmoke: 45, vehBurnS: 7, boomR: 8, boomDmg: 95,
-    forgetD: 220, forgetS: 40, wreckS: 60,
+    forgetD: 220, forgetS: 40, wreckS: 60, tempMax: 24,   // at most tempMax runtime cars: past that the farthest unseen one goes at once
     // stale sweep (AF.forget): anything a player touched and left returns home / is dropped staleS s after the last touch, checked
     // every staleEvery s, never within staleNearD m of the camera (its spot or its home) so nothing pops in view
     staleS: 300, staleEvery: 5, staleNearD: 60,
-    pedHp: 30, copHp: 60, engagedMax: 12, pedForgetD: 85, panicR: 26,
+    pedHp: 30, copHp: 60, engagedMax: 12, pedForgetD: 70, pedCalmD: 32, panicR: 26,
     // gunplay (77): headshot multiplier, stance spread multipliers, recoil recovery; silenced shots only panic / report within these
     headK: 2.5, aimSpreadK: 0.28, crouchSpreadK: 0.5, moveSpreadK: 0.7, sprintSpreadK: 1.8, airSpreadK: 2.2, adsKickK: 0.5,
     silencedPanicR: 7, witnessR: 22, copWitnessR: 45,
@@ -50,83 +51,92 @@ try {
   };
 
   // ---------------------------------------------------------------- AF.save
-  const KEY = 'portSolace.save';
-  const S = AF.save = Object.assign({ money: G.money0, guns: {}, ammo: {}, wear: [], looks: {} }, (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } })());
-  let saveT = 0;
-  AF.saveNow = () => { saveT = 0; try { localStorage.setItem(KEY, JSON.stringify(S)); return true; } catch (e) { AF.warnOnce('Game storage unavailable', e); return false; } };
-  AF.saveSoon = () => { saveT = 1.5; };
+  // versions: 1 (no v) = the first releases; 2 = v, heist checkpoint, only owned guns' ammo, no duplicates. Unknown keys are kept (other
+  // parts own them: pets, inv, zoo, custom); an unreadable save is set aside once (portSolace.save.bad) instead of being lost
+  const KEY = 'portSolace.save', VER = 2;
+  const rec = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {}), count = (v, max) => (Number.isFinite(v) ? Math.min(max, Math.max(0, Math.round(v))) : 0);
+  const tidy = AF.saveTidy = (q) => {
+    const o = rec(q), money = Number.isFinite(o.money) ? count(o.money, 1e9) : G.money0, guns = {}, ammo = {};
+    for (const k in rec(o.guns)) if (o.guns[k]) guns[k] = true;
+    for (const k in rec(o.ammo)) if (guns[k] && count(o.ammo[k], 99999)) ammo[k] = count(o.ammo[k], 99999);
+    const wear = Array.isArray(o.wear) ? [...new Set(o.wear.filter((w) => typeof w === 'string' && w.length < 40))].slice(0, 200) : [], looks = {};
+    for (const k in rec(o.looks)) if (o.looks[k] && typeof o.looks[k] === 'object') looks[k] = o.looks[k];
+    if (o.heist != null && typeof o.heist !== 'object') delete o.heist;
+    return Object.assign(o, { v: VER, money, guns, ammo, wear, looks });
+  };
+  let written = '';
+  const S = AF.save = tidy((() => {
+    let t = null; try { t = localStorage.getItem(KEY); return t ? JSON.parse(t) : {}; }
+    catch (e) { try { if (t) localStorage.setItem(KEY + '.bad', t); } catch (e2) { /* storage blocked */ } return {}; }
+  })());
+  // debounced 1.5 s, at the latest 6 s after the first change (a held trigger can't put it off for ever); unchanged saves aren't written
+  let saveT = 0, saveBy = 0;
+  AF.saveNow = () => { saveT = saveBy = 0; try { const t = JSON.stringify(S); if (t !== written) { localStorage.setItem(KEY, t); written = t; } return true; } catch (e) { AF.warnOnce('Game storage unavailable', e); return false; } };
+  AF.saveSoon = () => { saveT = 1.5; if (!(saveBy > 0)) saveBy = 6; };
+  const flush = () => { if (saveT > 0) AF.saveNow(); };
+  addEventListener('pagehide', flush); addEventListener('freeze', flush);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+  // once every part is up: guns and looks nobody knows any more
+  AF.on('ready', () => {
+    const GN = AF.combat && AF.combat.GUNS, B = AF.friends && AF.friends.byId;
+    if (GN) for (const k in S.guns) if (!Object.hasOwn(GN, k)) { delete S.guns[k]; delete S.ammo[k]; }
+    if (B) for (const k in S.looks) if (!Object.hasOwn(B, k)) delete S.looks[k];
+  });
 
   // ---------------------------------------------------------------- DOM helpers + styles
   const h = (tag, cls, html, parent) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; (parent || root).appendChild(e); return e; };
-  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const text = (el, v) => { v = String(v); if (el.textContent !== v) el.textContent = v; };
   const show = (el, on, d = 'block') => { const v = on ? d : 'none'; if (el.style.display !== v) el.style.display = v; };
   const cash = (n) => '$' + Math.round(n).toLocaleString('en-US');
   AF.cash = cash;
   const st = document.createElement('style');
   st.textContent = `
-  #ui #h-stat{display:flex;flex-direction:column;align-items:flex-end;gap:0;position:relative}
-  #ui #h-stat .m{font:700 26px/1.05 var(--font);color:#fff;font-variant-numeric:tabular-nums;letter-spacing:.4px}
-  #ui #h-stat .st{font-size:19px;letter-spacing:3px;line-height:1.1;color:rgba(255,255,255,.3);white-space:nowrap}
-  #ui #h-stat .st b{color:var(--gold);font-weight:400} #ui #h-stat .st.ev b{animation:gPulse .7s infinite} #ui #h-stat .st.none{display:none}
-  #ui #h-stat .gain{font:700 17px var(--font);white-space:nowrap;opacity:0;transform:translateY(-4px);transition:opacity .3s,transform .5s;pointer-events:none;height:0;overflow:visible}
-  #ui #h-stat .gain.on{opacity:1;transform:none;height:auto} #ui #h-stat .gain.neg{color:#ff8a7a} #ui #h-stat .gain.pos{color:#7ddc8a}
-  #ui #h-hp{height:7px;border-radius:2px;background:rgba(6,8,12,.72);box-shadow:0 0 0 1px rgba(0,0,0,.5);overflow:hidden}
-  #ui #h-hp i{display:block;height:100%;width:100%;background:linear-gradient(#86e293,#4cae5a);transition:width .25s}
-  #ui #h-hp.low i{background:#e2524a;animation:gPulse 1s infinite}
-  #ui #h-job{display:none!important}
-  #ui #h-cross{position:absolute;left:50%;top:50%;width:20px;height:20px;margin:-10px 0 0 -10px;border-radius:50%;border:1.5px solid rgba(255,255,255,.75);display:none;pointer-events:none;box-shadow:0 0 3px rgba(0,0,0,.6);transition:border-color .1s,transform .1s}
-  #ui #h-cross:after{content:'';position:absolute;left:50%;top:50%;width:3px;height:3px;margin:-1.5px;border-radius:50%;background:#fff}
-  #ui #h-cross.hit{border-color:#ff6a5a;transform:scale(1.25)}
+  /* status, top right: wanted stars and cash only while they matter */
+  #ui #h-stat{display:flex;flex-direction:column;align-items:flex-end;gap:6px} #ui #h-stat>div{padding:4px 14px;border-radius:18px;background:var(--glass)}
+  #ui #h-stat .m{display:flex;align-items:baseline;gap:10px;font-size:24px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;opacity:0;transition:opacity .35s} #ui #h-stat.cash .m{opacity:1} #ui #h-stat .gain{font-size:16px} #ui #h-stat .gain.pos{color:var(--ok)} #ui #h-stat .gain.neg{color:var(--bad)}
+  #ui #h-stat .st{display:flex;gap:3px;padding:6px 10px!important} #ui #h-stat .st.none{display:none} #ui #h-stat .st .i{width:22px;height:22px;color:rgba(244,247,248,.4);} #ui #h-stat .st .i.on{color:var(--accent);fill:currentColor} #ui #h-stat .st.ev .i.on{animation:gPulse .7s infinite}
+  #ui.touch #h-stat{min-height:44px;padding-right:56px;justify-content:center} #ui.touch #h-stat .m{font-size:20px} #ui.touch #h-stat .st .i{width:19px;height:19px}
+  /* health: the ring round the minimap; armour is a second, outer arc */
+  #ui #h-hp{position:absolute;inset:0;transform:rotate(-90deg)} #ui #h-hp circle{fill:none;stroke-width:3;stroke:rgba(244,247,248,.16)} #ui #h-hp .v{stroke:#dbe5eb;stroke-linecap:round;transition:stroke-dashoffset .25s,stroke .25s} #ui #h-hp.hurt .v{stroke:var(--accent)} #ui #h-hp.low .v{stroke:var(--bad);animation:gPulse 1s infinite} #ui #h-hp .a{stroke:var(--info);stroke-linecap:round} #ui #h-hp:not(.arm) .a{display:none}
+  #ui #h-cross{position:absolute;left:50%;top:50%;width:20px;height:20px;margin:-10px 0 0 -10px;border-radius:50%;border:1.5px solid rgba(255,255,255,.75);display:none;pointer-events:none}
   #ui #h-hurt{position:absolute;inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,rgba(0,0,0,0) 52%,rgba(170,16,16,.6) 100%);transition:opacity .35s}
-  #ui #h-dead{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:0;pointer-events:none;background:radial-gradient(ellipse at center,rgba(30,8,8,.15),rgba(30,0,0,.6));animation:uiIn .6s ease}
-  #ui #h-dead h1{margin:0;padding:14px 0 6px;width:100%;text-align:center;font:400 54px Limelight,Georgia,serif;color:#ff6a5a;letter-spacing:4px;text-shadow:0 2px 14px #000;background:linear-gradient(90deg,rgba(0,0,0,0),rgba(0,0,0,.6) 22%,rgba(0,0,0,.6) 78%,rgba(0,0,0,0))}
-  #ui #h-dead div{color:#e6e9eb;font-size:13px;letter-spacing:2px;text-transform:uppercase;padding:0 0 14px;width:100%;text-align:center;background:linear-gradient(90deg,rgba(0,0,0,0),rgba(0,0,0,.6) 22%,rgba(0,0,0,.6) 78%,rgba(0,0,0,0))}
-  #ui #h-meter{position:absolute;left:50%;bottom:24%;transform:translateX(-50%);width:min(340px,72vw);padding:10px 14px 12px;border-radius:4px;display:none;text-align:center;font-size:13px;background:var(--hud);box-shadow:0 4px 18px rgba(0,0,0,.35)}
-  #ui #h-meter small{display:block;color:var(--dim);font-size:11px;margin-top:2px}
-  #ui #h-meter .bar{position:relative;height:12px;border-radius:3px;background:rgba(255,255,255,.1);margin-top:9px;overflow:hidden}
-  #ui #h-meter .z{position:absolute;top:0;bottom:0;background:rgba(120,230,170,.5);border-radius:3px}
-  #ui #h-meter .n{position:absolute;top:0;bottom:0;width:4px;margin-left:-2px;border-radius:3px;background:#fff;box-shadow:0 0 6px #fff}
-  #ui #m-shop>.panel{width:min(480px,100%);display:flex;flex-direction:column}
-  #ui #m-shop h2{margin-bottom:6px} #ui #m-shop .sub{display:flex;justify-content:space-between;color:var(--dim);font-size:12px;margin-bottom:12px}
-  #ui #m-shop .sub b{color:#7ddc8a;font-weight:700;font-size:15px} #ui #m-shop .tabs{margin-bottom:10px;flex-wrap:wrap} #ui #m-shop .tabs:empty{display:none}
-  #ui #m-shop .items{display:grid;gap:4px;flex:0 1 auto;min-height:0;max-height:min(54vh,430px);overflow:auto;padding-right:2px}
-  @media (max-height:520px){#ui #m-shop>.panel{padding:12px 14px} #ui #m-shop h2{font-size:16px;margin-bottom:0} #ui #m-shop .sub{margin-bottom:8px} #ui #m-shop .tabs{margin-bottom:6px} #ui #m-shop .items{max-height:none} #ui #m-shop .it{padding:7px 10px} #ui #m-shop .stack{margin-top:8px}}
-  #ui #m-shop .it{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px;text-align:left;padding:9px 12px;border-radius:3px;background:rgba(255,255,255,.04);border-left:3px solid transparent;transition:background .15s,border-color .15s}
-  #ui #m-shop .it:hover:not([disabled]){background:rgba(255,255,255,.1);border-left-color:var(--gold)} #ui #m-shop .it[disabled]{opacity:.42;cursor:default}
-  #ui #m-shop .it i{width:14px;height:14px;border-radius:50%;border:1px solid rgba(255,255,255,.35)} #ui #m-shop .it i.no{visibility:hidden;width:0;margin-right:-10px}
-  #ui #m-shop .it small{display:block;color:var(--dim);font-size:11px;margin-top:1px}
-  #ui #m-shop .it em{font-style:normal;font-weight:700;color:#7ddc8a;white-space:nowrap} #ui #m-shop .it em.t{color:var(--dim);font-weight:500}
-  #ui.touch #h-stat .m{font-size:19px} #ui.touch #h-stat .st{font-size:14px}
-  #ui.touch #h-hp{height:5px}
-  #ui.photo #h-cross,#ui.photo #h-meter,#ui.mapping #h-cross,#ui.mapping #h-meter,#ui.cine #h-cross{display:none!important}
+  #ui #h-dead{position:absolute;inset:0;display:none;place-items:center;pointer-events:none;font-size:clamp(34px,6vw,64px);font-weight:750;letter-spacing:-.03em;text-shadow:var(--shade);background:radial-gradient(ellipse at center,rgba(30,8,8,.2),rgba(40,4,4,.72));animation:uiIn .6s ease}
+  #ui #h-meter{position:absolute;left:50%;bottom:24%;transform:translateX(-50%);width:min(340px,76vw);padding:14px 18px 18px;border-radius:var(--r2);display:none;text-align:center;font-weight:600;background:rgba(8,19,28,.86)}
+  #ui #h-meter small{display:block;color:var(--dim);font-size:13px;font-weight:500} #ui #h-meter .bar{position:relative;height:14px;border-radius:7px;background:var(--fill2);margin-top:10px;overflow:hidden} #ui #h-meter .z{position:absolute;top:0;bottom:0;background:var(--ok)} #ui #h-meter .n{position:absolute;left:-2px;top:0;bottom:0;width:100%} #ui #h-meter .n:before{content:'';position:absolute;left:0;top:0;bottom:0;width:4px;background:#fff}
+  /* every counter, the wardrobe, the garage */
+  #ui #m-shop>.panel{width:min(520px,100%)} #ui #m-shop .bal{display:flex;align-items:center;gap:7px;font-weight:700;font-variant-numeric:tabular-nums} #ui #m-shop .bal .i{width:20px;height:20px;color:var(--ok)}
+  #ui #m-shop .sub{flex:none;margin:-6px 22px 10px;font-size:14px;color:var(--dim)} #ui #m-shop .sub:empty{display:none} #ui #m-shop .tabs{flex:none;margin:0 16px 10px;overflow-x:auto} #ui #m-shop .tabs:empty{display:none} #ui #m-shop .tabs .i{margin:auto} #ui #m-shop .bd{padding:0 16px 16px}
+  #ui .it{display:flex;align-items:center;gap:14px;width:100%;min-height:60px;padding:8px 14px;border-radius:var(--r2);text-align:left} #ui .it:not([disabled]):active,#ui .it.sel{background:var(--fill)} #ui .it[disabled]{opacity:.45;cursor:default} #ui .it>.i{color:var(--accent)}
+  #ui .it span{flex:1;min-width:0;font-weight:600} #ui .it small{display:block;font-size:13px;font-weight:400;color:var(--dim);line-height:1.35} #ui .it em{flex:none;min-width:64px;padding:7px 14px;border-radius:17px;background:var(--fill);font-style:normal;font-size:14px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums} #ui .it:not([disabled]) em.p{background:var(--accent);color:var(--on-accent)} #ui .it em:empty{display:none}
+  #ui #m-shop .sws{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 6px 12px} #ui #m-shop .sws b{width:100%;font-size:14px} #ui #m-shop .sws button{width:44px;height:44px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(244,247,248,.18)}
+  @media(hover:hover){#ui .it:not([disabled]):hover{background:var(--fill)}}
+  #ui.photo #h-meter,#ui.mapping #h-meter{display:none!important}
   @keyframes gPulse{50%{opacity:.35}}`;
   document.head.appendChild(st);
 
-  // ---------------------------------------------------------------- HUD (GTA-style: cash + wanted stars top right, health under the minimap)
-  const right = document.getElementById('h-right'), mm = document.getElementById('h-mm');
-  const stat = h('div', 'hud', `<div class="m"></div><div class="st"></div><div class="gain"></div>`); stat.id = 'h-stat';
-  right.insertBefore(stat, right.firstChild);
-  const hpBar = h('div', '', '<i></i>', mm); hpBar.id = 'h-hp';
-  const hpFill = hpBar.firstChild, mEl = stat.querySelector('.m'), starEl = stat.querySelector('.st'), gainEl = stat.querySelector('.gain');
-  const job = h('div', 'panel hud', ''); job.id = 'h-job';
+  // ---------------------------------------------------------------- HUD: health round the minimap, stars + cash top right while they matter
+  const stat = h('div', '', `<div class="st none">${UI.icon('star').repeat(5)}</div><div class="m"><span class="gain"></span><span></span></div>`, UI.slots.status); stat.id = 'h-stat'; UI.slots.status.insertBefore(stat, UI.slots.status.firstChild);
+  const starEl = stat.firstChild, gainEl = stat.lastChild.firstChild, mEl = stat.lastChild.lastChild, stars = [...starEl.children], C1 = Math.PI * 2 * 48.5, C2 = Math.PI * 2 * 45;
+  UI.slots.ring.insertAdjacentHTML('beforeend', `<svg id="h-hp" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="48.5"/><circle class="v" cx="50" cy="50" r="48.5" stroke-dasharray="${C1.toFixed(1)}"/><circle class="a" cx="50" cy="50" r="45" stroke-dasharray="${C2.toFixed(1)}"/></svg>`);
+  const hpBar = UI.slots.ring.querySelector('#h-hp'), hpFill = hpBar.children[1], armFill = hpBar.children[2];
   const cross = h('div', '', ''); cross.id = 'h-cross';
   const hurtEl = h('div', '', ''); hurtEl.id = 'h-hurt';
-  const deadEl = h('div', '', '<h1>KNOCKED OUT</h1><div>The ambulance is on its way\u2026</div>'); deadEl.id = 'h-dead';
-  const meterEl = h('div', 'panel pe', '<div class="l"></div><small></small><div class="bar"><div class="z"></div><div class="n"></div></div>'); meterEl.id = 'h-meter';
-  let gainT = 0, hurtT = 0, crossHitT = 0;
+  const deadEl = h('div', '', 'Knocked out'); deadEl.id = 'h-dead';
+  const meterEl = h('div', 'pe', '<div class="l"></div><small></small><div class="bar"><div class="z"></div><div class="n"></div></div>'); meterEl.id = 'h-meter';
+  const needle = meterEl.querySelector('.n');
+  let gainT = 0, hurtT = 0;
   const HUD = AF.hud = {
     job: null,                  // { title, line, t } from 78-jobs
-    gain(n) { gainEl.textContent = (n > 0 ? '+' : '\u2212') + cash(Math.abs(n)); gainEl.className = 'gain on ' + (n > 0 ? 'pos' : 'neg'); gainT = 1.6; },
+    gain(n) { gainEl.textContent = (n > 0 ? '+' : '\u2212') + cash(Math.abs(n)); gainEl.className = 'gain ' + (n > 0 ? 'pos' : 'neg'); gainT = 3; text(mEl, cash(S.money)); stat.classList.add('cash'); },
     hurt(n) { hurtEl.style.opacity = String(Math.min(1, 0.35 + n / 30)); hurtT = 0.35; },
-    hitMark() { cross.classList.add('hit'); crossHitT = 0.12; },
+    hitMark() {},               // 77 draws the crosshair and hit markers
     cross(on) { show(cross, on); },
   };
   // a timing meter for the carnival games: the needle sweeps, attack / E / tap stops it; done(v 0..1, inZone)
   const MT = { on: false, v: 0, dir: 1, speed: 1, zone: [0.8, 0.95], done: null, t: 0 };
   HUD.meter = (o, done) => {
     Object.assign(MT, { on: true, v: 0, dir: 1, speed: o.speed || 1.2, zone: o.zone || [0.82, 0.96], done, t: 0 });
-    meterEl.querySelector('.l').textContent = o.label || ''; meterEl.querySelector('small').textContent = o.sub || (AF.touch ? 'Tap to stop the needle' : 'Click, E or Q to stop the needle');
+    meterEl.querySelector('.l').textContent = o.label || ''; meterEl.querySelector('small').textContent = o.sub || (AF.touch ? 'Tap to stop it' : 'Click to stop it');
     const z = meterEl.querySelector('.z'); z.style.left = MT.zone[0] * 100 + '%'; z.style.width = (MT.zone[1] - MT.zone[0]) * 100 + '%';
     show(meterEl, true); AF.PL.busy = true;
   };
@@ -146,10 +156,12 @@ try {
   };
 
   // ---------------------------------------------------------------- health, death, respawn
-  const H = AF.health = { v: G.hp, max: G.hp, last: -99, dead: false };
+  const H = AF.health = { v: G.hp, max: G.hp, last: -99, dead: false, safeT: -99 };
+  // nothing hurts the player for s seconds (a mission just moved them: 81-heist)
+  H.safe = (s) => { H.safeT = Math.max(H.safeT, AF.clock.t + s); };
   const HURT_MODES = new Set(['walk', 'drive', 'jetski', 'passenger']);
   H.hurt = (n, src) => {
-    if (H.dead || !(n > 0) || !AF.ready || !HURT_MODES.has(AF.mode) || (UI.state && UI.state.title)) return;
+    if (H.dead || !(n > 0) || !AF.ready || AF.clock.t < H.safeT || !HURT_MODES.has(AF.mode) || (UI.state && UI.state.title)) return;
     const CB = AF.combat;
     if (CB && CB.cheat && CB.cheat.god) return;
     if (CB && CB.absorb) { n = CB.absorb(n, src); if (!(n > 0)) { H.last = AF.clock.t; return; } }
@@ -159,7 +171,7 @@ try {
   };
   H.heal = (n) => { H.v = Math.min(H.max, H.v + n); };
   // certain death (a plane flown into the ground or the sea), whatever the mode
-  H.kill = (src) => { if (H.dead || !AF.ready || (AF.combat && AF.combat.cheat && AF.combat.cheat.god)) return; H.v = 0; H.last = AF.clock.t; HUD.hurt(H.max); AF.emit('hurt', H.max, src); die(src); };
+  H.kill = (src) => { if (H.dead || !AF.ready || AF.clock.t < H.safeT || (AF.combat && AF.combat.cheat && AF.combat.cheat.god)) return; H.v = 0; H.last = AF.clock.t; HUD.hurt(H.max); AF.emit('hurt', H.max, src); die(src); };
   AF.on('land', (v) => { if (v > G.fallSafe) H.hurt((v - G.fallSafe) * G.fallK, 'fall'); });
   const DEAD = { t: 0, cam: new THREE.Vector3(), look: new THREE.Vector3() };
   const die = (src) => {
@@ -170,55 +182,62 @@ try {
     AF.emit('died', src);
   };
   const respawn = () => {
-    const fee = Math.min(G.deathFeeMax, Math.round(S.money * G.deathFee));
+    // a mission can bring you round at its last checkpoint instead of at home (81-heist): no doctor, no bill
+    const alt = AF.respawnAt && AF.respawnAt(), fee = alt ? 0 : Math.min(G.deathFeeMax, Math.round(S.money * G.deathFee));
     H.v = H.max; H.dead = false; H.last = -99;
     AF.emit('respawn');
-    // a mission can bring you round at its last checkpoint instead of at home (81-heist)
-    const alt = AF.respawnAt && AF.respawnAt(), s = alt || AF.PLAN.spawn, go = () => { AF.setMode('walk', { x: s.x, y: s.y, z: s.z, yaw: s.yaw, snap: true }); if (alt && alt.go) alt.go(); };
-    if (AF.stream && AF.stream.travel) AF.stream.travel({ label: alt ? alt.label : 'home', go }); else go();
+    const s = alt || AF.PLAN.spawn, go = () => { AF.setMode('walk', { x: s.x, y: s.y, z: s.z, yaw: s.yaw, snap: true }); if (alt && alt.go) alt.go(); };
+    const c = AF.camera.position, near = Math.hypot(c.x - s.x, c.z - s.z) < 160;
+    if (AF.stream && AF.stream.travel && !near) AF.stream.travel({ label: alt ? alt.label : 'home', go }); else go();
     if (fee) AF.money.add(-fee);
     if (alt) return;
-    AF.emit('toast', fee ? `You wake up at home, sore. The doctor's bill: ${cash(fee)}.` : 'You wake up at home, sore but in one piece.');
+    AF.emit('toast', fee ? `You wake up at home. Doctor's bill: ${cash(fee)}.` : 'You wake up at home.');
   };
   AF.modes.dead = {
-    enter() { DEAD.t = 0; DEAD.done = false; DEAD.yaw = AF.player.yaw; show(deadEl, true, 'flex'); AF.emit('hint', ''); AF.player.setVisible(true); },
+    enter() { DEAD.t = 0; DEAD.done = false; DEAD.yaw = AF.player.yaw; show(deadEl, true, 'grid'); AF.emit('hint', ''); AF.player.setVisible(true); },
     exit() { show(deadEl, false); const p = AF.player; if (p.mesh) p.mesh.rotation.set(0, p.yaw, 0); },
     update(dt) {
       DEAD.t += dt;
       const p = AF.player, b = p.body, P = p.parts, e = Math.min(1, DEAD.t / 0.7) ** 2;
       if (p.mesh) { p.mesh.visible = true; p.mesh.position.set(b.x, b.y + e * 0.1, b.z); p.mesh.rotation.set(-e * PI * 0.49, DEAD.yaw, 0, 'YXZ'); }
-      if (P) { P.armL.rotation.set(-0.3 * e, 0, -1.3 * e); P.armR.rotation.set(-0.3 * e, 0, 1.3 * e); P.legL.rotation.x = 0.15 * e; P.legR.rotation.x = -0.1 * e; P.head.rotation.set(0.2 * e, 0.4 * e, 0); }
+      if (P) { AF.rig.fall(P.fig.P, P.fig.M, Math.min(1, DEAD.t / 0.8), 4, false); AF.avatar.toJoints(P); }
       const a = DEAD.yaw + PI + DEAD.t * 0.16, r = 2.5 + DEAD.t * 0.9;
       DEAD.look.set(b.x, b.y + 0.3, b.z);
       DEAD.cam.set(b.x + Math.sin(a) * r, b.y + 1.8 + DEAD.t * 1.3, b.z + Math.cos(a) * r);
       const cam = AF.camera; cam.position.copy(DEAD.cam); cam.up.set(0, 1, 0); cam.lookAt(DEAD.look); AF.camTarget.copy(DEAD.look);
       AF.shadowFocus.set(b.x, 0, b.z); AF.shadowRadius = 50;
-      if (DEAD.t > G.respawnS && !DEAD.done) { DEAD.done = true; respawn(); }
+      if (DEAD.t > (AF.noTravel && AF.noTravel() ? G.missionRespawnS : G.respawnS) && !DEAD.done) { DEAD.done = true; respawn(); }
     },
   };
 
   // ---------------------------------------------------------------- shop sheet (also the wardrobe, the garage, the ticket desk)
-  const shop = h('div', 'sheet pe', '<div class="panel"><h2></h2><div class="sub"><span class="s"></span><b></b></div><div class="tabs seg"></div><div class="items"></div><div class="stack"><button class="btn" data-k="close">Done</button></div></div>'); shop.id = 'm-shop';
-  const shT = shop.querySelector('h2'), shS = shop.querySelector('.sub .s'), shM = shop.querySelector('.sub b'), shTabs = shop.querySelector('.tabs'), shItems = shop.querySelector('.items');
+  const shop = UI.sheet('m-shop', '', () => AF.shop.close()), shS = UI.el('div', 'sub'), shM = UI.el('span'), shTabs = UI.el('div', 'tabs seg');
+  shop.title.after(UI.el('div', 'bal', [UI.svg('cash'), shM])); shop.panel.insertBefore(shS, shop.body); shop.panel.insertBefore(shTabs, shop.body);
   const SH = { cur: null, tab: 0, list: [] };
   const renderShop = () => {
     const o = SH.cur; if (!o) return;
-    text(shT, o.title); text(shS, o.sub || ''); text(shM, cash(S.money));
-    shTabs.innerHTML = (o.tabs || []).map((t, i) => `<button data-t="${i}" class="${i === SH.tab ? 'on' : ''}">${esc(t)}</button>`).join('');
+    text(shop.title, o.title); text(shS, o.sub || ''); text(shM, cash(S.money));
+    shTabs.replaceChildren(...(o.tabs || []).map((t, i) => { const b = t.icon ? UI.button(i === SH.tab ? 'on' : '', t.icon, t.name) : UI.button(i === SH.tab ? 'on' : '', '', '', t); b.dataset.t = i; return b; }));
     SH.list = o.items(SH.tab) || [];
-    shItems.innerHTML = SH.list.map((it, i) => `<button class="it" data-i="${i}"${it.off ? ' disabled' : ''}><i class="${it.sw ? '' : 'no'}" style="${it.sw ? 'background:' + it.sw : ''}"></i><span>${esc(it.name)}${it.desc ? '<small>' + esc(it.desc) + '</small>' : ''}</span><em class="${it.tag ? 't' : ''}">${esc(it.tag || (it.price ? cash(it.price) : 'Free'))}</em></button>`).join('');
+    // rows; a run of colour items (sw) becomes one block of swatches per name
+    const out = []; let sws = null;
+    SH.list.forEach((it, i) => {
+      if (it.sw) { if (it.name || !sws) out.push(sws = UI.el('div', 'sws', UI.el('b', '', it.name || ''))); const b = UI.button('', '', it.name || 'Colour'); b.dataset.i = i; b.style.background = it.sw; sws.append(b); return; }
+      sws = null; const tag = it.tag != null ? String(it.tag).trim() : it.price ? cash(it.price) : 'Free', b = UI.el('button', 'it', [UI.icons[it.icon] ? UI.svg(it.icon) : null, UI.el('span', '', [it.name, it.desc ? UI.el('small', '', it.desc) : null]), UI.el('em', it.tag == null && it.price ? 'p' : '', tag)]);
+      b.type = 'button'; b.dataset.i = i; b.disabled = !!it.off; out.push(b);
+    });
+    shop.body.replaceChildren(...out);
   };
   AF.shop = {
-    open(o) { SH.cur = o; SH.tab = 0; UI.state.shop = true; renderShop(); shop.classList.add('open'); AF.input.releaseLock(); AF.PL.aim = false; },
-    close() { if (!SH.cur) return; const o = SH.cur; SH.cur = null; UI.state.shop = false; shop.classList.remove('open'); if (o.onClose) o.onClose(); AF.input.requestLock(); },
+    open(o) { SH.cur = o; SH.tab = 0; UI.state.shop = true; renderShop(); shop.body.scrollTop = 0; shop.el.classList.add('open'); AF.input.releaseLock(); AF.PL.aim = false; },
+    close() { if (!SH.cur) return; const o = SH.cur; SH.cur = null; UI.state.shop = false; shop.el.classList.remove('open'); if (o.onClose) o.onClose(); AF.input.requestLock(); },
     refresh: renderShop,
     // pay, then run fn; true re-renders the sheet
     buy(price, what, fn) { if (!AF.money.spend(price, what)) return; fn(); AF.saveSoon(); renderShop(); },
   };
-  shop.addEventListener('click', (e) => {
-    if (e.target === shop || e.target.closest('[data-k=close]')) { AF.shop.close(); return; }
-    const t = e.target.closest('[data-t]'); if (t) { SH.tab = +t.dataset.t; renderShop(); return; }
-    const b = e.target.closest('.it'); if (!b || b.disabled) return;
+  shop.panel.addEventListener('click', (e) => {
+    const t = e.target.closest('[data-t]'); if (t) { SH.tab = +t.dataset.t; renderShop(); shop.body.scrollTop = 0; return; }
+    const b = e.target.closest('[data-i]'); if (!b || b.disabled) return;
     const it = SH.list[+b.dataset.i]; if (it && it.act) { it.act(); if (SH.cur) renderShop(); }
   });
 
@@ -360,7 +379,7 @@ try {
   let hudT = 0, reapT = 0;
   const focus = () => (AF.mode !== 'aerial' && UI.map && UI.map.focus ? UI.map.focus() : AF.mode === 'drive' && AF.vehicles.player ? AF.vehicles.player : AF.player);
   AF.onTick('game', 960, (dt) => {
-    if (saveT > 0 && (saveT -= dt) <= 0) AF.saveNow();
+    if (saveT > 0) { saveT -= dt; saveBy -= dt; if (saveT <= 0 || saveBy <= 0) AF.saveNow(); }
     // fx + camera shake (after every camera owner)
     if (FX.glow) {
       const R = AF.post && AF.post.enabled && AF.post.sceneRT ? AF.post.sceneRT.height : AF.renderer.domElement.height;
@@ -371,21 +390,20 @@ try {
     // health regen (a little, after a while out of trouble)
     if (!H.dead && H.v < G.regenTo && AF.clock.t - H.last > G.regenDelay) H.v = Math.min(G.regenTo, H.v + G.regenRate * dt);
     if (hurtT > 0 && (hurtT -= dt) <= 0) hurtEl.style.opacity = '0';
-    if (crossHitT > 0 && (crossHitT -= dt) <= 0) cross.classList.remove('hit');
-    if (gainT > 0 && (gainT -= dt) <= 0) gainEl.className = 'gain';
+    if (gainT > 0 && (gainT -= dt) <= 0) stat.classList.remove('cash');
     // the carnival meter
     if (MT.on) {
       MT.t += dt; MT.v += MT.dir * MT.speed * dt; if (MT.v > 1) { MT.v = 1; MT.dir = -1; } else if (MT.v < 0) { MT.v = 0; MT.dir = 1; }
-      meterEl.querySelector('.n').style.left = (MT.v * 100).toFixed(1) + '%';
+      needle.style.transform = 'translateX(' + (MT.v * 100).toFixed(1) + '%)';
       const I = AF.input; if (I.hit('KeyE') || I.hit('KeyQ') || I.hit('Space') || (document.pointerLockElement && I.mouse.clicked)) meterStop();
     }
     // HUD panel at 6 Hz
     if ((hudT += dt) > 0.16) {
       hudT = 0;
-      const hw = (H.v / H.max * 100).toFixed(0) + '%'; if (hpFill._w !== hw) { hpFill.style.width = hw; hpFill._w = hw; } hpBar.classList.toggle('low', H.v < 25);
-      text(mEl, cash(S.money));
-      const CB = AF.combat, n = CB ? CB.stars : 0, sh = '<b>' + '\u2605'.repeat(n) + '</b>' + '\u2605'.repeat(5 - n);
-      if (starEl._h !== sh) { starEl.innerHTML = sh; starEl._h = sh; starEl.classList.toggle('none', !n); } starEl.classList.toggle('ev', !!(CB && n && CB.seenT > 1));
+      const hp = Math.round(H.v / H.max * 100), CB = AF.combat, arm = CB && CB.armor ? Math.round(CB.armor() / G.armorMax * 100) : 0, n = CB ? CB.stars : 0;
+      if (hpBar._v !== hp) { hpBar._v = hp; hpFill.style.strokeDashoffset = (C1 * (1 - hp / 100)).toFixed(1); hpBar.classList.toggle('hurt', hp < 70); hpBar.classList.toggle('low', hp < 25); }
+      if (hpBar._a !== arm) { hpBar._a = arm; armFill.style.strokeDashoffset = (C2 * (1 - arm / 100)).toFixed(1); hpBar.classList.toggle('arm', arm > 0); }
+      if (starEl._n !== n) { starEl._n = n; stars.forEach((s, i) => s.classList.toggle('on', i < n)); starEl.classList.toggle('none', !n); } starEl.classList.toggle('ev', !!(CB && n && CB.seenT > 1));
       // the job line (78-jobs, the gallery, the heist) is the objective line + timer bars (73-mission)
       const J = HUD.job, MI = AF.mission;
       if (MI) {
@@ -397,13 +415,15 @@ try {
     // forget policy: runtime cars far from the player return to the pool
     if ((reapT += dt) >= 1) {
       reapT = 0;
-      const VV = AF.vehicles, f = focus(), cars = VV.cars;
+      const VV = AF.vehicles, f = focus(), cars = VV.cars, cam = AF.camera.position; let temp = 0, worst = null, wd = G.staleNearD * G.staleNearD;
       for (let i = cars.length - 1; i >= 0; i--) {
-        const c = cars[i]; if (!c.temp || c.player || c.ai || c.keep || c.net != null) continue;
+        const c = cars[i]; if (!c.temp || c.player || c.ai || c.keep || c.mission || c.net != null) continue;
         const far = (c.x - f.x) ** 2 + (c.z - f.z) ** 2 > G.forgetD * G.forgetD;
         c.away = far ? (c.away || 0) + 1 : 0;
-        if (c.away >= G.forgetS || (c.dead && AF.clock.t - c.deadT > G.wreckS && far)) VV.forget(c);
+        if (c.away >= G.forgetS || (c.dead && AF.clock.t - c.deadT > G.wreckS && far)) { VV.forget(c); continue; }
+        temp++; const d = (c.x - cam.x) ** 2 + (c.z - cam.z) ** 2; if (d > wd && !observed(c, cam.x, cam.z)) { wd = d; worst = c; }
       }
+      if (temp > G.tempMax && worst) VV.forget(worst);
     }
     if ((staleT += dt) >= G.staleEvery) { staleT = 0; FG.sweep(); }
   });
@@ -523,6 +543,13 @@ try {
     AF.saveNow(); const back = JSON.parse(localStorage.getItem(KEY) || '{}').money === S.money;
     S.money = m0; AF.saveNow();
     return { ok: up && ok && no && back, info: `add ${up}, spend ${ok}, refuse ${no}, saved ${back}` };
+  });
+  AF.test('game: old, odd and broken saves are tidied into the current version without losing what is valid', () => {
+    const a = tidy({ money: 420, guns: { revolver: true, tommy: false }, ammo: { revolver: 12, tommy: 50 }, wear: ['top:tee', 'top:tee', 7], looks: { dhruv: { skin: 1 } }, pets: { own: {} }, inv: { bun: { n: 2 } } });
+    const b = tidy('nonsense'), c = tidy({ money: 'x', guns: [], ammo: null, wear: {}, looks: 3, heist: 'no' }), d = tidy(a);
+    const kept = a.v === VER && a.money === 420 && a.guns.revolver && !('tommy' in a.guns) && a.ammo.revolver === 12 && !('tommy' in a.ammo) && a.wear.length === 1 && a.looks.dhruv && a.pets && a.inv.bun.n === 2;
+    const fresh = [b, c].every((q) => q.v === VER && q.money === G.money0 && Array.isArray(q.wear) && !Object.keys(q.guns).length && !Object.keys(q.looks).length && !('heist' in q));
+    return { ok: kept && fresh && JSON.stringify(d) === JSON.stringify(a), info: `kept ${kept}, fresh ${fresh}` };
   });
   AF.test('game: health hurts, regenerates a little, and fx pools empty out', () => {
     const was = AF.mode, title = UI.state.title; UI.state.title = false; if (AF.mode !== 'walk') AF.setMode('walk', {});

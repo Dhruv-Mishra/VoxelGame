@@ -48,6 +48,7 @@ try {
     return 'deck';
   };
   LN.where = (x, y, z) => { const r = room(x, y, z); return !r ? '' : r === 'casino' || r === 'salon' ? 'casino' : r === 'deck' || r === 'stage' ? 'deck' : 'inside'; };
+  { const B = [CX - 86, -3, CZ - 13.6, CX + 66, 40, CZ + 13.6, 1.15]; (AF.rooms = AF.rooms || []).push((x, y, z) => { if (Math.abs(x - CX) > 97 || Math.abs(z - CZ) > 30) return null; const w = LN.where(x, y, z); return w === 'casino' || w === 'inside' ? B : null; }); }      // lit as rooms (60-atmos)
   AF.Vehicle.noLand = (x, z) => { const u = x - CX, v = z - CZ; return u > -97 && u < 97 && Math.abs(v) < hb(Math.max(-95, Math.min(95, u))) + 1.5; };
 
   // ---------------------------------------------------------------- palette

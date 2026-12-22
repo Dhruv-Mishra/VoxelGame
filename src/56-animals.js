@@ -395,8 +395,9 @@ try {
       } }
   } catch (e) { console.warn('[af] dog walkers', e); } });
   // ------------------------------------------------------------ tick
-  const playerPos = () => { const P = AF.player; if (AF.mode === 'walk' && P && P.x != null) return { x: P.x, y: P.y, z: P.z, walk: true }; const c = AF.camera.position; return { x: c.x, y: c.y, z: c.z, walk: false }; };
-  const V = new THREE.Vector3();
+  const PPOS = { x: 0, y: 0, z: 0, walk: false };
+  const playerPos = () => { const P = AF.player, walk = AF.mode === 'walk' && P && P.x != null, c = walk ? P : AF.camera.position; PPOS.x = c.x; PPOS.y = c.y; PPOS.z = c.z; PPOS.walk = !!walk; return PPOS; };
+  const V = new THREE.Vector3(), HANDM = new THREE.Matrix4();
   function moveQuad(a, tx, tz, sp, dt) {
     const dx = tx - a.x, dz = tz - a.z, d = Math.hypot(dx, dz);
     if (d < 0.15) return false;
@@ -469,11 +470,14 @@ try {
     if (SLOT.f < tw) { const e = SLOT.f / tw; a.x = TA.x + (TB.x - TA.x) * e; a.z = TA.z + (TB.z - TA.z) * e; a.tyaw = Math.atan2(TB.x - TA.x, TB.z - TA.z); a.phase = (SLOT.f * v) * 9 / Math.max(0.5, sp); return true; }
     a.x = TB.x; a.z = TB.z; return false;
   };
-  let uidN = 0;
-  const animalsTick = (dt, t) => {
-    if (!animals.length) return;
+  // animals on the ground that are too far off to watch closely move every third / sixth frame (where they are is a function of t anyway)
+  const CALM = { grazer: 1, yarddog: 1, cat: 1, pigeon: 1, pigeonlady: 1 };
+  let uidN = 0, frameN = 0;
+  const animalsTick = (dt0, t) => {
+    if (!animals.length) return; frameN++;
     const cam = AF.camera.position, pp = playerPos();
     for (const a of animals) {
+      let dt = dt0;
       if (a.t0 === undefined) { a.t0 = seed0(a); a.uid = 7000 + uidN++; a.x0 = a.x ?? a.root.position.x; a.z0 = a.z ?? a.root.position.z; a.ang0 = a.ang || 0; }
       if (a.type === 'geese' || a.type === 'murmur' || a.type === 'dogwalk') a.t = t + a.t0 * 20;
       if (a.type === 'geese') { // always visible in the sky
@@ -491,6 +495,7 @@ try {
       const vis = dc < (a.type === 'gullfly' ? 340 : 200); if (a.root.visible !== vis) a.root.visible = vis; if (a.leash) a.leash.visible = vis;
       if (dc < 140) { const m0 = a.body || a.root; if (m0.layers.mask !== 1 || (a.head && a.head.layers.mask !== 1)) a.root.traverse((o) => { if (o.isMesh && o.layers.mask !== 1) o.layers.set(0); }); }   // workaround for AF.CULL layer-31 restore bug
       if (!vis && a.type !== 'dog') continue;
+      if (dc > 45 && CALM[a.type] && a.state !== 'fly') { const k = dc > 100 ? 6 : 3; if ((frameN + a.uid) % k) continue; dt *= k; }
       a.t = t + a.t0 * 20;   // only for animals that animate this frame (a double written to hundreds of far animals was per-frame garbage)
       switch (a.type) {
         case 'dog': {
@@ -504,7 +509,7 @@ try {
           a.root.position.set(a.x, a.y, a.z); a.root.rotation.y = a.yaw;
           a.head.rotation.y = Math.sin(a.t * 0.8) * 0.4; if (a.tail) a.tail.rotation.z = Math.sin(a.t * 14) * 0.5;
           if (vis && o.parts) { // leash from the owner's right hand to the collar
-            o.parts.armR.updateWorldMatrix(true, false); V.set(0, -o.parts.B.ah * VS + 0.05, 0.05).applyMatrix4(o.parts.armR.matrixWorld);
+            V.setFromMatrixPosition(AF.rig.hand(o.fig, true, HANDM));
             const arr = a.leash.geometry.attributes.position.array; arr[0] = V.x; arr[1] = V.y; arr[2] = V.z;
             a.head.updateWorldMatrix(true, false); V.set(0, 0.08, 0.05).applyMatrix4(a.head.matrixWorld); arr[3] = V.x; arr[4] = V.y; arr[5] = V.z;
             a.leash.geometry.attributes.position.needsUpdate = true;
@@ -561,7 +566,7 @@ try {
             const nx = a.cx + Math.cos(a.ang) * (a.rr + wob), nz = a.cz + Math.sin(a.ang) * (a.rr + wob);
             a.yaw = Math.atan2(-a.dir * Math.sin(a.ang), a.dir * Math.cos(a.ang)); a.x = nx; a.z = nz;
           }
-          a.sampleT = (a.sampleT || 0) + dt; if (a.sampleT > 0.05) { a.sampleT = 0; a.trail = a.trail || []; a.trail.push([a.x, a.z, a.yaw]); if (a.trail.length > 60) a.trail.shift(); }
+          a.sampleT = (a.sampleT || 0) + dt; if (a.sampleT > 0.05) { a.sampleT = 0; a.trail = a.trail || []; const q = a.trail.length > 60 ? a.trail.shift() : [0, 0, 0]; q[0] = a.x; q[1] = a.z; q[2] = a.yaw; a.trail.push(q); }
           a.root.position.set(a.x, a.y + Math.sin(a.t * 2.2 + a.cx) * 0.02, a.z); a.root.rotation.y = a.yaw;
           a.root.rotation.z = Math.sin(a.t * 1.7) * 0.05;
           a.root.rotation.x = Math.sin(a.t * 0.9 + a.z) > 0.93 ? 0.7 : 0; // dabbling

@@ -2,28 +2,27 @@
 try {
 // ===== 75-extras: photo mode + the Solace Stars hunt  (OWNER: player) =====
 // Photo mode (P, or Menu > Photo mode): the world freezes (AF.timeScale 0), a free camera flies within 150 m of where it started;
-//   wheel = zoom, [ ] = time of day, F = freeze on/off, K / Enter = save a PNG, P / Esc = back. No new draws.
+//   wheel = zoom, [ ] or the slider = time of day, F = freeze on/off, K / Enter = save a PNG, P / Esc = back. No new draws.
 // Solace Stars: 30 glowing stars over streets, trails, the island and the sky (6 only a plane reaches). One InstancedMesh (1 draw,
 //   no shadow), spun at 20 Hz, picked up at 10 Hz by whoever the player is (on foot, car, plane). Progress in localStorage.
 {
   const UI = AF.ui, root = document.getElementById('ui'), I = AF.input;
   const style = document.createElement('style');
   style.textContent = `
-    #ui.photo .hud,#ui.photo #h-toasts,#ui.photo #h-banner,#ui.photo .bubble,#ui.photo #h-prompt{display:none!important}
-    #ui #h-photo{position:absolute;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);padding:8px 12px;display:none;gap:12px;align-items:center;font-size:12px;color:var(--dim);transition:opacity .4s}
-    #ui.photo #h-photo{display:flex}
-    #ui #h-photo b{color:var(--ink);font-weight:600}
-    #ui #h-clock .st{font-size:11px;color:#f3c84b;margin-left:2px;white-space:nowrap}
+    #ui #h-photo{position:absolute;left:50%;bottom:var(--sb);transform:translateX(-50%);display:none;align-items:center;gap:6px;padding:6px;border-radius:30px;background:rgba(8,19,28,.86)} #ui.photo #h-photo{display:flex}
+    #ui #h-photo input[type=range]{flex:none;width:130px} #ui #h-photo .ibtn[aria-pressed=true]{background:var(--accent);color:var(--on-accent)} #ui #h-photo>.i{margin-left:8px;color:var(--dim)}
   `;
   document.head.appendChild(style);
 
   // ------------------------------------------------------------------ photo mode
   const PH = AF.photo = { on: false, prev: null, freeze: true, yaw: 0, pitch: 0, fov0: 50, pos: new THREE.Vector3(), origin: new THREE.Vector3(), shots: 0 };
   const dir = new THREE.Vector3(), fwd = new THREE.Vector3(), right = new THREE.Vector3();
-  const bar = document.createElement('div'); bar.id = 'h-photo'; bar.className = 'panel pe';
-  bar.innerHTML = AF.touch
-    ? '<b>Photo mode</b><button class="btn" data-p="shot">Save photo</button><button class="btn" data-p="freeze">Freeze</button><button class="btn" data-p="exit">Done</button>'
-    : '<b>Photo mode</b><span>WASD + mouse fly \u00b7 Space/C up/down \u00b7 Wheel zoom \u00b7 [ ] time \u00b7 F freeze \u00b7 K save \u00b7 P / Esc exit</span>';
+  const bar = document.createElement('div'); bar.id = 'h-photo'; bar.className = 'pe';
+  const ctl = (name, label, fn) => { const b = UI.button('ibtn', name, label); b.addEventListener('click', fn); return b; };
+  const hour = document.createElement('input'); Object.assign(hour, { type: 'range', min: 0, max: 23.95, step: 0.05 }); hour.setAttribute('aria-label', 'Time of day'); hour.addEventListener('input', () => AF.time.set({ hours: +hour.value }));
+  const setFreeze = (on) => { PH.freeze = on; AF.timeScale = on ? 0 : 1; frz.setAttribute('aria-pressed', on); };
+  const frz = ctl('freeze', 'Freeze (F)', () => setFreeze(!PH.freeze));
+  bar.append(UI.svg('sun'), hour, frz, ctl('photo', 'Save photo (K)', () => PH.capture()), ctl('close', 'Done (P)', () => PH.exit()));
   root.appendChild(bar);
   const ground = (x, z) => { try { return AF.W.groundY(x, z) || 0; } catch (e) { return 0; } };
   PH.enter = () => {
@@ -32,8 +31,8 @@ try {
     PH.on = true; PH.prev = AF.mode; AF.mode = 'photo';   // no setMode: the frozen mode is resumed as it was, without exit/enter
     PH.fov0 = cam.fov; PH.pos.copy(cam.position); PH.origin.copy(cam.position);
     cam.getWorldDirection(dir); PH.yaw = Math.atan2(dir.x, dir.z); PH.pitch = Math.asin(AF.clamp(dir.y, -1, 1));
-    AF.timeScale = PH.freeze ? 0 : 1;
-    root.classList.add('photo'); bar.style.opacity = '1'; PH.hintT = 5;
+    setFreeze(PH.freeze); hour.value = AF.time.hours;
+    root.classList.add('photo');
     return true;
   };
   PH.exit = () => {
@@ -46,12 +45,8 @@ try {
     const a = document.createElement('a'), d = new Date();
     a.download = 'port-solace-' + d.toISOString().slice(0, 19).replace(/[T:]/g, '-') + '.png';
     a.href = AF.capture(); a.click(); PH.shots++;
-    UI.toast && setTimeout(() => UI.toast('Photo saved \u2014 ' + a.download), 0);
+    setTimeout(() => UI.notify({ text: 'Photo saved', icon: 'photo', kind: 'ok' }), 0);
   };
-  bar.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-p]'); if (!b) return;
-    if (b.dataset.p === 'shot') PH.capture(); else if (b.dataset.p === 'freeze') { PH.freeze = !PH.freeze; AF.timeScale = PH.freeze ? 0 : 1; } else PH.exit();
-  });
   AF.modes.photo = {
     update() {
       if (UI.modalOpen()) { PH.exit(); return; }
@@ -67,25 +62,17 @@ try {
       dir.subVectors(PH.pos, PH.origin); if (dir.length() > 150) PH.pos.copy(PH.origin).addScaledVector(dir.normalize(), 150);
       PH.pos.y = Math.max(PH.pos.y, ground(PH.pos.x, PH.pos.z) + 0.4);
       if (m.wheel) { cam.fov = AF.clamp(cam.fov * Math.exp(m.wheel * 0.001), 12, 90); cam.updateProjectionMatrix(); }
-      const T = AF.time, dh = (I.key('BracketRight') ? 1 : 0) - (I.key('BracketLeft') ? 1 : 0); if (dh) AF.time.set({ hours: T.hours + dh * AF.clock.real * 1.5 });
-      if (I.hit('KeyF')) { PH.freeze = !PH.freeze; AF.timeScale = PH.freeze ? 0 : 1; }
+      const T = AF.time, dh = (I.key('BracketRight') ? 1 : 0) - (I.key('BracketLeft') ? 1 : 0); if (dh) { AF.time.set({ hours: T.hours + dh * AF.clock.real * 1.5 }); hour.value = T.hours; }
+      if (I.hit('KeyF')) setFreeze(!PH.freeze);
       if (I.hit('KeyK') || I.hit('Enter')) PH.capture();
       cam.position.copy(PH.pos); AF.camTarget.copy(PH.pos).addScaledVector(fwd, 10); cam.lookAt(AF.camTarget);
       AF.shadowFocus.set(AF.camTarget.x, 0, AF.camTarget.z);
-      if (PH.hintT > 0 && (PH.hintT -= dt) <= 0) bar.style.opacity = AF.touch ? '1' : '0.35';
     },
   };
   AF.onTick('photo-key', 149, () => {
     if (!AF.ready || !I.hit('KeyP') || (UI.state && UI.state.title)) return;
     if (PH.on) PH.exit(); else PH.enter();
   });
-  AF.on('ready', () => {
-    const stack = document.querySelector('#m-menu .stack'); if (!stack) return;
-    const b = document.createElement('button'); b.className = 'btn'; b.textContent = 'Photo mode'; b.dataset.k = 'photo';
-    b.addEventListener('click', () => { UI.toggleMenu(false); PH.enter(); });
-    stack.insertBefore(b, stack.children[2] || null);
-  });
-
   // ------------------------------------------------------------------ Solace Stars
   // [x, z, y] y = null: 1.3 m over the ground / road deck; a number: a sky star at that height (planes only, 14 m catch radius)
   const SPOTS = [
@@ -98,8 +85,6 @@ try {
   try { for (const id of JSON.parse(localStorage.getItem('portSolace.stars') || '[]')) if (id >= 0 && id < SPOTS.length) ST.found.add(id); } catch (e) {}
   const save = () => { try { localStorage.setItem('portSolace.stars', JSON.stringify([...ST.found])); } catch (e) {} };
   const mat4 = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
-  let counter = null;
-  const showCount = () => { if (counter) counter.textContent = '\u2605 ' + ST.found.size + '/' + ST.total; };
   AF.onBuild('solace-stars', 890, () => {
     const gold = AF.col(0xffd24a, { emit: 0xffc23a, emitK: 2.4, mode: 'always', jitter: 0, edge: 0 }), m = new AF.Model(13, 13, 2);
     // five-point star in the xy plane (outer r 6.4, inner 2.6 voxels), 2 voxels thick
@@ -117,17 +102,15 @@ try {
     mesh.name = 'solace-stars'; mesh.frustumCulled = false; mesh.castShadow = false; mesh.receiveShadow = false; mesh.count = 0;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.matrixAutoUpdate = false;
     AF.scene.add(mesh);
-    const clock = document.getElementById('h-clock');
-    if (clock) { counter = document.createElement('div'); counter.className = 'st'; clock.appendChild(counter); showCount(); }
   });
   let spinT = 0, pickT = 0;
   const focus = () => AF.mode === 'walk' ? AF.player : AF.mode === 'drive' ? AF.vehicles && AF.vehicles.player : AF.mode === 'fly' ? AF.planes && AF.planes.cur : null;
   ST.collect = (s) => {
     if (ST.found.has(s.id)) return;
-    ST.found.add(s.id); save(); showCount();
+    ST.found.add(s.id); save();
     if (UI.map) UI.map.revision++;
     const n = ST.found.size;
-    UI.toast && UI.toast(n === ST.total ? '\u2605 You found every Solace Star! Fireworks over the harbour tonight.' : '\u2605 Solace Star ' + n + ' of ' + ST.total + (s.sky ? ' \u2014 a sky star!' : '') + ' \u00b7 the map (M) shows the rest');
+    UI.notify({ icon: 'star', kind: 'mission', text: n === ST.total ? 'Every Solace Star found. Watch the harbour tonight!' : 'Solace Star ' + n + ' of ' + ST.total, ms: 3500 });
     if (n === ST.total && AF.fireworks && AF.fireworks.launch) AF.fireworks.launch(12);
   };
   AF.onTick('solace-stars', 640, (dt, t) => {
@@ -151,15 +134,8 @@ try {
       if (Math.abs(s.y - fy) < r + 1) ST.collect(s);
     }
   });
-  // map: uncollected stars as gold marks
-  AF.on('ready', () => {
-    const map = UI.map; if (!map) return;
-    (map.overlays || (map.overlays = [])).push((g) => {
-      g.save(); g.fillStyle = '#f3c84b'; g.strokeStyle = 'rgba(60,40,0,.7)'; g.lineWidth = 1.5; g.font = '700 14px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle';
-      for (const s of ST.list) { if (ST.found.has(s.id)) continue; const p = map.worldToScreen(s.x, s.z); g.strokeText('\u2605', p.x, p.y); g.fillText('\u2605', p.x, p.y); }
-      g.restore();
-    });
-  });
+  // the ones still out there are on the map
+  UI.map.places(() => ST.list.filter((s) => !ST.found.has(s.id)).map((s) => ({ cat: 'fun', icon: 'star', name: 'Solace Star', what: s.sky ? 'Up in the sky: bring a plane' : 'Somewhere at street level', x: s.x, z: s.z, min: 1.9 })));
 
   AF.test('extras: photo mode freezes the world and hands the camera back', () => {
     const S = UI.state, saved = { title: S.title, menu: S.menu, help: S.help, map: S.map, dlg: S.dlg }, mode = AF.mode, hook = AF.hooks.tick.find((h) => h.name === 'photo-key');
@@ -176,7 +152,7 @@ try {
     const placed = ST.list.length === SPOTS.length && ST.list.every((x) => isFinite(x.y) && x.y > -20 && x.y < 400);
     if (s) ST.collect(s);
     const got = !s || ST.found.has(s.id);
-    ST.found = before; save(); showCount();
+    ST.found = before; save();
     return { ok: placed && got && !!ST.mesh && ST.mesh.isInstancedMesh, info: ST.list.length + ' stars, ' + before.size + ' found before' };
   });
 }

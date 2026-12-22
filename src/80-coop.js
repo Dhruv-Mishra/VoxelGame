@@ -1,7 +1,7 @@
 // ================================================================ 80-coop.js
 try {
 // ===== 80-coop: co-op play over AF.net  (OWNER: net) =====
-// Everyone simulates what they own and sends it in one binary snapshot of ~45-700 bytes: their avatar (root pose + 11 joint angles,
+// Everyone simulates what they own and sends it in one binary snapshot of ~45-700 bytes: their avatar (root pose + 18 joint angles,
 // so every mode, ride, fight and fall looks right; the joints only while they change), the vehicle they drive (cars, bikes, planes,
 // jet skis), their engaged peds and police (cops, squad cars, the autogyro) and the shots they fired since the last snapshot.
 // The rate follows what is going on: 20x a second (15 on phones) while driving, flying, fighting or falling, half that on foot,
@@ -13,11 +13,11 @@ try {
 // position, so a passenger can't trail behind a car. Hits on something another player owns are sent to that owner (peds, cars, the
 // autogyro, the player himself); friendly fire is off by default.
 {
-  const N = AF.net, PI = Math.PI, TAU = PI * 2, VV = AF.vehicles;
+  const N = AF.net, UI = AF.ui, PI = Math.PI, TAU = PI * 2, VV = AF.vehicles;
   const C = AF.coop = { pvp: false, players: new Map(), ride: null, stats: { rx: 0, stale: 0, extrap: 0 } };
   const MODES = ['walk', 'drive', 'fly', 'jetski', 'carousel', 'funride', 'ride', 'ferry-ride', 'row', 'skydive', 'dead', 'passenger', 'photo', 'aerial', 'cine', 'other', 'cctv'];
   const MODE_I = new Map(MODES.map((m, i) => [m, i])), M = Object.fromEntries(MODES.map((m, i) => [m, i]));
-  const JP = ['legL', 'legR', 'armL', 'armL', 'armR', 'armR', 'armR', 'chest', 'chest', 'head', 'head'], JA = ['x', 'x', 'x', 'z', 'x', 'y', 'z', 'x', 'y', 'x', 'y'], NJ = JP.length;
+  const JP = ['legL', 'legR', 'armL', 'armL', 'armR', 'armR', 'armR', 'chest', 'chest', 'head', 'head', 'armL', 'foreL', 'foreR', 'shinL', 'shinR', 'gun', 'gun'], JA = ['x', 'x', 'x', 'z', 'x', 'y', 'z', 'x', 'y', 'x', 'y', 'y', 'x', 'x', 'x', 'x', 'x', 'y'], NJ = JP.length;
   const HELD = [null, 'keyboard', 'bag', 'dumbbell', 'mic', 'bat', 'pan', 'cutlass', 'guitar', 'revolver', 'shotgun', 'tommy', 'rifle', 'spistol', 'ssmg', 'lmg', 'bazooka', 'seeker', 'sniper', 'minigun'];
   const FRAMES = ['a', 'p', 'b', 'sit', 'work', 'phone', 'chat', 'look', 'hail', 'runA', 'runB'], WF = ['a', 'p', 'b', 'p'];
   const SND = [null, 'shot', 'shotgun', 'smg', 'rifle', 'sil', 'sil', 'lmg', 'rocket', 'rocket', 'sil', 'lmg'];
@@ -86,7 +86,7 @@ try {
     }
   }
   C.Track = Track;
-  // player: x y z yaw pitch roll | 11 joints | hips mode flags weapon vehLo vehHi seat anchorKind anchorIdx stat speed
+  // player: x y z yaw pitch roll | 18 joints | hips mode flags weapon vehLo vehHi seat anchorKind anchorIdx stat speed
   const P_HIPS = 17, P_MODE = 18, P_FLAGS = 19, P_WPN = 20, P_VLO = 21, P_VHI = 22, P_SEAT = 23, P_AK = 24, P_AI = 25, P_STAT = 26, P_SPD = 27;
   const PT = [1, 1, 1, 3, 2, 2].concat(new Array(NJ).fill(0), [0, 4, 4, 4, 4, 4, 4, 4, 4, 4, 0]);
   PT[6 + 2] = PT[6 + 4] = 2;   // armL.x / armR.x interpolate as angles: a front-crawl stroke wraps past +-pi without a one-frame flick
@@ -143,7 +143,7 @@ try {
     if (r.held) { r.held.removeFromParent(); r.held = null; }
     r.heldId = id; const CB = AF.combat; if (!id || !CB || !CB.heldGeo) return;
     const geo = CB.heldGeo(id); if (!geo) return;
-    const m = AF.modelMesh(geo); m.position.set(0, -0.52, 0.03); m.castShadow = false; m.name = 'held'; r.P.armR.add(m); r.held = m;
+    const m = AF.modelMesh(geo); m.castShadow = false; m.name = 'held'; r.P.gun.add(m); r.P.gunFree = !CB.GUNS[id]; r.held = m;
   };
 
   // ---------------------------------------------------------------- seats: indexed, 0 = the driver (VV.seatLocal). Cars, vans, trucks and the bus
@@ -418,7 +418,7 @@ try {
       if (m && !m.g) { v.ghost = true; v.v = Math.max(18, num(m.v, 0, 200) ? m.v : 25); } else { v.v = 0; v.engine = false; v.throttle = 0; }
       if (AF.planes.place) AF.planes.place(v);
     } else { v.v = 0; v.sync(); }
-    if (C.ride.veh === v) toast('The driver got out \u2014 ' + (AF.touch ? 'EXIT to get out too.' : 'F to take the wheel, E to get out.'));
+    if (C.ride.veh === v) toast('The driver got out \u2014 ' + (AF.touch ? 'tap the door to get out.' : 'F to take the wheel, E to get out.'));
   };
   const applyVeh = (e, now, dt) => {
     const r = RP.get(e.owner);
@@ -480,7 +480,7 @@ try {
     r.speed = o[P_SPD]; r.noise = mode === M.walk ? (r.speed > 0.4 ? r.crouch ? 0.12 : r.speed > 4.5 ? 1 : 0.35 : 0) : 0;
     AF.avatar.sit(P, !!(fl & F_SIT), 0.6); if (AF.avatar.crouchLegs) AF.avatar.crouchLegs(P, !(fl & F_SIT) && !!(fl & F_CROUCH));
     for (let j = 0; j < NJ; j++) P[JP[j]].rotation[JA[j]] = o[6 + j];
-    P.hips.position.y = o[P_HIPS];
+    P.hips.position.y = o[P_HIPS]; AF.avatar.autoFeet(P);
     let vis = !!(fl & F_VIS);
     const v = r.veh ? vehByHash(r.veh) : null;
     if (v) {
@@ -525,6 +525,7 @@ try {
   const rideCam = (v) => {
     const k = PR.kind, plane = k === VK_PLANE, big = v.type && v.type.big, e = PR.eye;
     if (plane) v.G.eye.toArray(e);
+    else if (k === VK_CAR && VV.eyeOf) { const E = VV.eyeOf(v, PR.seat); e[0] = E[0]; e[1] = E[1]; e[2] = E[2]; }   // 50-cockpit: the seat's own eye
     else { const l = seatOf(v, k, PR.seat); e[0] = l[0]; e[1] = l[1] + (k === VK_SKI ? 1.55 : k === VK_CAR && !isBike(v) ? 1.57 : 1.42); e[2] = l[2] + 0.1; }
     PR.chase.set({ dist: plane ? 9 + (v.G ? v.G.halfL * 1.3 : 6) : big ? 13 : k === VK_SKI ? 6.4 : 8.5, height: plane ? 2.5 : 1.3 + (big ? 1.2 : 0), shadow: plane ? 90 : 60, eye: e });
   };
@@ -537,7 +538,7 @@ try {
       PR.veh = v; PR.kind = k; PR.seat = s; rideCam(v);
       AF.player.setVisible(k !== VK_PLANE);
       const d = RP.get(v.net); N.send('seat', { h: hashOf(v), s });
-      toast('You hop in' + (d ? ' with ' + d.peer.name : '') + ' (' + seatName(v, s) + '). ' + (AF.touch ? 'EXIT to get out.' : 'E to get out.'));
+      toast('You hop in' + (d ? ' with ' + d.peer.name : '') + ' (' + seatName(v, s) + ').');
       AF.emit('hint', AF.touch ? '' : 'Mouse look \u00b7 V camera \u00b7 right mouse / Z aim \u00b7 click / Q shoot \u00b7 E get out');
     },
     exit() {
@@ -748,7 +749,7 @@ try {
   N.on('join', (p) => { addRemote(p); toast(p.name + ' joined.'); });
   N.on('left', (p) => { removeRemote(p.slot); toast(p.name + ' left.'); });
   N.on('end', (why) => { for (const slot of [...RP.keys()]) removeRemote(slot); if (AF.mode === 'passenger') getOut(true); C.pvp = false; if (CB) CB.pvp = false; if (why) toast(why); });
-  N.on('hosting', (code) => toast('Hosting co-op \u2014 code ' + code + '. Esc \u2192 Co-op to share the invite link.'));
+  N.on('hosting', (code) => toast({ icon: 'users', text: 'Your game is open. Code ' + code }));
   N.on('welcome', (m) => {
     const x = m.extra || {};
     C.pvp = !!x.pvp; if (CB) CB.pvp = C.pvp;
@@ -818,100 +819,58 @@ try {
       if (on) { TAG.set(r.x, r.y + (r.P && r.P.sitting ? 1.75 : 2.15), r.z).project(cam); on = TAG.z < 1 && Math.abs(TAG.x) < 1.05 && Math.abs(TAG.y) < 1.05; }
       if (!on) { if (r.tag.style.display !== 'none') r.tag.style.display = 'none'; continue; }
       const key = r.peer.name + r.stars + (r.dead ? 'd' : '');
-      if (key !== r.tagKey) { r.tagKey = key; r.tag.innerHTML = '<i style="background:' + COLORS[r.slot & 3] + '"></i>' + r.peer.name.replace(/[&<>"]/g, '') + (r.stars ? '<b>' + '\u2605'.repeat(r.stars) + '</b>' : '') + (r.dead ? ' \u00b7 down' : ''); }
+      if (key !== r.tagKey) { r.tagKey = key; const dot = UI.el('i'); dot.style.background = COLORS[r.slot & 3]; r.tag.replaceChildren(dot, r.peer.name + (r.dead ? ', down' : ''), ...Array.from({ length: r.stars || 0 }, () => UI.svg('star'))); }
       const x = Math.round((TAG.x + 1) / 2 * W2), y = Math.round((1 - TAG.y) / 2 * H2);
       if (x !== r.tagX || y !== r.tagY) { r.tagX = x; r.tagY = y; r.tag.style.transform = 'translate(' + x + 'px,' + y + 'px) translate(-50%,-100%)'; }
       if (r.tag.style.display !== 'block') r.tag.style.display = 'block';
     }
   });
   AF.on('ready', () => {
-    const map = AF.ui && AF.ui.map; if (!map) return;
-    const dot = (g, p, rad, slot, label) => {
-      g.fillStyle = COLORS[slot & 3]; g.strokeStyle = '#111'; g.lineWidth = 2; g.beginPath(); g.arc(p.x, p.y, rad, 0, TAU); g.fill(); g.stroke();
-      if (label) { g.font = '600 12px sans-serif'; g.fillStyle = '#fff'; g.strokeStyle = 'rgba(0,0,0,.7)'; g.lineWidth = 3; g.strokeText(label, p.x + rad + 4, p.y + 4); g.fillText(label, p.x + rad + 4, p.y + 4); }
-    };
-    (map.overlays || (map.overlays = [])).push((g) => { for (const r of RP.values()) if (r.seen) dot(g, map.worldToScreen(r.x, r.z), 7, r.slot, r.peer.name); });
-    (map.miniOverlays || (map.miniOverlays = [])).push((g, to) => { for (const r of RP.values()) if (r.seen) dot(g, to(r.x, r.z), 5, r.slot, null); });
+    const map = UI.map; if (!map) return;
+    map.overlays.push((g) => { for (const r of RP.values()) if (r.seen) { const p = map.worldToScreen(r.x, r.z), q = r.place || (r.place = { cat: 'friends', icon: 'user', what: 'In your game', go: () => C.goTo(r.slot) }); q.name = r.peer.name; q.x = r.x; q.z = r.z; map.pin(g, p.x, p.y, 'user', COLORS[r.slot & 3], 14, q); } });
+    map.miniOverlays.push((g, to, half) => { for (const r of RP.values()) if (r.seen) { const p = to(r.x, r.z), dx = p.x - half, dy = p.y - half, d = Math.hypot(dx, dy), k = d > half - 8 ? (half - 8) / d : 1; map.pin(g, half + dx * k, half + dy * k, '', COLORS[r.slot & 3], 5); } });
   });
 
-  // ---------------------------------------------------------------- UI: Host / Join on the title card, a Co-op section in the menu
-  const css = document.createElement('style');
-  css.textContent = `
-  #ui .coop-tag{position:absolute;left:0;top:0;padding:2px 8px;border-radius:9px;background:rgba(10,16,24,.6);color:#fff;font:600 11px var(--font);white-space:nowrap;pointer-events:none;display:none;will-change:transform}
-  #ui .coop-tag i{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px} #ui .coop-tag b{color:#ffd24a;font-weight:400;margin-left:4px}
+  // ---------------------------------------------------------------- UI: one lobby panel, opened from the title and part of the pause menu
+  document.head.append(UI.el('style', '', `
+  #ui .coop-tag{position:absolute;left:0;top:0;display:none;align-items:center;gap:5px;padding:3px 10px 3px 8px;border-radius:12px;background:rgba(8,19,28,.7);font-size:12px;font-weight:600;white-space:nowrap;pointer-events:none;will-change:transform} #ui .coop-tag i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px} #ui .coop-tag .i{display:inline-block;width:12px;height:12px;margin-left:2px;vertical-align:-1px;color:var(--accent);fill:currentColor}
   #ui.photo .coop-tag{display:none!important}
-  #ui .coop-t{display:flex;flex-direction:column;align-items:center;gap:6px;margin-top:4px;width:100%}
-  #ui .coop-t .two{display:flex;gap:8px} #ui .coop-t .btn,#ui .coop-m .btn{font-size:12px;padding:6px 12px}
-  #ui .coop-t .jn{display:flex;gap:6px} #ui .coop-t .jn.hide{display:none}
-  #ui .coop-t input,#ui .coop-m input{width:96px;text-align:center;font:600 15px var(--font);letter-spacing:3px;text-transform:uppercase;background:rgba(255,255,255,.08);border:1px solid var(--line);border-radius:8px;color:var(--ink);padding:5px}
-  #ui .coop-t .st,#ui .coop-m .st{font-size:11px;color:var(--dim);min-height:14px;text-align:center;max-width:300px}
-  #ui .coop-m{margin-top:0}
-  #ui .coop-m .code{font:600 16px var(--font);letter-spacing:3px;color:var(--accent)} #ui .coop-m .pl{display:flex;align-items:center;gap:8px;padding:3px 0;font-size:12px}
-  #ui .coop-m .pl i{width:8px;height:8px;border-radius:50%} #ui .coop-m .pl span{flex:1} #ui .coop-m .pl small{color:var(--dim)}
-  #ui .coop-m .acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-  @media (orientation:landscape) and (max-height:560px){#ui #t-title .coop-t{grid-column:2}}`;
-  document.head.appendChild(css);
-  const title = document.querySelector('#t-title .picker');
-  const T = document.createElement('div'); T.className = 'coop-t';
-  T.innerHTML = '<div class="two"><button class="btn" data-c="host">Host co-op</button><button class="btn" data-c="join">Join co-op</button></div><div class="jn hide"><input class="code" maxlength="6" placeholder="CODE" autocomplete="off" spellcheck="false" aria-label="Lobby code"><button class="btn primary" data-c="go">Join</button></div><div class="st"></div>';
-  if (title) title.appendChild(T);
-  const tSt = T.querySelector('.st'), tJn = T.querySelector('.jn'), tIn = T.querySelector('input');
-  const WHY = { version: 'Your friend is on a different version \u2014 both reload the page.', taken: 'That friend is already being played \u2014 pick someone else.', friend: 'Pick a friend first.', 'no such lobby': 'No game with that code (check it, or ask for a new one).', 'lobby full': 'That game is full (4 players).', full: 'That game is full (4 players).', code: 'Codes are 6 letters / digits.', timeout: 'Could not reach the lobby server.', closed: 'Could not reach the lobby server.' };
+  #ui .lob{display:grid;gap:10px;padding:10px 0 6px} #ui .lob .jn{display:flex;gap:8px} #ui .lob .jn input{flex:1;font-weight:700;letter-spacing:.2em;text-transform:uppercase;text-align:center} #ui .lob .jn input::placeholder{letter-spacing:0;font-weight:500;text-transform:none}
+  #ui .lob .st{font-size:14px;color:var(--dim)} #ui .lob .st:empty{display:none} #ui .lob .code{display:flex;align-items:center;gap:10px;font-size:26px;font-weight:750;letter-spacing:.14em} #ui .lob .code .btn{font-size:14px;letter-spacing:0} #ui .lob .code span{flex:1;-webkit-user-select:text;user-select:text}
+  #ui .lob .pl{display:flex;align-items:center;gap:10px;min-height:44px} #ui .lob .pl>i{width:10px;height:10px;border-radius:50%} #ui .lob .pl span{flex:1;min-width:0;font-weight:600} #ui .lob .pl small{color:var(--dim)} #ui #m-coop>.panel{width:min(400px,100%)} #ui #m-coop .bd{padding:0 20px 20px}`));
+  const WHY = { version: 'Your friend is on a different version. Reload both pages.', taken: 'Someone already plays that character. Pick another.', friend: 'Pick a character first.', 'no such lobby': 'No game with that code.', 'lobby full': 'That game is full (4 players).', full: 'That game is full (4 players).', code: 'Codes are 6 letters or digits.', timeout: 'Could not reach the lobby server.', closed: 'Could not reach the lobby server.' };
   const why = (e) => e && e.message === 'left' ? '' : WHY[e && e.message] || 'Could not connect (' + (e && e.message || 'error') + ').';
-  const doHost = () => { if (!AF.ready) return; if (AF.ui.titleOpen && AF.ui.titleOpen()) AF.ui.start(); N.host().catch((e) => toast(why(e))); };
-  const doJoin = (code, st) => {
-    if (!AF.ready) return;
-    st.textContent = 'Connecting\u2026';
-    N.join(code).then(() => { st.textContent = ''; }).catch((e) => { st.textContent = why(e); });
+  const lobbies = [];
+  const lobby = (host) => {
+    const L = UI.el('div', 'lob'), st = UI.el('div', 'st'), code = UI.el('input'); Object.assign(code, { maxLength: 6, placeholder: 'Code', autocomplete: 'off', spellcheck: false, autocapitalize: 'characters', enterKeyHint: 'go' }); code.setAttribute('aria-label', 'Lobby code'); st.setAttribute('role', 'status');
+    const btn = (cls, icon, word, fn, label) => { const b = UI.button(cls, icon, label || '', word); b.addEventListener('click', fn); return b; };
+    const join = () => { if (!AF.ready) return; st.textContent = 'Connecting\u2026'; code.blur(); N.join(code.value).then(() => { st.textContent = ''; closeLobby(); }).catch((e) => { st.textContent = why(e); }); };
+    const open = () => { if (!AF.ready) return; closeLobby(); if (UI.titleOpen()) UI.start(); N.host().then(() => { if (!UI.modalOpen()) UI.toggleMenu(true); }).catch((e) => toast(why(e))); };
+    code.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') join(); });
+    const share = () => { const url = N.inviteUrl(), done = () => { st.textContent = 'Invite link copied.'; }; try { if (AF.touch && navigator.share) navigator.share({ title: 'Port Solace', url }).catch(() => {}); else navigator.clipboard.writeText(url).then(done, () => { st.textContent = url; }); } catch (e) { st.textContent = url; } };
+    let key = '';
+    const paint = (force) => {
+      const rows = [...RP.values()].map((r) => r.slot + r.peer.name + (N.peers.get(r.slot) ? Math.round(N.peers.get(r.slot).rtt / 20) : 0)).join('|'), k = N.role + N.code + C.pvp + rows + N.status; if (k === key && !force) return; key = k;
+      if (N.role === 'off') { L.replaceChildren(btn('btn', 'users', 'Host a game', open), UI.el('div', 'jn', [code, btn('btn primary', '', 'Join', join)]), st); if (!st.textContent && N.status) st.textContent = N.status; return; }
+      const out = [], who = (slot, name, note, ...b) => { const dot = UI.el('i'); dot.style.background = COLORS[slot & 3]; return UI.el('div', 'pl', [dot, UI.el('span', '', name), note ? UI.el('small', '', note) : null, ...b]); };
+      if (N.role === 'host') out.push(UI.el('div', 'code', [UI.el('span', '', N.code), btn('btn', 'link', 'Invite', share)]));
+      out.push(who(N.me, (AF.friends.current ? AF.friends.current.name : 'You') + ' (you)'));
+      for (const r of RP.values()) { const p = N.peers.get(r.slot); out.push(who(r.slot, r.peer.name, p && p.rtt ? Math.round(p.rtt) + ' ms' : r.slot === 0 ? 'host' : '', btn('ibtn', 'travel', '', () => { UI.resume(); C.goTo(r.slot); }, 'Go to ' + r.peer.name), N.role === 'host' ? btn('ibtn', 'close', '', () => N.kick(r.slot), 'Remove ' + r.peer.name) : null)); }
+      if (N.role === 'host') { const s = UI.el('button', 'sw'); s.type = 'button'; s.setAttribute('role', 'switch'); s.setAttribute('aria-label', 'Friendly fire'); s.setAttribute('aria-checked', !!C.pvp); s.addEventListener('click', () => { C.setPvp(!C.pvp); paint(true); }); out.push(UI.el('div', 'row', [UI.el('label', '', 'Friendly fire'), s])); }
+      out.push(btn('btn', 'exit', 'Leave the game', () => N.leave('You left the co-op session.')), st); if (!st.textContent && !/^Hosting/.test(N.status)) st.textContent = N.status || ''; L.replaceChildren(...out);
+    };
+    lobbies.push({ paint, st, code }); paint(); host.append(L); return { paint, st, code };
   };
-  T.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-c]'); if (!b) return;
-    if (b.dataset.c === 'host') doHost();
-    else if (b.dataset.c === 'join') { tJn.classList.toggle('hide'); if (!tJn.classList.contains('hide')) tIn.focus(); }
-    else if (b.dataset.c === 'go') doJoin(tIn.value, tSt);
-  });
-  tIn.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') doJoin(tIn.value, tSt); });
-  { const j = N.cleanCode(AF.Q.get('join')); if (N.validCode(j)) { tIn.value = j; tJn.classList.remove('hide'); tSt.textContent = 'Pick your friend, then Join.'; } }
-  // menu section
-  const menu = document.querySelector('#m-menu .panel'), stack = menu && menu.querySelector('.stack');
-  const MN = document.createElement('div'); MN.className = 'coop-m';
-  MN.innerHTML = '<div class="row"><label>Co-op</label><div class="acts"></div></div><div class="body"></div><div class="st"></div>';
-  if (stack) menu.insertBefore(MN, stack);
-  const mActs = MN.querySelector('.acts'), mBody = MN.querySelector('.body'), mSt = MN.querySelector('.st');
-  let menuKey = '';
-  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const renderMenu = () => {
-    const rows = [...RP.values()].map((r) => r.slot + r.peer.name + (N.peers.get(r.slot) ? Math.round(N.peers.get(r.slot).rtt / 10) : 0) + r.stars).join('|');
-    const key = N.role + N.code + C.pvp + rows + N.status;
-    if (key === menuKey) return; menuKey = key;
-    if (N.role === 'off') {
-      mActs.innerHTML = '<button class="btn" data-c="host">Host</button><input class="code" maxlength="6" placeholder="CODE" aria-label="Lobby code"><button class="btn" data-c="go">Join</button>';
-      mBody.innerHTML = '';
-    } else {
-      mActs.innerHTML = (N.role === 'host' ? '<span class="code">' + esc(N.code) + '</span><button class="btn" data-c="copy">Copy invite link</button>' : '') + '<button class="btn" data-c="leave">Leave</button>';
-      const me = '<div class="pl"><i style="background:' + COLORS[N.me & 3] + '"></i><span>' + esc(AF.friends.current ? AF.friends.current.name : 'You') + ' (you)</span></div>';
-      const list = [...RP.values()].map((r) => { const p = N.peers.get(r.slot); return '<div class="pl"><i style="background:' + COLORS[r.slot & 3] + '"></i><span>' + esc(r.peer.name) + (r.stars ? ' <b style="color:#ffd24a">' + '\u2605'.repeat(r.stars) + '</b>' : '') + '</span><small>' + (p && p.rtt ? Math.round(p.rtt) + ' ms' : r.slot === 0 ? 'host' : 'via host') + '</small><button class="btn" data-go="' + r.slot + '">Go to</button>' + (N.role === 'host' ? '<button class="btn" data-kick="' + r.slot + '">Kick</button>' : '') + '</div>'; }).join('');
-      mBody.innerHTML = me + list + (N.role === 'host' ? '<div class="row"><label>Friendly fire</label><div class="seg"><button data-c="pvp1" class="' + (C.pvp ? 'on' : '') + '">On</button><button data-c="pvp0" class="' + (C.pvp ? '' : 'on') + '">Off</button></div></div>' : '');
-    }
-    mSt.textContent = N.status;
-  };
-  MN.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const b = e.target.closest('button'); if (!b) return;
-    const c = b.dataset.c;
-    if (c === 'host') N.host().catch((er) => { mSt.textContent = why(er); });
-    else if (c === 'go') { const inp = MN.querySelector('input.code'); if (inp) doJoin(inp.value, mSt); }
-    else if (c === 'leave') N.leave('You left the co-op session.');
-    else if (c === 'copy') { const url = N.inviteUrl(); try { navigator.clipboard.writeText(url).then(() => { mSt.textContent = 'Invite link copied.'; }, () => { mSt.textContent = url; }); } catch (er) { mSt.textContent = url; } }
-    else if (c === 'pvp1' || c === 'pvp0') C.setPvp(c === 'pvp1');
-    else if (b.dataset.go != null) { AF.ui.resume && AF.ui.resume(); C.goTo(+b.dataset.go); }
-    else if (b.dataset.kick != null) N.kick(+b.dataset.kick);
-    menuKey = '';
-  });
-  MN.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter' && e.target.matches('input')) doJoin(e.target.value, mSt); });
-  N.on('status', (s) => { tSt.textContent = N.role === 'guest' || N.role === 'off' ? s : ''; menuKey = ''; });
+  const box = UI.sheet('m-coop', 'Play together', () => closeLobby()), first = lobby(box.body), closeLobby = () => { const on = box.el.classList.contains('open'); box.el.classList.remove('open'); return on; };
+  const openLobby = () => { first.paint(true); box.el.classList.add('open'); };
+  { const b = UI.button('btn glass', 'users', '', 'Co-op'); b.addEventListener('click', openLobby); UI.slots.title.append(b); }
+  UI.onEscape(() => UI.titleOpen() && closeLobby());
+  const inMenu = lobby(UI.slots.menu);
+  // an invite link: the code is filled in, pick a character and join
+  { const j = N.cleanCode(AF.Q.get('join')); if (N.validCode(j)) { first.code.value = inMenu.code.value = j; AF.on('preloaded', openLobby); } }
+  N.on('status', () => { for (const l of lobbies) { l.st.textContent = ''; l.paint(true); } });
   let menuT = 0;
-  AF.onTick('coop-menu', 953, (dt) => { if ((menuT -= dt) > 0) return; menuT = 0.5; if (AF.ui.state && AF.ui.state.menu) renderMenu(); });
+  AF.onTick('coop-menu', 953, (dt) => { if ((menuT -= dt) > 0) return; menuT = 0.5; if (UI.state.menu) inMenu.paint(); });
 
   // ---------------------------------------------------------------- tests (no network: packets go straight into the receive path)
   AF.test('coop: the shared world clock and seed are intact (finite W, seeded hashes)', () => {

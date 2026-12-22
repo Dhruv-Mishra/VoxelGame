@@ -403,8 +403,7 @@ try {
       if (!VT.start) { VT.start = true; A.play('door_car', { vol: bike ? 0 : 1 }); A.play('eng_start', { vol: 0.8 }); }
       A.hold('car-idle', 'eng_idle', (1 - AF.smooth(0.05, 0.3, k)) * 0.9, 0.9 + k * 0.4);
       A.hold('car-run', 'eng_run', AF.smooth(0.02, 0.25, k) * (0.55 + 0.45 * thr), 0.7 + k * 0.85 + thr * 0.08);
-      const slip = Math.abs(car.steer || 0) * Math.abs(car.v);
-      if ((VT.skidT -= dt) <= 0 && (slip > 9 || (I.key('Space') && Math.abs(car.v) > 12))) { VT.skidT = 1.6; A.play('skid', { x: car.x, y: car.y, z: car.z }); }
+      if ((VT.skidT -= dt) <= 0 && (car.slide > 0.4 || (I.key('Space') && Math.abs(car.v) > 12)) && !(car.air > 0)) { VT.skidT = 1.6; A.play('skid', { x: car.x, y: car.y, z: car.z }); }
       if (I.hit('KeyH')) A.play(bike ? 'bike_bell' : 'horn', { x: car.x, y: car.y, z: car.z });
     } else {
       if (VT.start && mode !== 'drive') { VT.start = false; A.play('door_car', { vol: 0.8 }); }
@@ -544,17 +543,6 @@ try {
     if ((fastT += dt) >= 1 / 15) { fastT = 0; scan(); for (const l of loops) if (!l.owned) l.tick(); for (const h of named.values()) h.tick(); }
     if ((slowT += dt) >= 0.25) { const s = slowT; slowT = 0; weigh(); bedTick(s); sprinkle(s); env(); }
     if ((reapT += dt) > 20) { reapT = 0; reap(); }
-  });
-
-  // ---------------------------------------------------------------- settings row: Sound on / off + a volume slider (pause menu)
-  AF.on('ready', () => {
-    const stack = document.querySelector('#m-menu .stack'); if (!stack) return;
-    const row = document.createElement('div'); row.className = 'row';
-    row.innerHTML = '<label>Sound</label><div class="seg"><button data-s="1">On</button><button data-s="0">Off</button></div><input data-k="vol" type="range" min="0" max="1" step="0.05" aria-label="Volume">';
-    const sync = () => { row.querySelectorAll('button').forEach((b) => b.classList.toggle('on', (b.dataset.s === '1') === A.on)); row.querySelector('input').value = String(A.vol); };
-    row.addEventListener('click', (e) => { const b = e.target.closest('[data-s]'); if (b) { A.setOn(b.dataset.s === '1'); if (AF.sfx && AF.sfx.set) AF.sfx.set(A.on); sync(); } e.stopPropagation(); });
-    row.querySelector('input').addEventListener('input', (e) => { A.setVolume(+e.target.value); e.stopPropagation(); });
-    stack.parentNode.insertBefore(row, stack); sync();
   });
 
   // ================================================================ spoken lines + heist music (OWNER: audio)
@@ -810,16 +798,6 @@ try {
       if ((reapVoT += step) > 20) { reapVoT = 0; for (const [id, f] of vo) if (f.buf && AF.clock.t - f.used > 90 && !playing(id)) { A.stats.bytes -= f.bytes; vo.delete(id); } }
     });
 
-    // ---- menu: a music volume slider under the Sound row
-    AF.on('ready', () => {
-      const stack = document.querySelector('#m-menu .stack'); if (!stack) return;
-      const row = document.createElement('div'); row.className = 'row';
-      row.innerHTML = '<label>Music</label><input data-k="musicVol" type="range" min="0" max="1" step="0.05" aria-label="Music volume">';
-      const inp = row.querySelector('input'); inp.value = String(A.musicVol);
-      inp.addEventListener('input', (e) => { A.setMusicVol(+e.target.value); e.stopPropagation(); });
-      row.addEventListener('click', (e) => e.stopPropagation());
-      stack.parentNode.insertBefore(row, stack);
-    });
     AF.test('audio: voice lines resolve to lengths, unknown ids to 0', () => {
       const ids = AF.VO ? Object.keys(AF.VO) : [], n = ids.filter((id) => A.voiceLen(id) > 0).length;
       return { ok: ids.length > 0 && n === ids.length && A.voiceLen('no.such.line') === 0 && A.voice('no.such.line') === 0, info: n + '/' + ids.length + ' lines, manifest ' + (voMan ? Object.keys(voMan).length : 'not loaded') };

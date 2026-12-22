@@ -19,30 +19,30 @@ try {
   AF.basePR = () => {
     const dpr = devicePixelRatio || 1, G = AF.GFX;
     if (AF.SHOT) return AF.clamp(+AF.Q.get('dpr') || 1, 0.5, 3);
-    // menu slider: G.resH device pixels tall in the screen's aspect ratio (default 720p), never above the display
-    if (G.resH > 0) return AF.clamp(G.resH / viewportH, 0.3, AF.MOBILE ? Math.min(dpr, mobileLimit(1024 * 1024)) : Math.max(1, dpr));
+    // G.resH = device pixels on the short side (phones) / tall (desktops), never above the display
+    if (G.resH > 0) return AF.clamp(G.resH / (AF.MOBILE ? Math.min(viewportW, viewportH) : viewportH), 0.3, AF.MOBILE ? Math.min(dpr, mobileLimit(1024 * 1024)) : Math.max(1, dpr));
     if (AF.MOBILE) return Math.min(dpr, 1);
     return Math.min(dpr, G.res > 0 ? G.res : G.tier === 'low' ? 0.8 : G.tier === 'high' ? 1 : 1.25);
   };
   R.setPixelRatio(AF.basePR());
-  // render vs display resolution: the scene + post chain render at AF.renderPR() (the menu's fixed target height, never adjusted at
-  // run time: every change reallocates the canvas + targets); while AF.upscaleOn (61-post) the canvas keeps the display's resolution
-  // (<= 2x CSS px; phones <= 2x the render) and the last pass upscales + sharpens instead of the browser's bilinear stretch.
-  // Everything that changes the resolution calls AF.applyPR().
+  // The scene renders at AF.renderPR() = the base resolution x the dynamic scale AF.drs.k. The targets are allocated once at the base size;
+  // k only moves a viewport inside them (61-post), so it can follow the load every half second without a hitch. The canvas keeps the display's
+  // resolution (<= 2x CSS px; phones <= 2x the base) and the last pass upscales + sharpens. Size changes go through AF.applyPR().
   AF.upscaleOn = false;
-  AF.renderPR = () => AF.basePR();
-  AF.outputPR = () => { const r = AF.renderPR(), d = Math.min(devicePixelRatio || 1, 2); return AF.upscaleOn ? Math.max(r, AF.MOBILE ? Math.min(d, r * 2, mobileLimit(1920 * 1080)) : d) : r; };
+  AF.drs = { k: 1, min: AF.MOBILE ? 0.7 : 0.6, on: !AF.SHOT && !AF.TEST && !AF.Q.has('nodrs'), gpu: 0, cpu: 0 };
+  AF.renderPR = () => AF.basePR() * AF.drs.k;
+  AF.outputPR = () => { const r = AF.basePR(), d = Math.min(devicePixelRatio || 1, 2); return AF.upscaleOn ? Math.max(r, AF.MOBILE ? Math.min(d, r * 2, mobileLimit(1920 * 1080)) : d) : r; };
   AF.applyPR = () => AF.resize();
   R.outputColorSpace = THREE.SRGBColorSpace;
-  R.toneMapping = THREE.ACESFilmicToneMapping;
+  R.toneMapping = THREE.CustomToneMapping;   // afTone (02-shade): one curve on every device
   R.toneMappingExposure = 1.0;
   R.shadowMap.enabled = true;
-  R.shadowMap.type = THREE.PCFSoftShadowMap;
-  // shadow quality (menu): off / low (near map only, <= 1024, Standard cadence) / high (tier default); phones default to off
+  R.shadowMap.type = THREE.PCFShadowMap;
+  // shadow quality: off / low (half-size maps) / high (tier default). 03-shadow owns the maps
   AF.shadowQ = (() => {
     const SQ = ['off', 'low', 'high'], q = AF.Q.get('shadows'); if (SQ.includes(q)) return q;
     if (!AF.TEST && !AF.SHOT) try { const v = localStorage.getItem('portSolace.shadows'); if (SQ.includes(v)) return v; } catch (e) {}
-    return AF.MOBILE ? 'off' : 'high';
+    return 'high';
   })();
   AF.maxAniso = R.capabilities.getMaxAnisotropy();
 
@@ -62,39 +62,8 @@ try {
   S.add(sun); S.add(sun.target);
   AF.hemi = new THREE.HemisphereLight(0xcfe3ff, 0x6b5a3e, 1.1); S.add(AF.hemi);
   AF.amb = new THREE.AmbientLight(0xffffff, 0.35); S.add(AF.amb);
-  // shadow focus: parts set AF.shadowFocus (Vector3) + AF.shadowRadius; default follows the camera target
+  // shadow focus: parts set AF.shadowFocus (Vector3) + AF.shadowRadius; 03-shadow aims the moving-caster map with them
   AF.shadowFocus = new THREE.Vector3(); AF.shadowRadius = 140; AF.camTarget = new THREE.Vector3();
-  // R1: NEAR cascade = three's sun shadow. At street level it hugs the view (small radius = crisp + cheap); from the air it
-  // follows AF.shadowFocus/AF.shadowRadius (camera owners). Everything beyond is covered by the FAR cascade (below).
-  AF.shadowNear = { r: 140, cx: 0, cz: 0 };
-  const _fw = new THREE.Vector3();
-  AF.onTick('shadow-follow', 890, () => {
-    const d = AF.time.sunDir, cp = cam.position;
-    let gy = 0; try { gy = AF.W ? Math.max(0, AF.W.groundY(cp.x, cp.z) || 0) : 0; } catch (e) { gy = 0; }
-    const alt = cp.y - gy;
-    const far = AF.gfx && AF.gfx.far && AF.gfx.far.on;
-    let r = AF.shadowRadius, fx = AF.shadowFocus.x, fz = AF.shadowFocus.z;
-    if (far) {
-      cam.getWorldDirection(_fw); _fw.y = 0; const l = _fw.length() || 1; _fw.multiplyScalar(1 / l);
-      const rStreet = AF.GFX.cinema ? 48 : AF.GFX.tier === 'ultra' ? 42 : AF.GFX.tier === 'high' && !AF.GFX.lite ? 36 : 30;
-      const k = AF.smooth(12, 60, alt);                       // 0 street .. 1 aerial
-      const rs = rStreet, cxs = cp.x + _fw.x * rs * 0.72, czs = cp.z + _fw.z * rs * 0.72;
-      r = AF.lerp(rs, Math.min(AF.shadowRadius, AF.GFX.lite || AF.GFX.tier === 'low' ? 80 : 110), k);   // beyond: the far cascade (similar texel size from the air)
-      fx = AF.lerp(cxs, fx, k); fz = AF.lerp(czs, fz, k);
-      r = Math.round(r / 4) * 4;
-    } else if (AF.MOBILE || AF.shadowQ === 'low') r = Math.min(r, alt < 30 ? (AF.MOBILE ? 30 : 36) : 72);   // phones / Low: a small near map (fewer casters, sharper texels)
-    AF.shadowNear.r = r; AF.shadowNear.cx = fx; AF.shadowNear.cz = fz; AF.shadowNear.k = far ? AF.smooth(12, 60, alt) : 0;
-    const fy = AF.shadowFocus.y || 0;
-    if (sc.right !== r || sc.far !== 400 + r + 60) { sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.far = 400 + r + 60; sc.updateProjectionMatrix(); sun.shadow.bias = -0.36 / (sc.far - sc.near); }
-    // texel snapping in LIGHT space (no shimmer while the camera moves)
-    const texel = (2 * r) / sun.shadow.mapSize.x;
-    const lz = _lz.copy(d).normalize(), lx = _lx.set(0, 1, 0).cross(lz); if (lx.lengthSq() < 1e-6) lx.set(1, 0, 0); lx.normalize(); const ly = _ly.copy(lz).cross(lx);
-    const px = Math.round((fx * lx.x + fy * lx.y + fz * lx.z) / texel) * texel, py = Math.round((fx * ly.x + fy * ly.y + fz * ly.z) / texel) * texel;
-    const pz = fx * lz.x + fy * lz.y + fz * lz.z;
-    sun.target.position.set(lx.x * px + ly.x * py + lz.x * pz, lx.y * px + ly.y * py + lz.y * pz, lx.z * px + ly.z * py + lz.z * pz);
-    sun.position.copy(sun.target.position).addScaledVector(d, 400);
-  });
-  const _lx = new THREE.Vector3(), _ly = new THREE.Vector3(), _lz = new THREE.Vector3();
 
   // dynamic near plane (PERF.md §3, locked): 24-bit depth precision is ~ d^2 / (near * 2^24), so a fixed 0.08 m near plane
   // z-fights from ~150 m on Windows (ANGLE / D3D11). On foot / driving 0.1 m; from the air it grows with altitude and the
@@ -158,8 +127,8 @@ try {
       while (uploadHead < queue.length && count < 8 && bytes < 8 * 1048576 && performance.now() - started < 4) {
         const geo = queue[uploadHead]; queue[uploadHead++] = null;
         if (geo.userData.memDisposed || !geo.attributes.position.array) continue;
-        for (const attribute of Object.values(geo.attributes)) if (attribute.array) bytes += attribute.array.byteLength;
-        if (geo.index && geo.index.array) bytes += geo.index.array.byteLength;
+        if (geo.userData.packed) bytes += geo.userData.bytes;
+        else { for (const attribute of Object.values(geo.attributes)) if (attribute.array) bytes += attribute.array.byteLength; if (geo.index && geo.index.array) bytes += geo.index.array.byteLength; }
         uploadMesh.geometry = geo;
         // Three uploads the entire buffer even for one triangle. Don't transform an
         // entire off-screen neighbourhood just to make the buffer resident.
@@ -191,44 +160,26 @@ try {
     notice.addEventListener('click', () => location.reload());
     document.body.appendChild(notice);
   };
+  // iOS drops WebGL contexts and whole pages while the app is in the background. The world cannot be re-uploaded (its CPU copies are
+  // released), so the page reloads itself and the player continues where they stood: a small note in sessionStorage, good for 20 minutes.
+  const BACK = 'portSolace.back';
+  AF.comeBack = {
+    note(force) { try { const P = AF.player, q = P && isFinite(P.x) ? P : null; if (!q || !AF.ready || AF.TEST || AF.mode === 'cine' || (!force && !document.hidden)) return; sessionStorage.setItem(BACK, JSON.stringify({ t: Date.now(), x: +q.x.toFixed(2), y: +(q.y + 0.1).toFixed(2), z: +q.z.toFixed(2), yaw: +(q.yaw || 0).toFixed(2), who: AF.playerId || (AF.ui && AF.ui.state && AF.ui.state.pick) || null, hours: +AF.time.hours.toFixed(2), auto: !!force })); } catch (e) { /* storage blocked */ } },
+    take() { try { const v = JSON.parse(sessionStorage.getItem(BACK) || 'null'); sessionStorage.removeItem(BACK); return v && v.auto && Date.now() - v.t < 1.2e6 && isFinite(v.x + v.y + v.z) ? v : null; } catch (e) { return null; } },
+  };
+  const recover = () => {
+    let n = 0; try { n = +sessionStorage.getItem('portSolace.resets') || 0; sessionStorage.setItem('portSolace.resets', String(n + 1)); } catch (e) { n = 9; }
+    AF.comeBack.note(true); if (n >= 2) { graphicsNotice(); return; }      // a device that keeps failing gets the button, not a loop
+    if (!document.hidden) location.reload(); else document.addEventListener('visibilitychange', () => { if (!document.hidden) location.reload(); }, { once: true });
+  };
   cv.addEventListener('webglcontextlost', (event) => {
-    event.preventDefault(); AF.contextLost = true; graphicsReset = true; AF.paused = true; graphicsNotice();
+    event.preventDefault(); if (graphicsReset) return; AF.contextLost = true; graphicsReset = true; AF.paused = true; AF.emit('graphics-lost'); recover();
   });
-  cv.addEventListener('webglcontextrestored', () => {
-    AF.contextLost = false; AF.paused = true; graphicsNotice();
-  });
+  setTimeout(() => { try { if (!graphicsReset) sessionStorage.removeItem('portSolace.resets'); } catch (e) { /* storage blocked */ } }, 180000);
   // near sun shadows re-render every frame on High, every 2nd on Balanced, every 3rd on Standard + Low (the map stays consistent in between)
   R.shadowMap.autoUpdate = false;
-  // the shadow pass tests layers against the camera it is given: hand it a view that also sees layer 1 (shadow-only casters,
-  // e.g. coarse stand-ins for full regions outside the near cascade) while the main camera sees layer 0 only
-  const shadowView = AF.shadowView = new THREE.Camera(); shadowView.layers.enable(1);
-  const smRender = R.shadowMap.render.bind(R.shadowMap);
-  R.shadowMap.render = (lights, scene, camera) => { if (scene !== S) return smRender(lights, scene, camera); shadowView.layers.mask = camera.layers.mask | 2; return smRender(lights, scene, shadowView); };
   const lastSF = { x: 0, z: 0 };
-  // A tower's enclosing sphere can cover several streets. The merged city's bounds
-  // are already in world space, so test the tighter boxes without transforming them.
-  const frustum = new THREE.Frustum(), viewProjection = new THREE.Matrix4(), shadowOnly = [], outsideSun = [];
-  const drawWorld = () => {
-    cam.updateMatrixWorld();
-    frustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
-    // Use this frame's snapped light projection, not the previous shadow map.
-    const refresh = sun.castShadow && R.shadowMap.needsUpdate;
-    if (refresh) sun.shadow.updateMatrices(sun);
-    const light = sun.shadow.getFrustum();
-    const group = AF.world.group;
-    if (group) for (const m of group.children) {
-      if (!m.visible || !m.geometry?.userData.releaseStatic || !m.frustumCulled) continue;
-      const box = m.geometry.boundingBox;
-      if (refresh && m.castShadow && !light.intersectsBox(box)) { m.castShadow = false; outsideSun.push(m); }
-      if (m.layers.mask === 1 && !frustum.intersectsBox(box)) { m.layers.set(1); shadowOnly.push(m); }
-    }
-    try { AF.renderFrame(); }
-    finally {
-      for (const m of shadowOnly) m.layers.set(0);
-      for (const m of outsideSun) m.castShadow = true;
-      shadowOnly.length = outsideSun.length = 0;
-    }
-  };
+  const drawWorld = () => { AF.cull.begin(cam); try { AF.renderFrame(); } finally { AF.cull.end(); } };   // 03-visibility
   // world matrices once per frame, before the scene renders, for visible subtrees only (PERF.md §3): three's own pass also walked
   // every hidden pool / template / far avatar (~4 700 objects recomposed each render, ~1 ms on a fast desktop, 4 ms on a laptop).
   // A hidden subtree is marked stale when its parent moved and catches up the frame it is shown. Objects whose matrixWorld is read
@@ -310,6 +261,29 @@ try {
     }
     idleFrame = AF.clock.frame; FS.idleRuns++; FS.idleT = AF.clock.t; FS.idleMs = performance.now() - t0; FS.maxIdleMs = Math.max(FS.maxIdleMs, FS.idleMs);
   };
+  // FRAME GENERATION (61-post generate): a refresh the cap skips shows the last frame reprojected to where the camera is by now
+  const FG = AF.frameGen = { on: !AF.Q.has('nogen'), ok: true, shown: 0 };
+  // ---- load governor: GPU ms (timer query, else a fence polled from timeouts) and CPU ms of a frame, sampled every few frames. The
+  // resolution scale follows the GPU; on 'auto' the frame cap follows both (AF.gfx.quality)
+  const D = AF.drs, gl0 = R.getContext(), TQ = gl0.getExtension('EXT_disjoint_timer_query_webgl2'); let tq = null, tqT = 0, dT = 0, hot = 0, cool = 0, cpu0 = 0, sampleN = 0;
+  const gpuSample = (ms) => { if (ms > 0 && ms < 200) D.gpu = D.gpu ? D.gpu + (ms - D.gpu) * 0.25 : ms; };
+  const gpuBegin = () => { cpu0 = performance.now(); if (!D.on || tq || ++sampleN % 5) return; if (TQ) { tq = gl0.createQuery(); gl0.beginQuery(TQ.TIME_ELAPSED_EXT, tq); } else if (gl0.fenceSync) tq = 1; };
+  const gpuEnd = () => {
+    D.cpu += (performance.now() - cpu0 - D.cpu) * 0.1; if (!tq || !D.on) return;
+    if (TQ) { if (tqT) return; gl0.endQuery(TQ.TIME_ELAPSED_EXT); tqT = performance.now(); const poll = () => { if (AF.contextLost) return; const done = gl0.getQueryParameter(tq, gl0.QUERY_RESULT_AVAILABLE); if (!done && performance.now() - tqT < 400) { setTimeout(poll, 12); return; } if (done && !gl0.getParameter(TQ.GPU_DISJOINT_EXT)) gpuSample(gl0.getQueryParameter(tq, gl0.QUERY_RESULT) / 1e6); gl0.deleteQuery(tq); tq = null; tqT = 0; }; setTimeout(poll, 12); return; }
+    if (tq !== 1) return; const f = gl0.fenceSync(gl0.SYNC_GPU_COMMANDS_COMPLETE, 0), t0 = performance.now(); gl0.flush(); tq = f;
+    const poll = () => { if (AF.contextLost) return; if (gl0.getSyncParameter(f, gl0.SYNC_STATUS) !== gl0.SIGNALED && performance.now() - t0 < 200) { setTimeout(poll, 2); return; } gpuSample(performance.now() - t0); gl0.deleteSync(f); tq = null; }; setTimeout(poll, 2);
+  };
+  const govern = (dt) => {
+    if (!D.on || (dT += dt) < 0.5) return; dT = 0; if (AF.stream.loading || AF.stream.traveling || !D.gpu) return;
+    const iv = AF.fpsCap > 0 ? 1000 / AF.fpsCap : Math.max(rafEma, 6.9), room = iv * (AF.fpsCap === 30 && FG.on ? 0.55 : 0.82);      // a generated frame needs its share too
+    if (D.gpu > room && D.k > D.min) D.k = Math.max(D.min, D.k - (D.gpu > room * 1.3 ? 0.12 : 0.06)); else if (D.gpu < room * 0.68 && D.k < 1) D.k = Math.min(1, D.k + 0.04);
+    if (AF.gfx.quality !== 'auto') return;
+    // auto: earn 60 fps, fall back to 30 + generated frames when it cannot be held (once a minute at most)
+    const busy = Math.max(D.gpu, D.cpu);
+    if (AF.fpsCap === 30) { cool = busy < 9.5 && D.k > 0.95 && rafEma < 18 ? cool + 0.5 : 0; if (cool > 6 && !(AF.gfx.demoted > 1)) { cool = 0; AF.fpsCap = 60; } }
+    else if (AF.fpsCap === 60) { hot = busy > 15.5 || (AF.fps < 50 && rafEma < 18 && busy > 11) ? hot + 0.5 : Math.max(0, hot - 0.25); if (hot > 3) { hot = 0; AF.gfx.demoted = (AF.gfx.demoted || 0) + 1; AF.fpsCap = 30; } }
+  };
   const loop = (now) => {
     requestAnimationFrame(loop);
     if (rafLast) rafEma += (Math.min(50, now - rafLast) - rafEma) * 0.05; rafLast = now;
@@ -317,12 +291,12 @@ try {
     const cap = AF.SHOT || AF.TEST ? 0 : AF.fpsCap; FS.capped = cap > 0;
     if (cap > 0) {
       const iv = 1000 / cap;
-      if (now - slot < iv - Math.min(4, rafEma * 0.4)) { runIdle(); return; }
+      if (now - slot < iv - Math.min(4, rafEma * 0.4)) { if (FG.on && FG.ok && now - last < iv * 1.5) FG.shown += AF.post.generate((now - last) / iv) ? 1 : 0; runIdle(); return; }
       slot = now - slot > iv * 2 ? now : slot + iv;
     }
     const dt = Math.min(0.1, (now - last) / 1000); last = now; lastTick = now;
     fpsAcc += dt; fpsN++; if (fpsAcc > 0.5) { AF.fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0; }
-    frame(dt);
+    gpuBegin(); frame(dt); gpuEnd(); govern(dt);
     if (!AF.SHOT && !AF.TEST && AF.clock.frame - idleFrame >= 2) { runIdle(AF.MOBILE ? 1 : 1.5); FS.fallback++; }
   };
   requestAnimationFrame(loop);
@@ -357,23 +331,26 @@ try {
   AF.CULL = { dist: 150, shadow: 40, radius: 3.5, list: [], inst: [], frame: 0, stats: { managed: 0, culled: 0, noShadow: 0, emptyInst: 0 } };
   const C = AF.CULL, v = new THREE.Vector3();
   if (AF.MOBILE) { C.dist = 75; C.shadow = 25; }
-  const skipNames = new Set(['world', 'sky', 'clouds', 'land-horizon']);
-  const collect = () => {
-    C.list.length = 0; C.inst.length = 0;
-    for (const top of AF.scene.children) {
-      if (skipNames.has(top.name) || top.isLight || top.isCamera) continue;
-      top.traverse((o) => {
-        if (o.isInstancedMesh && AF.mat.splitInstanced) AF.mat.splitInstanced(o);
-        if (o.isInstancedMesh && (o.layers.mask === 1 || o.userData.afEmpty)) { C.inst.push(o); return; }
-        if (!(o.isMesh) || o.isInstancedMesh || o.frustumCulled === false || !o.geometry) return;
-        const g = o.geometry; if (!g.boundingSphere) g.computeBoundingSphere();
-        const s = o.matrixWorld.elements; const sc = Math.max(Math.hypot(s[0], s[1], s[2]), Math.hypot(s[8], s[9], s[10]));
-        if (!g.boundingSphere || g.boundingSphere.radius * sc > C.radius) return;
-        if (o.userData.afCast === undefined) o.userData.afCast = o.castShadow;
-        C.list.push(o);
-      });
-    }
-    C.stats.managed = C.list.length;
+  const skipNames = new Set(['world', 'outland', 'sky', 'clouds', 'land-horizon']);
+  // the scene is walked a slice of objects a frame into the next pair of lists (one walk of ~9 000 objects was a hitch every 90 frames)
+  let cur = 0, seen = 0, nl = [], ni = [];
+  const note = (o) => {
+    seen++;
+    if (o.isInstancedMesh && AF.mat.splitInstanced) AF.mat.splitInstanced(o);
+    if (o.isInstancedMesh && (o.layers.mask === 1 || o.userData.afEmpty)) { ni.push(o); return; }
+    if (!(o.isMesh) || o.isInstancedMesh || o.frustumCulled === false || !o.geometry) return;
+    if (o.geometry.userData.positionScale) o.geometry = AF.unpackProp(o.geometry);   // a packed prop source drawn directly
+    const g = o.geometry; if (!g.boundingSphere) g.computeBoundingSphere();
+    const s = o.matrixWorld.elements; const sc = Math.max(Math.hypot(s[0], s[1], s[2]), Math.hypot(s[8], s[9], s[10]));
+    if (!g.boundingSphere || g.boundingSphere.radius * sc > C.radius) return;
+    if (o.userData.afCast === undefined) o.userData.afCast = o.castShadow;
+    nl.push(o);
+  };
+  const collect = (max) => {
+    const ch = AF.scene.children; seen = 0;
+    while (cur < ch.length && seen < max) { const top = ch[cur++]; if (!skipNames.has(top.name) && !top.isLight && !top.isCamera) top.traverse(note); }
+    if (cur < ch.length) return;
+    const l = C.list, i = C.inst; C.list = nl; C.inst = ni; nl = l; ni = i; nl.length = ni.length = 0; cur = 0; C.stats.managed = C.list.length;
   };
   // plain voxel-material meshes never displace vertices, so their bounding spheres are exact: parts that opted out of frustum
   // culling (static signs, clocks, swinging props, far ships) get it back. Instanced/points/lines keep their own flags.
@@ -391,9 +368,9 @@ try {
   AF.onTick('dyn-cull-ready', 884, () => { if (AF.ready && !reculled) { reculled = true; recull(); } });
   AF.onTick('dyn-cull', 885, () => {
     if (!AF.ready) return;
-    if (C.frame++ % 90 === 0) collect();
+    collect(C.frame++ && !AF.TEST ? 140 : 1e9);
     const cp = AF.camera.position; let culled = 0, ns = 0;
-    const L = C.list, n = L.length, part = 3, k = C.frame % part;
+    const L = C.list, n = L.length, part = AF.TEST ? 3 : 5, k = C.frame % part;
     for (let i = k; i < n; i += part) {
       const o = L[i]; v.setFromMatrixPosition(o.matrixWorld);
       const d = v.distanceTo(cp);
@@ -453,20 +430,20 @@ try {
     }
   }
   if (AF.MOBILE) { G.tier = 'low'; G.cinema = false; G.auto = false; }
-  // per-tier settings (read by R1 code every frame). near/far = shadow map sizes, lights = physical point lights, ao = SAO samples,
+  // per-tier settings. shadow = [near px, near m, far px, far m, moving px, moving m] (03-shadow), lights = lamps lit per pixel indoors,
+  // ao = AO taps (0 off), rays = sun shafts.
   // THE LOD TABLE (every system reads AF.LOD, filled from here): regLod/farLod = metres to the 0.5 m coarse / 1 m far region copies,
   // lod = near props, propCull = far props hidden beyond, outland = quadtree split distance per tile size, flora = [mid, near, far]
   // tree LOD distances. Loading runs AF.LOD.prefetch (01-stream) farther out than these display ranges.
-  // Full-fidelity ranges (lod, regLod, outland, flora mid/near) are 2.5x the Sep 2026 table (outland meshing runs on workers).
   const TIER = {
-    ultra: { near: 4096, far: 2048, farR: 380, env: 1.0, pat: 1, win: 1, ao: 12, lights: 8, pools: 24, regLod: 375, farLod: 560, lod: 175, propCull: 700, outland: 2.0, flora: [175, 450, 960] },
-    high: { near: 2048, far: 2048, farR: 340, env: 0.85, pat: 1, win: 1, ao: 6, lights: 4, pools: 16, regLod: 238, farLod: 360, lod: 112, propCull: 300, outland: 1.75, flora: [162, 400, 880] },
-    lite: { near: 2048, far: 1536, farR: 320, env: 0.85, pat: 1, win: 1, ao: 0, lights: 2, pools: 8, regLod: 200, farLod: 300, lod: 88, propCull: 240, outland: 1.2, flora: [112, 262, 720] },
-    low: { near: 1024, far: 1024, farR: 300, env: 0.0, pat: 0, win: 0, ao: 0, lights: 2, pools: 0, regLod: 162, farLod: 245, lod: 80, propCull: 200, outland: 0.95, flora: [70, 200, 480] },
-    cinema: { near: 4096, far: 4096, farR: 420, env: 1.0, pat: 1, win: 1, lod: 500, ao: 16, lights: 12, pools: 24, regLod: 550, farLod: 825, propCull: 2000, outland: 2.5, flora: [225, 600, 1400] },
+    ultra: { shadow: [2048, 48, 2048, 300, 2048, 30], msaa: 4, ao: 10, rays: 1, lights: 4, pat: 1, win: 1, regLod: 230, farLod: 420, lod: 110, propCull: 420, outland: 1.7, flora: [120, 320, 900] },
+    high: { shadow: [2048, 46, 2048, 240, 1024, 24], msaa: 2, ao: 6, rays: 1, lights: 4, pat: 1, win: 1, regLod: 150, farLod: 300, lod: 76, propCull: 280, outland: 1.35, flora: [90, 240, 760] },
+    lite: { shadow: [1536, 42, 1536, 200, 1024, 20], msaa: 0, ao: 0, rays: 0, lights: 3, pat: 1, win: 1, regLod: 118, farLod: 240, lod: 60, propCull: 220, outland: 1.05, flora: [70, 190, 640] },
+    low: { shadow: [1024, 36, 1024, 170, 512, 14], msaa: 0, ao: 0, rays: 0, lights: 2, pat: 1, win: 1, regLod: 92, farLod: 190, lod: 46, propCull: 170, outland: 0.85, flora: [48, 140, 460] },
+    cinema: { shadow: [4096, 60, 4096, 380, 2048, 34], msaa: 4, ao: 12, rays: 1, lights: 4, pat: 1, win: 1, regLod: 550, farLod: 825, lod: 400, propCull: 2000, outland: 2.5, flora: [225, 600, 1400] },
   };
   AF.gfx.TIER = TIER;
-  const mobileTier = { ...TIER.low, far: 0, env: 0, lights: 0, pools: 6, regLod: 96, farLod: 180, lod: 48, propCull: 180 };
+  const mobileTier = { ...TIER.low, shadow: [1024, 34, 1024, 160, 512, 12], win: 1, regLod: 80, farLod: 165, lod: 40, propCull: 150, outland: 0.8, flora: [40, 120, 420] };
   if (AF.MOBILE) TIER.low = mobileTier;
   const cur = AF.gfx.tierCfg = () => AF.MOBILE ? mobileTier : G.cinema ? TIER.cinema : G.lite && G.tier === 'high' ? TIER.lite : (TIER[G.tier] || TIER.ultra);
   const texSeen = new WeakSet();
@@ -484,23 +461,19 @@ try {
   AF.gfx.sharpenTextures = sharpenTextures;
   const applyTier = () => {
     if (AF.MOBILE) { G.tier = 'low'; G.cinema = false; G.auto = false; }
-    const T = cur(), sun = AF.sun, view = AF.lodScale || 1;
+    const T = cur(), view = AF.lodScale || 1;
     AF.LOD_DIST = (T.lod || 110) * view;
     AF.REGION_LOD = (T.regLod || 130) * view;
     AF.FAR_LOD = (T.farLod || 1e9) * view;
     AF.PROP_CULL = (T.propCull || 900) * view;
     const fl = T.flora, near = Math.min(800, fl[1] * view);
     Object.assign(AF.LOD, { view, props: AF.LOD_DIST, region: AF.REGION_LOD, far: AF.FAR_LOD, cull: AF.PROP_CULL, outland: T.outland * view, floraMid: Math.min(near - 30, fl[0] * view), floraNear: near, floraFar: Math.min(1600, fl[2] * view), prefetch: AF.stream.PREFETCH });
-    if (AF.gfx.pools) AF.gfx.pools.max = T.pools;
     if (AF.atmos && AF.atmos.setLights) AF.atmos.setLights(T.lights);
     AF.shadowDirty = true;
     if (AF.ready) AF.applyPR(); else R.setPixelRatio(AF.outputPR());
     if (AF.ready) { try { sharpenTextures(); } catch (e) { AF.warnOnce('aniso', e); } }
-    const nearSize = AF.shadowQ === 'low' ? Math.min(T.near, 1024) : T.near;
-    if (sun && sun.shadow.mapSize.x !== nearSize) { sun.shadow.mapSize.set(nearSize, nearSize); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
     U.uPatK.value = T.pat; U.uWinK.value = T.win;
-    U.uShadowFast.value = !G.cinema && (AF.MOBILE || G.tier === 'low' || G.lite || AF.shadowQ === 'low') ? 1 : 0;
-    if (AF.gfx.far) AF.gfx.far.resize(T.far, T.farR);
+    if (AF.shadow) AF.shadow.apply();
   };
   G.onChange(applyTier);
   // view distance (menu slider, 0.6..2.5 desktop / 1.5 phones): scales region, cluster, prop, outland and flora LOD ranges together
@@ -514,175 +487,37 @@ try {
     try { localStorage.setItem('portSolace.resH', String(G.resH)); } catch (e) {}
     AF.applyPR();
   };
-  // ---------------------------------------------------------------- auto tier (only while G.auto: no saved/forced choice; never in ?shot / ?test)
-  // Down one step after 3 s of frames 32 % over the frame target (the fps cap interval, 16.7 ms uncapped); never up. The render
-  // resolution itself never moves at run time (no dynamic resolution: each change reallocated the canvas and every target).
+  // ---------------------------------------------------------------- quality: the one graphics setting (menu)
+  // 'auto' picks a tier from the GPU, lets the governor (loop) move the resolution scale and earn 60 fps; the others pin a preset.
+  // The finer switches (tier, resolution, view distance, shadows, cap) stay available to harnesses through localStorage / AF.gfx.
   {
-    const LADDER = ['low', 'lite', 'high', 'ultra'];
-    const target = () => (AF.fpsCap > 0 ? 1000 / AF.fpsCap : 16.7);
-    let ema = target(), slowT = 0, grace = 2;
-    G.onChange(() => { ema = target(); slowT = 0; grace = Math.max(grace, 2); });
-    AF.onTick('gfx-adapt', 960, (dt) => {
-      if (!G.auto || AF.SHOT || AF.TEST || !AF.ready || AF.paused || document.hidden || G.cinema || AF.stream.traveling || AF.stream.loading) return;   // cinema: never downgrade
-      const ms = dt * 1000; if (ms <= 0 || ms > 250) return;
-      if (grace > 0) { grace -= dt; return; }                 // tier switches reallocate targets and recompile: ignore that hitch
-      const tg = target();
-      ema += (ms - ema) * 0.08;
-      const i = LADDER.indexOf(G.name);
-      if (ema > tg * 1.32) slowT += dt; else slowT = Math.max(0, slowT - dt);
-      if (slowT > 3 && i > 0) { slowT = 0; grace = 30; const to = LADDER[i - 1]; AF.stream.regfx(() => G.set(to, 'slow frames')); return; }
-    });
+    const LS = (k) => { try { return localStorage.getItem('portSolace.' + k); } catch (e) { return null; } };
+    const dpr = devicePixelRatio || 1, weak = AF.gfx.integrated || /mali|adreno [1-5]|powervr|swiftshader|software|llvmpipe/i.test(AF.gfx.gpu || '');
+    const Q = AF.MOBILE ? {
+      auto: { resH: weak ? 480 : 600, fps: 30, lod: 1 }, performance: { resH: 432, fps: 30, lod: 0.8 }, balanced: { resH: 600, fps: 30, lod: 1 }, quality: { resH: 720, fps: 60, lod: 1.25 },
+    } : {
+      auto: { tier: weak ? 'lite' : 'high', resH: weak ? 720 : 1080, fps: 60, lod: 1 }, performance: { tier: 'low', resH: 720, fps: 60, lod: 0.85 }, balanced: { tier: 'high', resH: 1080, fps: 60, lod: 1 }, quality: { tier: 'ultra', resH: Math.min(1440, Math.round((innerHeight || 1080) * dpr)), fps: 0, lod: 1.15 },
+    };
+    AF.gfx.presets = Q;
+    AF.gfx.setQuality = (q, boot) => {
+      if (!Q[q]) q = 'auto'; const p = Q[q]; AF.gfx.quality = q; AF.gfx.demoted = 0;
+      if (!boot) { try { localStorage.setItem('portSolace.quality', q); for (const k of ['gfx', 'resH', 'lod', 'fps']) localStorage.removeItem('portSolace.' + k); } catch (e) { /* storage blocked */ } }
+      const pin = (k) => (boot ? LS(k) : null);      // explicit developer overrides win at boot
+      if (pin('fps') === null) AF.fpsCap = p.fps; if (pin('resH') === null) G.resH = p.resH; if (pin('lod') === null) AF.lodScale = p.lod; AF.drs.k = 1;
+      const go = () => { if (p.tier && !G.forced && pin('gfx') === null) G.set(p.tier, 'quality ' + q); applyTier(); if (AF.ready) AF.applyPR(); if (AF.flora && AF.flora.refresh) AF.flora.refresh(); };
+      if (boot || !AF.ready || AF.TEST) go(); else AF.stream.regfx(go);
+    };
+    G.auto = false;
+    if (!AF.TEST && !AF.SHOT) AF.gfx.setQuality(LS('quality') || 'auto', true); else AF.gfx.quality = 'fixed';
   }
 
-  // ---------------------------------------------------------------- FAR shadow cascade (R1)
-  // A second, wide sun depth map (±farR m) rendered by R1 from the static world only (region base + far-LOD meshes), refreshed when
-  // the sun turns > 0.2° or the view centre moves > 32 m (never per frame). The voxel shader blends three's near map into it.
-  {
-    const F = AF.gfx.far = { on: !AF.MOBILE && !AF.Q.has('nofar') && AF.shadowQ === 'high', size: 0, R: 380, rt: null, renders: 0, ms: 0, dir: new THREE.Vector3(), cx: 1e9, cz: 1e9, dirty: true, frameN: 0 };
-    const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.BackSide });
-    const fcam = F.cam = new THREE.OrthographicCamera(-380, 380, 380, -380, 1, 1600); fcam.layers.enable(1);
-    const fscene = new THREE.Scene(); fscene.overrideMaterial = depthMat; fscene.matrixWorldAutoUpdate = false;
-    const bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
-    F.resize = (size, rad) => {
-      if (!F.on) { U.uFarOn.value = 0; return; }
-      if (F.size !== size) {
-        if (F.rt) F.rt.dispose();
-        F.rt = new THREE.WebGLRenderTarget(size, size, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false, depthBuffer: true });
-        F.rt.texture.name = 'af.farShadow'; F.size = size; F.dirty = true;
-      }
-      if (F.R !== rad) { F.R = rad; F.dirty = true; }
-      U.uFarMap.value = F.rt.texture; U.uFarTexel.value.set(1 / size, (2 * rad) / size);
-      U.uFarBias.value = 0.00025 + ((2 * rad) / size) * 0.0009;
-    };
-    const fw = new THREE.Vector3(), cc = new THREE.Color(), farFrustum = new THREE.Frustum(), farVP = new THREE.Matrix4();
-    const hid = [], shown = [];
-    F.render = () => {
-      const t0 = performance.now();
-      const wg = AF.world && AF.world.group; if (!wg || !F.rt) return;
-      const d = AF.time.sunDir;
-      fcam.left = -F.R; fcam.right = F.R; fcam.top = F.R; fcam.bottom = -F.R; fcam.near = 1; fcam.far = 1600; fcam.updateProjectionMatrix();
-      fcam.position.set(F.cx, 0, F.cz).addScaledVector(d, 800); fcam.up.set(0, 1, 0); if (Math.abs(d.y) > 0.99) fcam.up.set(0, 0, 1);
-      fcam.lookAt(F.cx, 0, F.cz); fcam.updateMatrixWorld(true);
-      farFrustum.setFromProjectionMatrix(farVP.multiplyMatrices(fcam.projectionMatrix, fcam.matrixWorldInverse));
-      // static casters only: hide glass/water/non-casters and swap near-LOD props for their far versions
-      if (AF.world.lod) for (const r of AF.world.lod.values()) { if (r.near && r.near.visible) { r.near.visible = false; hid.push(r.near); if (r.far && !r.far.visible) { r.far.visible = true; shown.push(r.far); } } }
-      for (const m of wg.children) if (m.visible && (!m.castShadow || m.name === 'water' ||
-        (m.geometry?.userData.releaseStatic && m.frustumCulled && !farFrustum.intersectsBox(m.geometry.boundingBox)))) { m.visible = false; hid.push(m); }
-      fscene.children.push(wg);
-      const prevRT = R.getRenderTarget(), prevAuto = R.autoClear, prevSM = R.shadowMap.autoUpdate; R.getClearColor(cc); const prevA = R.getClearAlpha();
-      try {
-        R.shadowMap.autoUpdate = false;
-        R.setRenderTarget(F.rt); R.setClearColor(0xffffff, 1); R.autoClear = true; R.clear(true, true, true);
-        R.render(fscene, fcam);
-      } finally {
-        fscene.children.length = 0;
-        for (const m of hid) m.visible = true; for (const m of shown) m.visible = false;
-        hid.length = shown.length = 0;
-        R.setRenderTarget(prevRT); R.setClearColor(cc, prevA); R.autoClear = prevAuto; R.shadowMap.autoUpdate = prevSM;
-      }
-      U.uFarMat.value.multiplyMatrices(bias, farVP);
-      U.uFarOn.value = 1; F.dir.copy(d); F.renders++; F.ms = Math.round((performance.now() - t0) * 10) / 10; F.dirty = false;
-    };
-    F.update = (force) => {
-      if (!F.on || !AF.ready && !force) { U.uFarOn.value = 0; return; }
-      const cp = cam.position; cam.getWorldDirection(fw); fw.y = 0; const l = fw.length() || 1; fw.multiplyScalar(1 / l);
-      let cx = cp.x + fw.x * F.R * 0.5, cz = cp.z + fw.z * F.R * 0.5;
-      const bounds = AF.PLAN.world.bounds;
-      cx = AF.clamp(cx, bounds.x0 + 40, bounds.x1 - 40); cz = AF.clamp(cz, bounds.z0 + 40, bounds.z1 - 40);
-      cx = Math.round(cx / 32) * 32; cz = Math.round(cz / 32) * 32;
-      const moved = cx !== F.cx || cz !== F.cz, turned = F.dir.angleTo(AF.time.sunDir) > 0.0035;
-      F.frameN++;
-      if (force || F.dirty || moved || turned || F.frameN > 900) { F.cx = cx; F.cz = cz; F.frameN = 0; F.render(); }
-    };
-    AF.onTick('far-shadow', 891, () => { try { F.update(false); } catch (e) { AF.warnOnce('far shadow failed', e); F.on = false; U.uFarOn.value = 0; } });
-    AF.on('ready', () => { try { F.update(true); } catch (e) { AF.warnOnce('far shadow failed', e); } });
-  }
   applyTier();
   AF.gfx.setShadows = (q) => {
     if (!['off', 'low', 'high'].includes(q) || q === AF.shadowQ) return;
     AF.shadowQ = q; try { localStorage.setItem('portSolace.shadows', q); } catch (e) {}
-    AF.sun.castShadow = q !== 'off';
-    const F = AF.gfx.far; F.on = q === 'high' && !AF.MOBILE && !AF.Q.has('nofar'); F.dirty = true; if (!F.on) U.uFarOn.value = 0;
     applyTier();
   };
   AF.on('ready', () => { try { sharpenTextures(); } catch (e) { AF.warnOnce('aniso', e); } });
-
-  // ---------------------------------------------------------------- environment reflections (PMREM of R2's AF.sky.envScene; analytic fallback)
-  {
-    const E = AF.gfx.env = { on: !AF.MOBILE && AF.gfx.halfFloatTargets && !AF.Q.has('noenv'), rt: null, ver: -1, t: 0, n: 0, ms: 0, src: '' };
-    let pmrem = null;
-    // fallback: a gradient sphere fed by the atmosphere's sky uniforms (or fixed golden-hour colours)
-    const fbU = { uZen: { value: new THREE.Color(0x5a8ccc) }, uHor: { value: new THREE.Color(0xf0d0a0) }, uGnd: { value: new THREE.Color(0x3a3026) }, uSunDir: { value: new THREE.Vector3(0.5, 0.3, 0.3) }, uSunCol: { value: new THREE.Color(0xffd9a0) }, uSunK: { value: 1 } };
-    const fbMat = new THREE.ShaderMaterial({
-      uniforms: fbU, side: THREE.BackSide, depthWrite: false, fog: false,
-      vertexShader: 'varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `uniform vec3 uZen; uniform vec3 uHor; uniform vec3 uGnd; uniform vec3 uSunDir; uniform vec3 uSunCol; uniform float uSunK; varying vec3 vD;
-        void main(){ vec3 d = normalize(vD); float y = d.y;
-          vec3 c = y > 0.0 ? mix(uHor, uZen, pow(clamp(y, 0.0, 1.0), 0.55)) : mix(uHor * 0.8, uGnd, smoothstep(0.0, 0.25, -y));
-          float sd = max(dot(d, normalize(uSunDir)), 0.0);
-          c += uSunCol * uSunK * (pow(sd, 400.0) * 12.0 + pow(sd, 12.0) * 0.35);
-          gl_FragColor = vec4(c, 1.0); }`,
-    });
-    const fbScene = new THREE.Scene(); fbScene.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), fbMat));
-    const pull = () => {
-      const su = AF.atmos && AF.atmos.skyU;
-      if (su) { fbU.uZen.value.copy(su.uZen.value); fbU.uHor.value.copy(su.uHor.value); fbU.uGnd.value.copy(su.uGnd.value); fbU.uSunDir.value.copy(su.uSunDir.value); fbU.uSunCol.value.copy(su.uSunCol.value); fbU.uSunK.value = su.uSunK.value; }
-      else { fbU.uSunDir.value.copy(AF.time.sunDir); fbU.uSunK.value = 1 - (AF.time.night || 0); }
-    };
-    // two cube-UV targets used in turn (fromScene allocated a new ~6 MB half-float target every refresh and the old one was
-    // disposed: a GPU allocation + first-use stall every ~20 s of play)
-    const slots = [null, null]; let slot = 0;
-    E.update = () => {
-      if (!E.on) return;
-      const t0 = performance.now();
-      if (!pmrem) {
-        pmrem = new THREE.PMREMGenerator(R);
-        const alloc = pmrem._allocateTargets.bind(pmrem);
-        pmrem._allocateTargets = () => { slot ^= 1; if (!slots[slot]) slots[slot] = alloc(); return slots[slot]; };
-      }
-      const sky = AF.sky && AF.sky.envScene;
-      let src = fbScene; E.src = 'fallback';
-      if (sky && sky.isScene) { src = sky; E.src = 'sky'; } else pull();
-      // three r160's fromScene draws a fresh MeshBasicMaterial background box each call and disposes it, so its program was
-      // relinked on every refresh (a synchronous link every ~20 s). An identical material that never goes away keeps the program
-      // cached; its box sits far beyond the cube camera's far plane, so it draws nothing.
-      if (!src.userData.pmremKeep) {
-        const keep = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial({ side: THREE.BackSide, depthWrite: false, depthTest: false }));
-        keep.position.set(0, -1e6, 0); keep.frustumCulled = false; keep.renderOrder = -1e9; keep.name = 'pmrem-keep'; src.add(keep); src.userData.pmremKeep = keep;
-      }
-      const prevRT = R.getRenderTarget();
-      const rt = pmrem.fromScene(src, 0, 0.1, 5000);
-      R.setRenderTarget(prevRT);
-      const old = E.rt; E.rt = rt;
-      for (const m of [AF.mat.voxel, AF.mat.glass, AF.mat.voxelInst, AF.mat.voxelInstC]) { if (!m) continue; const had = !!m.envMap; m.envMap = rt.texture; if (!had) m.needsUpdate = true; }
-      if (old && old !== slots[0] && old !== slots[1]) old.dispose();
-      E.n++; E.ms = Math.round((performance.now() - t0) * 10) / 10;
-    };
-    let lastH = -99, acc = 0;
-    // Compile the opening materials with reflections already bound. Adding the
-    // first env map after compile would invalidate the voxel programs en masse.
-    AF.on('ready', () => {
-      if (!E.on || cur().env <= 0 || AF.TEST) return;
-      E.update(); E.ver = AF.sky?.version; lastH = AF.time.hours;
-    });
-    AF.onTick('env-refresh', 892, (dt) => {
-      if (!E.on || !AF.ready) return;
-      acc += dt;
-      const sky = AF.sky && AF.sky.envScene, ver = AF.sky && AF.sky.version;
-      const T = cur();
-      const ind = (AF.atmos && AF.atmos.indoor) || 0;
-      const k = T.env * (1 - 0.75 * ind);
-      AF.mat.voxel.envMapIntensity = k; AF.mat.glass.envMapIntensity = k * 1.2;
-      if (AF.mat.voxelInst) AF.mat.voxelInst.envMapIntensity = AF.mat.voxelInstC.envMapIntensity = k;
-      if (T.env <= 0) { if (AF.mat.voxel.envMap) { AF.mat.voxel.envMapIntensity = 0; AF.mat.glass.envMapIntensity = 0; if (AF.mat.voxelInst) AF.mat.voxelInst.envMapIntensity = AF.mat.voxelInstC.envMapIntensity = 0; } return; }
-      if (AF.gfx.far && AF.gfx.far.frameN === 0) return;      // never on the same frame as a far-shadow refresh
-      let need = !E.rt;
-      if (sky && ver !== undefined) need = need || (ver !== E.ver && acc > 0.5);
-      else need = need || (Math.abs(AF.time.hours - lastH) > 0.08 && acc > 1.0);
-      if (AF.SHOT && Math.abs(AF.time.hours - lastH) > 0.01) need = true;
-      if (need) { E.ver = ver; lastH = AF.time.hours; acc = 0; E.update(); }
-    });
-  }
 
   // ---------------------------------------------------------------- per-frame uniforms for the voxel shader
   // engine R2: drifting cloud shadows (AF.cloudShadow.k 0..1 = how much direct sun a cloud blocks; 0 disables; ?noclouds)
@@ -692,7 +527,7 @@ try {
     U.uDayK.value = 1 - (AF.time.night || 0) * 0.85;
     const w = AF.wind, sp = CS.speed * CS.scale * dt * (w && w.base != null ? 0.6 + w.base : 1);
     U.uCloudOff.value.x -= (w ? w.x : 0.34) * sp; U.uCloudOff.value.y -= (w ? w.z : -0.94) * sp;
-    U.uCloudK.value = CS.k * (1 - (AF.time.night || 0)) * (AF.GFX.tier === 'low' ? 0 : 1); U.uCloudScale.value = CS.scale;
+    U.uCloudK.value = CS.k * (1 - (AF.time.night || 0)); U.uCloudScale.value = CS.scale;
     U.uSunW.value.copy(AF.time.sunDir);
   });
   // ---------------------------------------------------------------- auto surfaces for v1 content (patterns, metals, windows)
@@ -702,7 +537,7 @@ try {
     console.log('[af] r1 auto surfaces: ' + n + ' palette entries, tier ' + G.tier + ', gpu ' + (AF.gfx.gpu || '?'));
   });
   // expose for tests / debugging
-  AF.gfx.stats = () => ({ tier: G.name, lod: AF.LOD_DIST, pr: R.getPixelRatio(), render: R.domElement.width + 'x' + R.domElement.height, res: G.res, near: AF.sun.shadow.mapSize.x, nearR: AF.shadowNear.r, far: AF.gfx.far && { on: AF.gfx.far.on, size: AF.gfx.far.size, R: AF.gfx.far.R, renders: AF.gfx.far.renders, ms: AF.gfx.far.ms }, env: AF.gfx.env && { src: AF.gfx.env.src, n: AF.gfx.env.n, ms: AF.gfx.env.ms }, farLod: AF.world.farStats, autoSurf: AF.PAL.autoCount });
+  AF.gfx.stats = () => ({ tier: G.name, lod: AF.LOD_DIST, pr: R.getPixelRatio(), render: R.domElement.width + 'x' + R.domElement.height, res: G.res, quality: AF.gfx.quality, scale: AF.drs.k, gpuMs: +AF.drs.gpu.toFixed(1), cpuMs: +AF.drs.cpu.toFixed(1), generated: AF.frameGen.shown, shadow: AF.shadow && { near: AF.shadow.near.size, far: AF.shadow.far.size, renders: AF.shadow.renders }, cull: { drawn: AF.cull.drawn, outside: AF.cull.frustum, hidden: AF.cull.hidden }, farLod: AF.world.farStats, autoSurf: AF.PAL.autoCount });
   AF.test('renderer: fps cap, idle streaming and dynamic near plane stay wired (PERF.md)', () => {
     const near = AF.hooks.tick.some((x) => x.name === 'cam-near'), idle = AF.hooks.idle.some((x) => x.name === 'region-stream');
     return { ok: near && idle && [0, 30, 60].includes(AF.fpsCap) && AF.camera.near >= 0.1 - 1e-6, info: 'cap ' + AF.fpsCap + ', near ' + AF.camera.near.toFixed(2) + ', idle hooks ' + AF.hooks.idle.length };
@@ -711,7 +546,7 @@ try {
     if (AF.MOBILE) return { ok: true, info: 'mobile profile' };
     const was = G.name, wasAuto = G.auto, wasRes = G.res;
     G.set('lite'); AF.renderFrame();
-    const P = AF.post, lite = G.tier === 'high' && cur() === TIER.lite && AF.FAR_LOD === TIER.lite.farLod && (!P.composer || (P.sceneRT.samples === 0 && P.fxaa.enabled && !(P.aoPass && P.aoPass.enabled)));
+    const P = AF.post, lite = G.tier === 'high' && cur() === TIER.lite && AF.FAR_LOD === TIER.lite.farLod && (!P.enabled || P.sceneRT.samples === 0);
     const prLite = AF.renderPR();
     G.res = 0.75; const pr75 = AF.renderPR();
     G.res = wasRes; G.set(was); G.auto = wasAuto; AF.applyPR();
@@ -722,178 +557,11 @@ try {
   AF.test('renderer: mobile GPU budgets stay bounded', () => {
     if (!AF.MOBILE) return { ok: true, info: 'desktop profile' };
     const cfg = cur(), context = R.getContext().getContextAttributes();
-    // the canvas may be up to 2x (PERF.md §3: the phone upscaler draws the 480p scene to a <= 2x canvas); the scene itself renders at renderPR
-    const ok = R.getPixelRatio() <= Math.min(devicePixelRatio || 1, AF.upscaleOn ? 2 : 1) + 1e-3 && AF.renderPR() <= R.getPixelRatio() + 1e-3 && sunSize() <= 1024 && !G.auto && !G.cinema && G.tier === 'low' && !AF.gfx.far.rt && !AF.gfx.far.on && !AF.gfx.env.rt && !AF.gfx.env.on && !AF.gfx.aoPass && !AF.post.composer && cfg.lights === 0 && cfg.pools <= 6 && AF.LOD_DIST === mobileTier.lod * AF.lodScale && AF.REGION_LOD === mobileTier.regLod * AF.lodScale && AF.LOD.outland === mobileTier.outland * AF.lodScale && (!AF.atmos.pool || AF.atmos.pool.length === 0);
-    return { ok, info: 'pr ' + R.getPixelRatio() + ' (render ' + AF.renderPR().toFixed(2) + '), msaa ' + context.antialias + ', near ' + sunSize() + ', direct renderer, no far/env/AO/point lights, ' + cfg.pools + ' shader pools' };
+    // the canvas may be up to 2x the render (PERF.md §3); one shadowed sun, two cached maps, no HDR chain, few per-pixel lamps
+    const ok = R.getPixelRatio() <= Math.min(devicePixelRatio || 1, 2) + 1e-3 && AF.renderPR() <= R.getPixelRatio() + 1e-3 && sunSize() <= 512 && AF.shadow.near.size <= 1024 && AF.shadow.far.size <= 1024 && !G.cinema && G.tier === 'low' && cfg.lights <= 2 && AF.LOD_DIST === mobileTier.lod * AF.lodScale && AF.REGION_LOD === mobileTier.regLod * AF.lodScale && AF.LOD.outland === mobileTier.outland * AF.lodScale;
+    return { ok, info: 'pr ' + R.getPixelRatio() + ' (render ' + AF.renderPR().toFixed(2) + '), msaa ' + context.antialias + ', moving shadows ' + sunSize() + ' px, static ' + AF.shadow.near.size + ' + ' + AF.shadow.far.size + ' px, ' + cfg.lights + ' lamps' };
   });
   function sunSize() { return AF.sun.shadow.mapSize.x; }
-}
-
-// ================================================================ R1: screen-space ambient occlusion pass (half-res SAO + bilateral blur + depth-aware upsample)
-// AF.gfx.makeAOPass(renderer, scene, camera) -> composer pass. Depth: AF.gfx.depthTexture (R2's scene RT) or readBuffer.depthTexture.
-// Tunables live in AF.gfx.ao: { radius (m), intensity, maxDist (m), samples }. Off on the 'low' tier.
-{
-  const R = AF.renderer, G = AF.GFX;
-  const AO = AF.gfx.ao = { radius: 1.5, intensity: 1.05, maxDist: 650, bias: 0.0025, strength: 0.85 };
-  const VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
-  const DEPTH_FNS = `
-    uniform sampler2D tDepth; uniform mat4 uInvProj; uniform mat4 uProj;
-    vec3 afVP(vec2 uv) { float d = texture2D(tDepth, uv).x; vec4 c = vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0); vec4 v = uInvProj * c; return v.xyz / v.w; }
-  `;
-  const AO_FS = `
-    precision highp float;
-    ${DEPTH_FNS}
-    uniform vec2 uFull; uniform float uRadius; uniform float uIntensity; uniform float uBias; uniform float uMaxDist; uniform float uN; uniform float uDbgAO;
-    varying vec2 vUv;
-    void main() {
-      float d = texture2D(tDepth, vUv).x;
-      if (d >= 0.99999) { gl_FragColor = vec4(1.0, 1e4, 0.0, 1.0); return; }
-      vec3 P = afVP(vUv);
-      vec2 tx = 1.0 / uFull;
-      vec3 pr = afVP(vUv + vec2(tx.x, 0.0)), pl = afVP(vUv - vec2(tx.x, 0.0)), pu = afVP(vUv + vec2(0.0, tx.y)), pd = afVP(vUv - vec2(0.0, tx.y));
-      vec3 dx = abs(pr.z - P.z) < abs(P.z - pl.z) ? pr - P : P - pl;
-      vec3 dy = abs(pu.z - P.z) < abs(P.z - pd.z) ? pu - P : P - pd;
-      vec3 N = normalize(cross(dx, dy));
-      float z = -P.z;
-      float rW = uRadius * clamp(1.0 + z * 0.02, 1.0, 6.0);
-      float rS = rW * uProj[1][1] * 0.5 / z;                 // radius in uv (y) units
-      rS = min(rS, 0.12);
-      float aspect = uFull.y / uFull.x;
-      float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-      float sum = 0.0;
-      for (int i = 0; i < 16; i++) {
-        if (float(i) >= uN) break;
-        float a = (float(i) + 0.5) / uN;
-        float ang = a * 6.2831853 * 3.0 + ign * 6.2831853;
-        float h = rS * (0.15 + 0.85 * a * a);
-        vec2 suv = vUv + vec2(cos(ang) * aspect, sin(ang)) * h;
-        vec3 Q = afVP(suv);
-        vec3 v = Q - P; float vv = dot(v, v);
-        float vn = dot(v, N);
-        float fall = max(0.0, 1.0 - vv / (rW * rW));
-        sum += fall * max(0.0, vn - uBias * z - 0.01) / (sqrt(vv) + 0.01 * rW);
-      }
-      float ao = max(0.0, 1.0 - uIntensity * sum * 2.0 / uN);
-      ao = mix(1.0, ao, 1.0 - smoothstep(uMaxDist * 0.6, uMaxDist, z));
-      if (uDbgAO > 0.5) ao = uDbgAO < 1.5 ? N.y * 0.5 + 0.5 : uDbgAO < 2.5 ? N.z * 0.5 + 0.5 : uDbgAO < 3.5 ? rS * 8.0 : sum / uN;
-      gl_FragColor = vec4(ao, z, 0.0, 1.0);
-    }`;
-  const BLUR_FS = `
-    precision highp float;
-    uniform sampler2D tAO; uniform vec2 uTx; varying vec2 vUv;
-    void main() {
-      vec4 c0 = texture2D(tAO, vUv); float z0 = c0.y;
-      float s = 0.0, w = 0.0;
-      for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
-        vec4 c = texture2D(tAO, vUv + vec2(float(x), float(y)) * uTx);
-        float k = exp(-abs(c.y - z0) / (0.02 * z0 + 0.05) * 2.0) * (1.0 - 0.12 * float(abs(x) + abs(y)));
-        s += c.x * k; w += k;
-      }
-      gl_FragColor = vec4(s / max(w, 1e-4), z0, 0.0, 1.0);
-    }`;
-  const COMP_FS = `
-    precision highp float;
-    ${DEPTH_FNS}
-    uniform sampler2D tDiffuse; uniform sampler2D tAO; uniform vec2 uHalf; uniform float uStrength; uniform float uDebug;
-    varying vec2 vUv;
-    void main() {
-      vec4 col = texture2D(tDiffuse, vUv);
-      float d = texture2D(tDepth, vUv).x;
-      if (d >= 0.99999) { gl_FragColor = col; return; }
-      float z = -afVP(vUv).z;
-      vec2 hp = vUv * uHalf - 0.5; vec2 b = floor(hp); vec2 f = hp - b;
-      float s = 0.0, w = 0.0;
-      for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
-        vec2 o = vec2(float(i), float(j));
-        vec4 c = texture2D(tAO, (b + o + 0.5) / uHalf);
-        float bw = (i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y);
-        float k = bw / (0.001 + abs(c.y - z) / max(z, 1.0));
-        s += c.x * k; w += k;
-      }
-      float ao = w > 0.0 ? s / w : 1.0;
-      ao = mix(1.0, ao, uStrength);
-      gl_FragColor = uDebug > 2.5 ? vec4(vec3(texture2D(tAO, vUv).x), 1.0) : uDebug > 1.5 ? vec4(vec3(fract(z / 10.0)), 1.0) : uDebug > 0.5 ? vec4(vec3(ao), 1.0) : vec4(col.rgb * ao, col.a);
-    }`;
-  AF.gfx.makeAOPass = (renderer, scene, camera) => {
-    if (AF.MOBILE || !AF.gfx.halfFloatTargets || !AF.gfx.depthTextures) return null;
-    const quadGeo = new THREE.PlaneGeometry(2, 2); const qcam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-    const mkMat = (fs, uniforms) => new THREE.ShaderMaterial({ uniforms, vertexShader: VS, fragmentShader: fs, depthTest: false, depthWrite: false });
-    const uAO = { tDepth: { value: null }, uInvProj: { value: new THREE.Matrix4() }, uProj: { value: new THREE.Matrix4() }, uFull: { value: new THREE.Vector2(1, 1) }, uRadius: { value: AO.radius }, uIntensity: { value: AO.intensity }, uBias: { value: AO.bias }, uMaxDist: { value: AO.maxDist }, uN: { value: 12 }, uDbgAO: { value: 0 } };
-    const uBlur = { tAO: { value: null }, uTx: { value: new THREE.Vector2() } };
-    const uComp = { tDepth: { value: null }, uInvProj: uAO.uInvProj, uProj: uAO.uProj, tDiffuse: { value: null }, tAO: { value: null }, uHalf: { value: new THREE.Vector2(1, 1) }, uStrength: { value: AO.strength }, uDebug: { value: 0 } };
-    const mAO = mkMat(AO_FS, uAO), mBlur = mkMat(BLUR_FS, uBlur), mComp = mkMat(COMP_FS, uComp);
-    const quad = new THREE.Mesh(quadGeo, mAO); quad.frustumCulled = false;
-    const mkRT = () => new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
-    const rtA = mkRT(), rtB = mkRT();
-    const draw = (r, mat, target) => { quad.material = mat; r.setRenderTarget(target); r.render(quad, qcam); };
-    const pass = {
-      name: 'af-ao', enabled: true, needsSwap: true, clear: false, renderToScreen: false, ms: 0,
-      setSize(w, h) { const hw = Math.max(4, Math.round(w / 2)), hh = Math.max(4, Math.round(h / 2)); rtA.setSize(hw, hh); rtB.setSize(hw, hh); uAO.uFull.value.set(w, h); uBlur.uTx.value.set(1 / hw, 1 / hh); uComp.uHalf.value.set(hw, hh); },
-      render(r, writeBuffer, readBuffer) {
-        const depth = (AF.gfx && AF.gfx.depthTexture) || readBuffer.depthTexture;
-        const on = depth && G.tier !== 'low' && !G.lite && !AF.Q.has('noao');
-        const cam = (AF.post && AF.post.renderPass && AF.post.renderPass.camera) || AF.camera;
-        uComp.tDiffuse.value = readBuffer.texture;
-        if (!on) { uComp.uStrength.value = 0; uComp.tDepth.value = depth || null; if (!depth) { mComp.defines = mComp.defines || {}; } }
-        if (on) {
-          uAO.tDepth.value = depth; uComp.tDepth.value = depth;
-          uAO.uProj.value.copy(cam.projectionMatrix); uAO.uInvProj.value.copy(cam.projectionMatrixInverse);
-          uAO.uRadius.value = AO.radius; uAO.uIntensity.value = AO.intensity; uAO.uBias.value = AO.bias; uAO.uMaxDist.value = AO.maxDist;
-          uAO.uN.value = AF.gfx.tierCfg().ao || 8; uAO.uDbgAO.value = AF.gfx.aoDbg || 0;
-          const ind = (AF.atmos && AF.atmos.indoor) || 0;
-          uComp.uStrength.value = AO.strength * (1 - 0.25 * ind);
-          draw(r, mAO, rtA);
-          uBlur.tAO.value = rtA.texture; draw(r, mBlur, rtB);
-          uComp.tAO.value = rtB.texture;
-        }
-        uComp.uDebug.value = +AF.gfx.aoDebug || 0;
-        if (!on) { uComp.tAO.value = rtB.texture; }
-        draw(r, mComp, this.renderToScreen ? null : writeBuffer);
-      },
-      dispose() { rtA.dispose(); rtB.dispose(); mAO.dispose(); mBlur.dispose(); mComp.dispose(); quadGeo.dispose(); },
-    };
-    AF.gfx.aoPass = pass;
-    return pass;
-  };
-}
-
-// ================================================================ R1: night light pools — feeds the 24 nearest outdoor lights to the voxel shader
-{
-  const U = AF.mat.uniforms, KINDS = new Set(['street', 'porch', 'sign', 'shop', 'lamp', 'neon']);
-  const P = AF.gfx.pools = { k: 1, max: AF.gfx.tierCfg ? AF.gfx.tierCfg().pools : 24, range: 1.0, n: 0 };
-  let cand = null, fr = 0; const tc = new THREE.Color(), fru = new THREE.Frustum(), pm = new THREE.Matrix4(), sph = new THREE.Sphere();
-  const nearest = new Array(24), distance = new Float64Array(24);
-  const pick = () => {
-    if (!cand) cand = AF.lights.filter((l) => KINDS.has(l.kind));
-    const cam = AF.camera, cp = cam.position;
-    let n = 0;
-    cam.updateMatrixWorld();
-    pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); fru.setFromProjectionMatrix(pm);
-    // only pools that can reach the view frustum: the shader loop runs over fewer, all of them visible
-    for (const l of cand) {
-      const d = (l.x - cp.x) ** 2 + (l.z - cp.z) ** 2 + (l.y - cp.y) ** 2; if (d >= 160 * 160) continue;
-      if (n === P.max && d >= distance[n - 1]) continue;
-      sph.center.set(l.x, l.y, l.z); sph.radius = Math.max(4, Math.min(18, (l.range || 10) * 0.9)) * P.range + 2;
-      if (!AF.SHOT && !fru.intersectsSphere(sph)) continue;
-      let i = Math.min(n, P.max - 1);
-      while (i && d < distance[i - 1]) { distance[i] = distance[i - 1]; nearest[i] = nearest[i - 1]; i--; }
-      nearest[i] = l; distance[i] = d; if (n < P.max) n++;
-    }
-    for (let i = 0; i < n; i++) {
-      const l = nearest[i]; tc.set(l.color ?? 0xffc67a);
-      const r = Math.max(4, Math.min(18, (l.range || 10) * 0.9)) * P.range, k = (l.intensity ?? 1) * (l.kind === 'sign' ? 0.9 : 1.6);
-      U.uLP.value[i].set(l.x, l.y, l.z, r); U.uLC.value[i].set(tc.r * k, tc.g * k, tc.b * k, 0);
-    }
-    U.uLN.value = n; P.n = n;
-  };
-  AF.onTick('r1-pools', 893, () => {
-    if (!AF.ready) return;
-    const on = (AF.time.night || 0) > 0.02 && P.max > 0;
-    U.uPoolK.value = on ? P.k : 0;
-    if (!on) { U.uLN.value = 0; return; }
-    if (fr++ % 3 === 0 || AF.SHOT) pick();
-  });
-  AF.on('ready', () => { cand = null; });
 }
 
 // ---------------------------------------------------------------- engine v2: indoor AO crease + contact shadows under props

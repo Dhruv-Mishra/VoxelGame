@@ -134,7 +134,8 @@ try {
     const t = new THREE.DataTexture(data, nx, nz, THREE.RGBAFormat, THREE.UnsignedByteType);
     t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true;
     WQ.shoreMs = Math.round(performance.now() - t0);
-    WQ.shoreData = data; WQ.shoreN = [nx, nz];
+    let foamy = 0; for (let i = 0; i < data.length; i += 4) if (data[i] > 0 && data[i] < 40) foamy++;
+    WQ.shoreFoamy = foamy; WQ.shoreN = [nx, nz]; t.onUpdate = () => { t.image.data = null; t.onUpdate = null; };      // the GPU has it: 10 MB back
     return t;
   }
 
@@ -161,19 +162,20 @@ try {
     varying vec3 vW;
     float h12(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
     vec2 nm(vec2 uv) { return texture2D(tN, uv).xy * 2.0 - 1.0; }
-    vec3 skyC(vec3 d) {
-      vec3 base = afHazeBase(d);
-      float w = 1.0 - exp(-max(d.y, 0.0) * 4.2);
-      return mix(base, afSkyZ.rgb, w) + afGlow(d) * 0.6;
-    }
+    uniform sampler2D uSkyT;      // 03-skymaps
+    vec3 skyC(vec3 d) { d /= abs(d.x) + abs(d.y) + abs(d.z); return textureLod(uSkyT, d.xz * 0.5 + 0.5, 0.5).rgb; }
     void main() {
       vec2 p = vW.xz;
       float camD = length(cameraPosition - vW);
       vec3 V = (cameraPosition - vW) / max(camD, 1e-3);
       // --- normals: scrolling octaves, fading fine detail with distance (no sparkly aliasing far away)
       vec2 fl = uFlow * uT;
-      vec2 g = nm(p * 0.021 + fl * 0.3 + vec2(uT * 0.006, uT * 0.004)) * 1.0;
-      g += nm(p * 0.057 - fl * 0.6 + vec2(-uT * 0.011, uT * 0.016)) * 0.75;
+      // each octave is turned by its own angle and the big one is warped by a slower one, so no tile of the wave map lines up from the air
+      vec2 wp = nm(p * 0.0031 + vec2(uT * 0.0011, -uT * 0.0008));
+      vec2 p1 = mat2(0.819, 0.574, -0.574, 0.819) * p + wp * 14.0, p2 = mat2(0.292, -0.956, 0.956, 0.292) * p - wp * 7.0;
+      float gust = 0.62 + 0.38 * smoothstep(-0.5, 0.5, wp.x + wp.y);      // calm slicks and ruffled patches
+      vec2 g = (nm(p1 * 0.021 + fl * 0.3 + vec2(uT * 0.006, uT * 0.004)) + nm(p2 * 0.057 - fl * 0.6 + vec2(-uT * 0.011, uT * 0.016)) * 0.75) * gust;
+      g *= 1.0 - 0.55 * smoothstep(220.0, 1100.0, camD);
       float fd = 1.0 - smoothstep(60.0, 260.0, camD);
       if (uOct > 2.5) g += nm(p * 0.16 + fl + vec2(uT * 0.03, -uT * 0.021)) * 0.5 * (0.3 + 0.7 * fd);
       if (uOct > 3.5) g += nm(p * 0.43 - fl * 1.3 + vec2(-uT * 0.05, -uT * 0.04)) * 0.3 * fd;
@@ -199,6 +201,10 @@ try {
       // --- body colour: turquoise shallows -> deep navy, lit by the ambient level; a hint of subsurface on wave backs
       float dk = smoothstep(0.1, uDepthK, depthM);
       vec3 body = mix(uShallow, uDeep, dk);
+      // sun caustics dancing on the bed of the shallows, and light scattered by the swell
+      float shal = (1.0 - smoothstep(0.2, 2.6, depthM)) * uSunK * (1.0 - smoothstep(20.0, 70.0, camD));
+      if (shal > 0.01) { vec2 q1 = nm(p * 0.19 + vec2(uT * 0.031, uT * 0.017)), q2 = nm(p * 0.23 - vec2(uT * 0.023, uT * 0.029)); float ca = 1.0 - abs(q1.x + q2.y); body += uShallow * pow(max(ca, 0.0), 6.0) * 0.9 * shal; }
+      body *= 0.9 + 0.22 * g.y * uSea;
       float sss = pow(max(dot(V, -uSunDir) * 0.5 + 0.5, 0.0), 3.0) * max(g.x * uSunDir.x + g.y * uSunDir.z, 0.0);
       body = body * uLight + uShallow * sss * 0.35 * uSunK * uLight;
       // --- sun: sharp highlight + broad golden-hour glitter path broken into voxel-size sparkles
@@ -208,12 +214,12 @@ try {
       float rk = 1.0 + 5.0 * smoothstep(40.0, 600.0, camD) + 3.0 * (1.0 - smoothstep(0.04, 0.3, V.y));
       float fw = (0.3 + 0.7 * clamp(fres, 0.0, 1.0)) * (1.0 - 0.75 * smoothstep(250.0, 1500.0, camD));
       vec3 spec = uSunCol * (pow(sd, 1200.0 / rk) * 90.0 + pow(sd, 160.0 / rk) * 3.0) * (fw / rk) * uSunK;
-      vec2 cell = floor(p * 4.0);
+      vec2 cell = floor(p * (camD < 9.0 ? 20.0 : camD < 24.0 ? 10.0 : 5.0));      // glints keep about the same size on screen
       float tw = h12(cell + floor(uT * 7.0 + h12(cell) * 7.0));
-      float spark = step(0.9, tw) * smoothstep(0.35, 0.9, g.x * 0.5 + g.y * 0.5 + 0.5);
+      float spark = step(0.93, tw) * smoothstep(0.35, 0.9, g.x * 0.5 + g.y * 0.5 + 0.5);
       float lobe = pow(sd, 14.0);
       float low = 1.0 - smoothstep(0.15, 0.6, uSunDir.y);
-      spec += uSunCol * lobe * (0.25 + spark * 7.0 * (0.4 + 0.6 * low)) * uSunK * (0.35 + 0.65 * uSea) * fd;
+      spec += uSunCol * lobe * (0.25 + spark * 6.0 * (0.4 + 0.6 * low)) * uSunK * (0.35 + 0.65 * uSea) * fd;
       // moon path
       float md = max(dot(Rn, uMoonDir), 0.0);
       spec += vec3(0.62, 0.72, 1.0) * (pow(md, 900.0 / rk) * 4.0 / rk + pow(md, 16.0) * (0.05 + spark * 0.7 * fd)) * fw * uMoonK;
@@ -241,8 +247,8 @@ try {
         }
       }
       // --- shoreline foam: a crisp lip along walls/piers/hulls + lines rolling in (voxel-quantised)
-      vec2 qp = (floor(p * 4.0) + 0.5) / 4.0;
-      float fn = h12(floor(p * 4.0)) ;
+      vec2 qp = (floor(p * 8.0) + 0.5) / 8.0;
+      vec2 fq = nm(qp * 0.31 + fl * 2.0 + vec2(uT * 0.02, -uT * 0.013)); float fn = clamp(0.5 + fq.x * 0.55 + fq.y * 0.35 + (h12(floor(p * 8.0)) - 0.5) * 0.3, 0.0, 1.0);
       float lip = 1.0 - smoothstep(0.35, 1.1 + 0.6 * fn, shoreD);
       float roll = smoothstep(0.78, 0.95, fract(shoreD * 0.45 - uT * 0.22 + fn * 0.08 + sin(qp.x * 0.3 + qp.y * 0.2) * 0.3)) * (1.0 - smoothstep(0.5, 5.0, shoreD));
       float foam = clamp(lip * (0.55 + 0.45 * fn) + roll * 0.7 * step(0.35, fn), 0.0, 1.0) * uHasShore * (1.0 - uSmall);
@@ -315,7 +321,7 @@ try {
         basin: { deep: 0x1d6a78, shallow: 0x58c0c4, flow: [0.02, 0.02], chop: 0.9, alpha: 0.6, dmax: 0.8 },
       }[kind] || { deep: 0x1d4a5a, shallow: 0x4a9a98, flow: [0.02, 0.01], chop: 0.8, alpha: 0.75, dmax: 2 };
       const U = Object.assign(THREE.UniformsUtils.clone(THREE.UniformsLib.fog), THREE.UniformsLib.fog, {
-        tN: { value: tN }, tShore: { value: tS }, uShoreBox: { value: new THREE.Vector4(SB.x0, SB.z0, SB.x1, SB.z1) }, uHasShore: { value: tS && !small ? 1 : 0 },
+        uSkyT: AF.mat.uniforms.uSkyT, tN: { value: tN }, tShore: { value: tS }, uShoreBox: { value: new THREE.Vector4(SB.x0, SB.z0, SB.x1, SB.z1) }, uHasShore: { value: tS && !small ? 1 : 0 },
         tWorld: { value: tWorld }, uWorldBox: { value: new THREE.Vector4(WB.x0, WB.z0, WB.x1, WB.z1) },
         uSunDir: SU.uSunDir, uSunCol: SU.uSunCol, uMoonDir: SU.uMoonDir, uSunK: SU.uSunK, uMoonK: SU.uMoonK, uNight: SU.uNight, uT: SU.uT,
         uDeep: { value: lin(cfg.deep) }, uShallow: { value: lin(cfg.shallow) }, uFoamCol: { value: lin(0xf4f1ea) }, uLight: WQ.light,
@@ -450,7 +456,7 @@ try {
 
   AF.test('water2: shader water on sea/lake/pond with shore texture', () => {
     const kinds = (WQ.mats || []).map((m) => m.userData.kind);
-    let foamy = 0; if (WQ.shoreData) { const d = WQ.shoreData; for (let i = 0; i < d.length; i += 4) if (d[i] > 0 && d[i] < 40) foamy++; }
+    const foamy = WQ.shoreFoamy || 0;
     return { ok: kinds.includes('sea') && kinds.includes('lake') && !!WQ.shoreTex && foamy > 1000, info: `mats ${kinds.join(',')} shore cells near edge ${foamy}, shore ${WQ.shoreMs} ms, total ${WQ.ms} ms, lamp candidates ${(WQ.cands || []).length}` };
   });
 }

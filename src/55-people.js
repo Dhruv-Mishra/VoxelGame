@@ -1,9 +1,11 @@
 // ================================================================ 55-people.js
 try {
 // ===== 55-people: RESIDENTS — ~130 voxel townsfolk, sidewalk graph, schedules, animation, dialogue  (OWNER: people) =====
-// Build 'people' (650): part models (1/16 m voxels) per resident, shared geometry cache, sidewalk graph from PLAN.roads + park paths.
+// Build 'people' (650): part models (1/16 m voxels) merged into one 54-rig look per person, sidewalk graph from PLAN.roads + park paths.
 // Tick 'people' (300): walkers route door -> graph -> door -> spot.path, keepers at counters, sitters, kids, chatting pairs.
-// Exposes AF.people = [resident], AF.peopleGraph = {nodes, edges, route(ax,az,bx,bz)}, AF.peopleKit.
+// Exposes AF.people = [resident], AF.peopleGraph = {nodes, edges, route(ax,az,bx,bz)}, AF.peopleKit (K.outfit(look) / K.figure(look) =
+// 54-rig people; K.buildPerson = the older jointed meshes, for riders on horses). Local life of the crowd (eases back onto the schedule):
+// CR.startle(w, x, z, s), CR.dive(w, nx, nz, x, z) out of a car's way, CR.scene(x, y, z, r, s) something worth watching, CR.fear.
 {
   const PL = AF.PLAN;
   const VS = 1 / 16;
@@ -201,7 +203,7 @@ try {
     const shortS = T.short;
     m.box(ox, yb, oz, ox + B.aw, yb + ah, oz + 3, sl);
     if (shortS) m.box(ox, yb, oz, ox + B.aw, yb + ah - 3, oz + 3, skin);
-    m.box(ox, yb, oz, ox + B.aw, yb + 2, oz + 3, skin);
+    m.box(ox, yb, oz, ox + B.aw, yb + 2, oz + 3, L.gloves ? ck(L.gloves, 0.04, 0.1) : skin);
     if (T.cuffs) m.box(ox, yb + 2, oz, ox + B.aw, yb + 3, oz + 3, cuffC);
     if (prop) {
       const hx = ox, hz = oz + 1;
@@ -284,6 +286,23 @@ try {
   }
   K.buildPerson = buildPerson;
   K.makeLook = (...a) => makeLook(...a);
+
+  // ------------------------------------------------------------ the same looks as 54-rig figures: one mesh, one draw, jointed limbs
+  const RG = AF.rig, RJ = RG.J, PM = {}; for (const k in PLANS) PM[k] = RG.planMetrics(PLANS[k]);
+  const noKey = new Set(['pose', 'yaw', 'gait', 'uniform', 'hold', 'holdZ', 'cop']);
+  function kitGeo(L) {
+    const B = PLANS[L.plan], M = PM[L.plan], sk = L.skirt ? L.skirt.len : 0, G = (m, anchor) => AF.meshModel(m, { vs: VS, anchor, flat: true }), tk = torsoModel(L, B), parts = [];
+    parts.push({ g: G(tk.m, [0.5, tk.pivotY / (B.th + sk), 0.5]), at: [0, M.hip, 0], bone: 'torso', skirt: !!(sk || L.apron || L.newsbag || L.top.style === 'mail') }, { g: G(headModel(L), [0.5, 0, 0.5]), at: [0, M.neck, 0], bone: 'head' });
+    for (const s of [1, -1]) { const a = armModel(L, B, s), l = legModel(L, B, false); parts.push({ g: G(a.m, [0.5, 1, 0.5]), at: [s * M.shX, M.sh, 0], bone: s > 0 ? 'armL' : 'armR' }, { g: G(l.m, l.anchor), at: [s * M.hipX, M.hip, 0], bone: s > 0 ? 'legL' : 'legR' }); }
+    if (L.chair) parts.push({ g: chairGeo(), at: [0, 0, 0], bone: 'rigid' });
+    return RG.geo(parts, M);
+  }
+  // what a figure in this look wears (cached: everybody in the same clothes shares one batch)
+  const OUTFITS = new Map();
+  K.outfit = (L, keep) => { if (!PLANS[L.plan]) { AF.warnOnce('look without a body plan', JSON.stringify(L).slice(0, 120)); L = Object.assign(makeLook('traveler', 'm', 'adult', AF.rng(7)), L, { plan: 'man' }); } const key = JSON.stringify(L, (k, v) => noKey.has(k) ? undefined : v); let o = OUTFITS.get(key); if (!o) OUTFITS.set(key, o = RG.outfit(L, PM[L.plan], RG.look(key, () => kitGeo(L), { keep }))); return o; };
+  K.figure = (L) => new RG.Fig(K.outfit(L));
+  // hands to points of torso space (x = to the left, y from the shoulders, z forward; metres): the one way every pose below places them
+  const hR = (f, x, y, z) => RG.arm(f.P, f.M, true, x, f.M.sh + y, z, -0.65, -0.75, -0.15), hL = (f, x, y, z) => RG.arm(f.P, f.M, false, x, f.M.sh + y, z, 0.65, -0.75, -0.15);
 
   // ------------------------------------------------------------ names, roles, lines
   const MALE = ['Walter', 'Harold', 'Frank', 'George', 'Arthur', 'Eddie', 'Ray', 'Lloyd', 'Herb', 'Clarence', 'Stanley', 'Norman', 'Earl', 'Vernon', 'Leonard', 'Floyd', 'Gus', 'Chester', 'Howard', 'Roy', 'Milton', 'Russell', 'Dale', 'Wendell', 'Irving', 'Carl', 'Bud', 'Jack', 'Hank', 'Lou'];
@@ -623,10 +642,10 @@ try {
     if (people.length >= 162) return null;
     const r = AF.rng(o.seed ?? (people.length * 7919 + 13));
     const L = o.look || makeLook(o.role, o.gender, o.age, r);
-    const parts = buildPerson(L);
+    const B = PLANS[L.plan], parts = { root: { visible: true, position: new THREE.Vector3(), rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } }, B, hipY: B.lh * VS, sitting: false };
     const p = Object.assign({
       id: people.length, first: o.first, last: o.last, name: o.first + ' ' + o.last, role: ROLE_TITLE[o.role] || o.role, roleKey: o.role, gender: o.gender, age: o.age,
-      home: o.home || null, look: L, parts, root: parts.root,
+      home: o.home || null, look: L, parts, root: parts.root, fig: K.figure(L), seatH: 0.5,
       x: o.x, y: o.y ?? 0.25, z: o.z, y0: o.y ?? 0.25, yaw: o.yaw ?? 0, tyaw: o.yaw ?? 0, lag: 0,
       state: 'idle', pose: 'stand', speed: o.speed ?? (o.age === 'elder' ? 0.75 : o.age === 'kid' ? 1.9 : 1.2 + r() * 0.25),
       route: null, ri: 0, wait: 0, phase: r() * TAU, rnd: r, lines: [], li: 0, talkT: 0, waveT: 0, waveCd: 0, lookYaw: 0, lookT: r() * 5, far: false, acc: 0,
@@ -645,8 +664,6 @@ try {
       p.livesOn = street;
       p.lines.push(o.age === 'kid' ? `That's my house on ${street}! Mom's making pot roast tonight, and I get the drumstick!` : fam ? `I'm ${p.first} ${p.last}. We're the ${fam}, the stoop with the mums on ${street}. Stop by and say hello sometime.` : `I'm ${p.first} ${p.last}. I keep a room on ${street}. Swell little street, if you don't mind the gulls.`);
     }
-    const root = parts.root; root.position.set(p.x, p.y, p.z); root.rotation.y = p.yaw;
-    AF.scene.add(root);
     p.interact = AF.addInteract({ x: p.x, y: p.y + 1, z: p.z, r: 2.0, label: 'Talk to ' + p.first, person: p, can: () => p.visible && !p.hidden, act: () => talk(p) });
     people.push(p);
     return p;
@@ -662,13 +679,7 @@ try {
   // ------------------------------------------------------------ jobs
   const spotPath = (s) => (s.path && s.path.length ? s.path : null);
   function goTo(p, pts, then) { p.route = pts; p.ri = 0; p.state = 'walk'; p.onArrive = then; setPose(p, 'stand'); }
-  function setPose(p, pose) {
-    if (p.pose === pose) return; p.pose = pose;
-    const pr = p.parts;
-    if (pose === 'sit') { pr.legL.geometry = pr.legBG; pr.legR.geometry = pr.legBG; }
-    else { pr.legL.geometry = pr.legG; pr.legR.geometry = pr.legG; }
-    pr.legL.rotation.set(0, 0, 0); pr.legR.rotation.set(0, 0, 0);
-  }
+  function setPose(p, pose) { p.pose = pose; p.parts.sitting = pose === 'sit'; }
   // standing height: the floor the spot is on, never an awning / canopy / parasol above it (clamp to <= spot floor + 0.6)
   function standY(x, z, sy) {
     const g = AF.W.groundY(x, z), floorY = Math.max(g, sy);
@@ -678,9 +689,11 @@ try {
     return y;
   }
   K.standY = standY;
+  // how far the floor in front of a seat is under the hips at (x, y, z)
+  function seatDrop(x, y, z, yaw) { const f = AF.surfaceBelow(x + Math.sin(yaw) * 0.42, z + Math.cos(yaw) * 0.42, y - 0.12, 1.4), d = y - f; return Number.isFinite(d) && d > 0.2 && d < 0.75 ? d : 0.5; }
   function placeAtSpot(p, s) {
     p.x = s.x; p.z = s.z; p.yaw = p.tyaw = s.yaw || 0; p.spot = s;
-    if (s.kind === 'sit' || s.kind === 'bench') { p.y = s.y - p.parts.hipY + 0.02; setPose(p, 'sit'); p.state = 'sit'; }
+    if (s.kind === 'sit' || s.kind === 'bench') { p.y = s.y - p.parts.hipY + 0.02; p.seatH = seatDrop(s.x, s.y + 0.02, s.z, p.yaw); setPose(p, 'sit'); p.state = 'sit'; }
     else { p.y = standY(s.x, s.z, s.y ?? 0.25); setPose(p, 'stand'); p.state = s.kind === 'work' || s.kind === 'counter' ? 'work' : 'idle'; }
   }
   const freeSpot = (list) => { const f = list.filter((s) => !spotsTaken.has(s)); return f; };
@@ -690,6 +703,9 @@ try {
   // walker: choose a destination spot, route there via the graph
   let PUBLIC = [], HOMESPOT = new Map();
   let SHOPDOORS = [];
+  // where someone looking at a shop window stands: beside its door, wherever a person fits
+  const BESIDE = [[1.3, 1.8], [1.3, -1.8], [1.7, 1.2], [1.7, -1.2], [2.2, 0.8], [1.3, 2.6], [1.3, -2.6], [2.4, 0]];
+  const windowSpot = (dx, dz, yw) => { const s = Math.sin(yw), c = Math.cos(yw); for (const [o, k] of BESIDE) { const x = dx - s * o + c * k, z = dz - c * o - s * k, g = AF.W.groundY(x, z), y = standY(x, z, 0.25); if (Math.abs(y - g) < 0.7 && !AF.boxBlocked(x, y + 0.55, z, 0.22, 0.9)) return [x, z]; } return null; };
   const centreBias = (x, z) => Math.min(Math.abs(x) * 0.6 + Math.abs(z) * 0.08, Math.abs(z) * 0.6 + Math.abs(x) * 0.08, Math.hypot(x + 40, z + 40), Math.hypot(x - 20, z - 150) * 1.2);
 
   // ------------------------------------------------------------ residents on the shared world clock (01-core)
@@ -717,11 +733,11 @@ try {
       const pts = [[from.x, from.z]].concat(fp.map((q) => [q[0], q[1]]), lane, tp ? tp.slice(1).map((q) => [q[0], q[1]]) : [], [[to.x, to.z]]);
       const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
       const dur = cum[cum.length - 1] / p.speed;
-      legs.push({ pts, cum, t0: T, dur, to }); T += dur + to.dwell;
+      legs.push({ pts, cum, t0: T, dur, to, top: Math.max(from.s ? from.s.y ?? 0 : 0, to.s ? to.s.y ?? 0 : 0) }); T += dur + to.dwell;
     }
     return { legs, P: Math.max(1, T) };
   }
-  const RPOS = { x: 0, z: 0, yaw: 0, moving: false, stop: null };
+  const RPOS = { x: 0, z: 0, yaw: 0, moving: false, stop: null, top: 0 };
   function walkerAt(p, W, out) {
     const PLN = p.plan || (p.plan = planWalker(p)), P = PLN.P, tau = ((W + AF.whash(p.id, 1953) * P) % P + P) % P;
     let k = PLN.legs.length - 1; while (k > 0 && PLN.legs[k].t0 > tau) k--;
@@ -729,7 +745,7 @@ try {
     if (e < L.dur) {
       const d = e * p.speed; let i = 1; while (i < L.cum.length - 1 && L.cum[i] < d) i++;
       const a = L.pts[i - 1], b = L.pts[i], seg = L.cum[i] - L.cum[i - 1] || 1, u = Math.min(1, Math.max(0, (d - L.cum[i - 1]) / seg));
-      out.x = a[0] + (b[0] - a[0]) * u; out.z = a[1] + (b[1] - a[1]) * u; out.yaw = Math.atan2(b[0] - a[0], b[1] - a[1]); out.moving = true; out.stop = null;
+      out.x = a[0] + (b[0] - a[0]) * u; out.z = a[1] + (b[1] - a[1]) * u; out.yaw = Math.atan2(b[0] - a[0], b[1] - a[1]); out.moving = true; out.stop = null; out.top = L.top;
     } else { out.x = L.to.x; out.z = L.to.z; out.yaw = L.to.yaw; out.moving = false; out.stop = L.to; }
     return out;
   }
@@ -744,7 +760,8 @@ try {
       if (p.spot) { releaseSpot(p.spot); p.spot = null; }
       if (p.pose === 'sit') setPose(p, 'stand');
       p.state = 'walk'; p.x = RPOS.x; p.z = RPOS.z; if (!hold) p.tyaw = RPOS.yaw;
-      const gy = AF.surfaceBelow(p.x, p.z, p.y + 0.6, 3); if (Number.isFinite(gy)) p.y += (gy - p.y) * Math.min(1, dt * 14);
+      // steps up as far as this walk calls for (a stoop, a terrace), never onto what it brushes past
+      const gy = AF.surfaceBelow(p.x, p.z, Math.min(p.y, Math.max(AF.W.groundY(p.x, p.z), RPOS.top) + 0.35) + 0.6, 3); if (Number.isFinite(gy)) p.y += (gy - p.y) * Math.min(1, dt * 14);
       return hold ? 0 : p.speed * (p.lag > 0 ? 1.4 : 1);
     }
     if (s) { if (p.spot !== s || p.state === 'walk') { if (p.spot && p.spot !== s) releaseSpot(p.spot); takeSpot(s); placeAtSpot(p, s); } }
@@ -770,12 +787,25 @@ try {
     t = { x: s.x, z: s.z, yaw: s.yaw ?? null, sp: p.speed };
     if (c.size > 6) c.clear(); c.set(k, t); return t;
   }
+  // the leg from last slot's place to this one: straight, or round one corner when something stands in between (a function of the two
+  // places and the static world only; worked out once, kept on the target)
+  const legFree = (x0, z0, y, x1, z1) => {
+    const n = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 0.35), h0 = y;
+    for (let i = 1; i <= n; i++) { const x = x0 + (x1 - x0) * i / n, z = z0 + (z1 - z0) * i / n, f = AF.surfaceBelow(x, z, y + 0.6, 2); if (!(Math.abs(f - y) < 0.6) || Math.abs(f - h0) > 1 || AF.boxBlocked(x, f + 0.55, z, 0.2, 0.7)) return false; y = f; }
+    return true;
+  };
+  const viaOf = (A, B, y) => {
+    if (B.from === A) return B.via; B.from = A; B.via = null; const dx = B.x - A.x, dz = B.z - A.z, d = Math.hypot(dx, dz); if (d < 0.5 || legFree(A.x, A.z, y, B.x, B.z)) return null;
+    for (let i = 0; i < 16; i++) { const o = (1.2 + (i >> 1) * 1.1) * (i & 1 ? -1 : 1), x = (A.x + B.x) / 2 - dz / d * o, z = (A.z + B.z) / 2 + dx / d * o; if (legFree(A.x, A.z, y, x, z) && legFree(x, z, y, B.x, B.z)) return (B.via = { x, z }); }
+    return null;
+  };
   function placeSlot(p, W, dt, pp, targetAt, SL, work) {
     const u = (W - holdLag(p, p.talkT > 0, dt) + AF.whash(p.id, 7) * SL) / SL, k = Math.floor(u), f = (u - k) * SL;
-    const A = targetAt(p, k - 1), B = targetAt(p, k), d = Math.hypot(B.x - A.x, B.z - A.z), sp = Math.max(B.sp, d / (SL * 0.9)), tw = d / sp;
+    const A = targetAt(p, k - 1), B = targetAt(p, k), M = viaOf(A, B, p.y0 ?? p.y), d1 = M ? Math.hypot(M.x - A.x, M.z - A.z) : 0, d = M ? d1 + Math.hypot(B.x - M.x, B.z - M.z) : Math.hypot(B.x - A.x, B.z - A.z), sp = Math.max(B.sp, d / (SL * 0.9)), tw = d / sp;
     if (f < tw && p.talkT <= 0) {
-      const e = f / tw; p.x = A.x + (B.x - A.x) * e; p.z = A.z + (B.z - A.z) * e; p.tyaw = Math.atan2(B.x - A.x, B.z - A.z); p.state = 'walk';
-      const gy = AF.surfaceBelow(p.x, p.z, p.y + 0.6, 3); if (Number.isFinite(gy)) p.y += (gy - p.y) * Math.min(1, dt * 14);
+      const s = f * sp, P = M && s < d1 ? A : M || A, Q = M && s < d1 ? M : B, e = M ? (s < d1 ? s / d1 : (s - d1) / Math.max(1e-3, d - d1)) : f / tw;
+      p.x = P.x + (Q.x - P.x) * e; p.z = P.z + (Q.z - P.z) * e; p.tyaw = Math.atan2(Q.x - P.x, Q.z - P.z); p.state = 'walk';
+      const gy = AF.surfaceBelow(p.x, p.z, Math.min(p.y, (p.y0 ?? p.y) + 0.5) + 0.6, 3); if (Number.isFinite(gy)) p.y += (gy - p.y) * Math.min(1, dt * 14);
       return sp;
     }
     p.x = B.x; p.z = B.z; p.state = work ? 'work' : 'idle'; if (B.yaw != null && p.talkT <= 0) p.tyaw = B.yaw;
@@ -795,7 +825,7 @@ try {
     const townHouses = houses.filter((b) => Math.abs(b.doors[0].x) < 260 && Math.abs(b.doors[0].z) < 260 && famOf(b));
     for (const h of houses) { const s = S.find((q) => q.building === h.id && q.kind === 'sit' && q.path && q.path.length); if (s) HOMESPOT.set(h.id, s); }
     PUBLIC = S.filter((s) => s.path && s.path.length && ['browse', 'sit', 'stand', 'bench'].includes(s.kind) && !/^house|^halt|^lake|^farm|^mill|bijou|hotel/.test(s.building || '') && Math.abs(s.x) < 260 && Math.abs(s.z) < 260 && (s.y ?? 0.25) < 2.2);
-    SHOPDOORS = B.filter((b) => /shop|civic|hotel/.test(b.kind) && b.doors && b.doors.length && Math.abs(b.doors[0].x) < 260 && Math.abs(b.doors[0].z) < 260).map((b) => { const d = b.doors[0], yw = d.yaw || 0; return { x: d.x, z: d.z, yaw: yw, wx: d.x - Math.sin(yw) * 1.3 + Math.cos(yw) * 1.8, wz: d.z - Math.cos(yw) * 1.3 - Math.sin(yw) * 1.8 }; });
+    SHOPDOORS = B.filter((b) => /shop|civic|hotel/.test(b.kind) && b.doors && b.doors.length && Math.abs(b.doors[0].x) < 260 && Math.abs(b.doors[0].z) < 260).map((b) => { const d = b.doors[0], yw = d.yaw || 0; const w = windowSpot(d.x, d.z, yw); return w && { x: d.x, z: d.z, yaw: yw, wx: w[0], wz: w[1] }; }).filter(Boolean);
     const benchesPark = S.filter((s) => s.kind === 'bench' && !s.building && ((s.x > -75 && s.x < -7 && s.z > -75 && s.z < -7) || (s.z < -170 && s.z > -295 && s.x > -150 && s.x < 75)));
     const benchesAll = S.filter((s) => s.kind === 'bench' && !s.building && Math.abs(s.x) < 260 && Math.abs(s.z) < 260);
     for (const b of benchesAll) if (!b.path || !b.path.length) { const q = nearestEdge(b.x, b.z); if (q && q.d < 6) b.path = [[q.x, q.z]]; }
@@ -1012,62 +1042,50 @@ try {
     return sp;
   }
 
-  // R2 JOB VERBS: one readable action per trade for the named residents at their work spots (called after the default work pose)
+  // R2 JOB VERBS: one readable action per trade for the named residents at their work spots (over the idle pose; f = the figure)
   const cyc = (t, per) => ((t % per) + per) % per / per;
   const JOBVERB = {
-    newsman: (pr, t) => { const k = cyc(t, 6); if (k < 0.45) { pr.armR.rotation.x = -2.75 + Math.sin(t * 7) * 0.3; pr.armL.rotation.x = -0.4; pr.head.rotation.x = -0.15; } else pr.head.rotation.x = 0; },   // "EXTRA! EXTRA!"
-    paperboy: (pr, t) => JOBVERB.newsman(pr, t),
-    shoeshine: (pr, t) => { const b = Math.sin(t * 9); pr.hips.rotation.x = 0.42; pr.armR.rotation.x = -1.25 + b * 0.35; pr.armL.rotation.x = -1.25 - b * 0.35; },
-    fishmonger: (pr, t) => { const k = cyc(t, 2.4); const a = k < 0.55 ? -0.5 - k / 0.55 * 1.9 : k < 0.66 ? -2.4 + (k - 0.55) / 0.11 * 1.9 : -0.5; pr.armR.rotation.x = a; pr.armL.rotation.x = a * 0.9; pr.hips.rotation.x = k > 0.55 && k < 0.7 ? 0.18 : 0.04; },   // lift ... SLAP
-    stevedore: (pr, t) => { const k = cyc(t, 3.2); pr.hips.rotation.x = k < 0.5 ? 0.45 * Math.sin(k * 2 * Math.PI) : 0.02; pr.armR.rotation.x = pr.armL.rotation.x = -1.1 - (k < 0.5 ? 0 : 0.3); },
-    barber: (pr, t) => { pr.armR.rotation.x = -1.35 + Math.sin(t * 17) * 0.07; pr.armR.rotation.z = -0.25; pr.armL.rotation.x = -1.05 + Math.sin(t * 0.7) * 0.1; pr.head.rotation.y = Math.sin(t * 0.5) * 0.3; },
-    baker: (pr, t) => { const b = Math.sin(t * 5); pr.hips.rotation.x = 0.16; pr.armR.rotation.x = -0.85 + b * 0.3; pr.armL.rotation.x = -0.85 - b * 0.3; },
-    cook: (pr, t) => { const k = cyc(t, 2.6); pr.armR.rotation.x = k < 0.2 ? -0.9 - Math.sin(k / 0.2 * Math.PI) * 1.0 : -0.9; pr.armL.rotation.x = -0.8; },   // flip!
-    jazz: (pr, t) => { pr.armR.rotation.x = -1.45; pr.armL.rotation.x = -1.35; pr.armR.rotation.z = -0.15; pr.armL.rotation.z = 0.15; pr.head.rotation.x = -0.12 + Math.sin(t * 4.4) * 0.08; pr.body.position.y = Math.abs(Math.sin(t * 4.4)) * 0.025; },
-    florist: (pr, t) => { const k = cyc(t, 7); pr.armR.rotation.x = k < 0.35 ? -1.45 : -0.6; pr.armL.rotation.x = -0.6; },   // offers a bouquet
-    photographer: (pr, t) => { const k = cyc(t, 5); pr.armR.rotation.x = pr.armL.rotation.x = k < 0.6 ? -1.95 : -0.7; pr.armL.rotation.z = k < 0.6 ? 0.3 : 0; },
-    ticket: (pr, t) => { pr.armR.rotation.x = -0.8 - Math.abs(Math.sin(t * 3.2)) * 0.7; pr.armL.rotation.x = -0.6; },   // stamp, stamp
-    mayor: (pr, t) => { pr.armR.rotation.x = -1.2 + Math.sin(t * 1.3) * 0.55; pr.armR.rotation.z = -0.35; pr.armL.rotation.x = -0.2; },
-    doorman: (pr, t) => { const k = cyc(t, 11); if (k < 0.2) { pr.armR.rotation.x = -2.8; pr.armR.rotation.z = -0.25 + Math.sin(t * 10) * 0.2; } },   // hails a cab
-    guard: (pr) => { pr.armR.rotation.x = 0.35; pr.armL.rotation.x = 0.35; pr.armR.rotation.z = -0.25; pr.armL.rotation.z = 0.25; },   // hands clasped behind
-    sodajerk: (pr, t) => { const k = cyc(t, 4); pr.armR.rotation.x = k < 0.3 ? -1.1 - Math.sin(t * 14) * 0.25 : -0.9; },   // shaking a malted
-    waitress: (pr, t) => { pr.armL.rotation.x = -1.5; pr.armL.rotation.z = 0.35; },   // tray up
-    librarian: (pr, t) => { const k = cyc(t, 6); pr.head.rotation.x = k < 0.7 ? 0.35 : 0; pr.armR.rotation.x = k > 0.7 && k < 0.8 ? -1.3 : -0.85; },
+    newsman: (f, t) => { const k = cyc(t, 6), P = f.P; hL(f, 0.17, -0.34, 0.2); if (k < 0.45) { P[RJ.ARX] = -2.7 + Math.sin(t * 7) * 0.2; P[RJ.ARZ] = -0.2; P[RJ.ELR] = -0.3 - Math.sin(t * 7) * 0.2; P[RJ.HX] = -0.18; } else hR(f, -0.12, -0.3, 0.26); },   // "EXTRA! EXTRA!"
+    paperboy: (f, t) => JOBVERB.newsman(f, t),
+    shoeshine: (f, t) => { const b = Math.sin(t * 9) * 0.09; RG.gesture.cower(f.P, f.M, 0, 0.8); f.P[RJ.HX] = 0.1; hR(f, -0.04 + b, -0.42, 0.4); hL(f, 0.08 + b, -0.4, 0.4); },
+    fishmonger: (f, t) => { const k = cyc(t, 2.4), y = k < 0.55 ? -0.38 + AF.smooth(0, 0.5, k) * 0.55 : k < 0.64 ? 0.17 - (k - 0.55) / 0.09 * 0.55 : -0.38; hR(f, -0.09, y, 0.34); hL(f, 0.09, y, 0.34); f.P[RJ.TX] += k > 0.55 && k < 0.75 ? 0.16 : 0.03; f.P[RJ.HX] += 0.15; },   // lift ... SLAP
+    stevedore: (f, t) => { const k = cyc(t, 3.6), b = k < 0.5 ? Math.sin(k * 2 * Math.PI) : 0; RG.gesture.cower(f.P, f.M, 0, b * 0.55); f.P[RJ.TX] = 0.05 + b * 0.55; f.P[RJ.HX] = -b * 0.3; hR(f, -0.17, -0.34, 0.33); hL(f, 0.17, -0.34, 0.33); },
+    barber: (f, t) => { hR(f, -0.08 + Math.sin(t * 0.9) * 0.05, 0.02 + Math.sin(t * 17) * 0.012, 0.42); hL(f, 0.12, -0.03 + Math.sin(t * 0.7) * 0.03, 0.4); f.P[RJ.HD] = Math.sin(t * 0.5) * 0.3; f.P[RJ.HX] = 0.16; },
+    baker: (f, t) => { const b = Math.sin(t * 5); f.P[RJ.TX] += 0.14 + b * 0.04; hR(f, -0.08, -0.4 - b * 0.03, 0.34 + b * 0.07); hL(f, 0.08, -0.4 + b * 0.03, 0.34 - b * 0.07); f.P[RJ.HX] = 0.25; },
+    cook: (f, t) => { const k = cyc(t, 2.6), u = k < 0.2 ? Math.sin(k / 0.2 * Math.PI) : 0; hR(f, -0.13, -0.32 + u * 0.2, 0.36 - u * 0.05); hL(f, 0.15, -0.35, 0.3); f.P[RJ.HX] = 0.2 - u * 0.3; },   // flip!
+    jazz: (f, t) => { const b = Math.sin(t * 4.4); f.P[RJ.TX] = -0.08 + b * 0.05; f.P[RJ.HY] -= Math.abs(b) * 0.03; hR(f, -0.05, 0.12, 0.3 + b * 0.01); hL(f, 0.05, 0.09, 0.24); f.P[RJ.HX] = -0.1 + b * 0.06; f.P[RJ.TZ] = Math.sin(t * 2.2) * 0.06; },
+    florist: (f, t) => { const k = AF.smooth(0.02, 0.1, cyc(t, 7)) * (1 - AF.smooth(0.3, 0.4, cyc(t, 7))); hR(f, -0.1, -0.3 + 0.16 * k, 0.28 + 0.2 * k); hL(f, 0.12, -0.32, 0.26); },   // offers a bouquet
+    photographer: (f, t) => { const k = AF.smooth(0, 0.08, cyc(t, 5)) * (1 - AF.smooth(0.6, 0.7, cyc(t, 5))); hR(f, -0.07, -0.25 + 0.42 * k, 0.24 - 0.03 * k); hL(f, 0.07, -0.25 + 0.42 * k, 0.24 - 0.03 * k); },
+    ticket: (f, t) => { const s = Math.max(0, Math.sin(t * 3.2)); hR(f, -0.1, -0.38 + s * 0.14, 0.36); hL(f, 0.13, -0.38, 0.32); f.P[RJ.HX] = 0.22; },   // stamp, stamp
+    mayor: (f, t, p) => { RG.gesture.talk(f.P, f.M, t, 1, p.id); f.P[RJ.TX] -= 0.05; },
+    doorman: (f, t) => { const k = cyc(t, 11); if (k < 0.2) RG.gesture.wave(f.P, f.M, t, 1); else RG.gesture.hands(f.P, f.M, t, 1); },   // hails a cab
+    guard: (f, t) => RG.gesture.hands(f.P, f.M, t, 1),   // hands clasped behind
+    sodajerk: (f, t) => { const k = cyc(t, 4), s = k < 0.4 ? Math.sin(t * 15) * 0.05 : 0, y = k < 0.4 ? -0.05 : -0.32; hR(f, -0.05, y + s, 0.3); hL(f, 0.05, y - 0.05 + s, 0.3); },   // shaking a malted
+    waitress: (f, t) => { hL(f, 0.27, 0.02 + Math.sin(t * 1.3) * 0.01, 0.26); void t; },   // tray up
+    librarian: (f, t) => { const k = cyc(t, 6), turn = k > 0.7 && k < 0.8 ? 0.08 : 0; f.P[RJ.HX] = k < 0.7 ? 0.38 : 0.05; hR(f, -0.08 + turn, -0.2, 0.3); hL(f, 0.08, -0.2, 0.3); },
   };
   K.JOBVERB = JOBVERB;
-  function animate(p, dt, moving, sp) {
-    const pr = p.parts, t = AF.clock.t;
-    const kid = p.age === 'kid';
-    if (moving && sp > 0) {
-      p.phase += dt * sp * (kid ? 5.2 : 4.6);
-      const s = Math.sin(p.phase), A = kid ? 0.75 : 0.55;
-      pr.legL.rotation.x = s * A; pr.legR.rotation.x = -s * A;
-      const armA = p.look.propR === 'cane' || p.look.propR === 'crate' ? 0.12 : A * 0.8;
-      pr.armL.rotation.x = -s * A * 0.8; pr.armR.rotation.x = s * armA;
-      pr.armL.rotation.z = 0; pr.armR.rotation.z = 0;
-      pr.body.position.y = Math.abs(Math.cos(p.phase)) * (kid ? 0.07 : 0.035);
-      pr.hips.rotation.x = kid ? 0.08 : 0.03; pr.hips.rotation.y = s * 0.05;
-      if (p.look.propR === 'cane') pr.hips.rotation.x = 0.12;
-    } else {
-      pr.legL.rotation.x *= 0.8; pr.legR.rotation.x *= 0.8;
-      pr.body.position.y = 0; pr.hips.rotation.y = 0;
-      const breathe = Math.sin(t * 1.7 + p.id) * 0.012;
-      pr.hips.rotation.x = p.pose === 'sit' ? -0.02 : breathe + (p.age === 'elder' ? 0.06 : 0);
-      if (p.state === 'work') { const w = Math.sin(t * 3.1 + p.id); pr.armR.rotation.x = -0.9 + w * 0.25; pr.armL.rotation.x = -0.7 - w * 0.2; pr.armR.rotation.z = 0; const JV = JOBVERB[p.roleKey]; if (JV) JV(pr, t + p.id * 1.7, p); }
-      else if (p.pose === 'sit') { pr.armR.rotation.x = -0.55; pr.armL.rotation.x = -0.5; pr.legL.rotation.x = 0; pr.legR.rotation.x = 0; }
-      else { pr.armR.rotation.x *= 0.85; pr.armL.rotation.x = pr.armL.rotation.x * 0.85 + Math.sin(t * 1.3 + p.id) * 0.004; if ((p.roleKey === 'doorman' || p.roleKey === 'guard') && p.spot && p.job) JOBVERB[p.roleKey](pr, t + p.id * 1.7, p); }
-      if (p.job.type === 'chat') { const g = Math.sin(t * 2.3 + p.id * 1.7); pr.armR.rotation.x = -0.35 + Math.max(0, g) * 0.5; pr.armR.rotation.z = -0.15; pr.body.position.y = Math.max(0, Math.sin(t * 4 + p.id)) * 0.008; }
+  // pose of a resident this frame (dt = time since the last one)
+  function animate(p, dt) {
+    const f = p.fig, P = f.P, t = AF.clock.t, prop = p.look.propR, still = f.k < 0.35, talking = p.talkT > 0;
+    if (p.pose === 'sit') { RG.sit(P, f.M, t, p.id, null, p.seatH); f.lx = NaN; }
+    else {
+      f.step(dt, t, p.id); const hold = P[RJ.ARX];
+      if (p.waveT > 0) { p.waveT -= dt; f.act('wave', dt, t, p.id); }
+      else if (talking) f.act('talk', dt, t, p.id);
+      else if (p.job.type === 'chat' && still) f.act(Math.sin(t * 0.45 + (p.partner ? Math.min(p.id, p.partner.id) : p.id) + (p.partner && p.partner.id < p.id ? Math.PI : 0)) > 0 ? 'talk' : 'listen', dt, t, p.id);
+      else if (p.state === 'work' && !JOBVERB[p.roleKey]) f.act('work', dt, t, p.id);
+      else f.act(null, dt, t, p.id);
+      if (p.state === 'work' && !talking && f.g < 0.5) { const JV = JOBVERB[p.roleKey]; if (JV) JV(f, t + p.id * 1.7, p); }
+      else if ((p.roleKey === 'doorman' || p.roleKey === 'guard') && p.spot && still && !talking && p.waveT <= 0) JOBVERB[p.roleKey](f, t + p.id * 1.7, p);
+      if (p.age === 'elder') { P[RJ.TX] += 0.07; P[RJ.HX] -= 0.05; }
+      if (prop && f.g < 0.3) { if (prop === 'crate') { hR(f, -0.14, -0.3, 0.3); hL(f, 0.14, -0.3, 0.3); } else if (/cane|briefcase|purse|bag|bucket|broom|pitchfork|rod/.test(prop)) { P[RJ.ARX] = hold * 0.25 - 0.05; P[RJ.ELR] = -0.08; P[RJ.ART] = 0; } }
     }
-    // waving
-    if (p.waveT > 0) { p.waveT -= dt; const w = Math.sin(t * 12); pr.armR.rotation.x = -2.6; pr.armR.rotation.z = -0.25 + w * 0.35; }
-    else if (!(p.job.type === 'chat') && p.state !== 'work') pr.armR.rotation.z *= 0.8;
     // head look
     p.lookT -= dt;
-    if (p.lookT < 0) { p.lookT = 2 + p.rnd() * 5; p.lookYaw = moving ? (p.rnd() - 0.5) * 0.5 : (p.rnd() - 0.5) * 1.4; }
-    let hy = p.lookYaw;
-    if (p.face != null) hy = AF.clamp(AF.angDiff(p.yaw, p.face), -1.1, 1.1);
-    pr.head.rotation.y += (hy - pr.head.rotation.y) * Math.min(1, dt * 5);
-    pr.head.rotation.x = p.talkT > 0 ? Math.sin(t * 6) * 0.05 : 0;
+    if (p.lookT < 0) { p.lookT = 2 + p.rnd() * 5; p.lookYaw = still ? (p.rnd() - 0.5) * 1.4 : (p.rnd() - 0.5) * 0.5; }
+    let hy = p.lookYaw; if (p.face != null) hy = AF.clamp(AF.angDiff(p.yaw, p.face), -1.1, 1.1);
+    p.headY = (p.headY || 0) + (hy - (p.headY || 0)) * Math.min(1, dt * 5); P[RJ.HD] += p.headY; if (talking) P[RJ.HX] += Math.sin(t * 6) * 0.04;
   }
 
   let rr = 0;
@@ -1081,11 +1099,11 @@ try {
       const dc = Math.hypot(p.x - cam.x, p.z - cam.z);
       const far = dc > 90, hide = dc > (AF.MOBILE ? 70 : 150) || !!(p.spot && p.spot.building && AF.closedAt && p.job.type === 'keeper' && AF.closedAt(p.spot.building));
       if (hide !== !p.root.visible) p.root.visible = !hide;
-      if (dc < 140 && p.parts.torso.layers.mask !== 1) p.root.traverse((o) => { if (o.isMesh && o.layers.mask !== 1) o.layers.set(0); });   // workaround: AF.CULL never restores layer 31 (unsigned mask compare)
       p.visible = !hide;
       // low-rate update for far residents
       let pdt = dt;
-      if (far) { p.acc += dt; if ((i + rr) % 8) continue; pdt = p.acc; p.acc = 0; }
+      const f = p.fig;
+      if (far) { p.acc += dt; if ((i + rr) % 8) { if (!hide) f.draw(); continue; } pdt = p.acc; p.acc = 0; }
       else if (p.acc) { pdt += p.acc; p.acc = 0; }
       const dP = Math.hypot(pp.x - p.x, pp.z - p.z);
       p.face = null;
@@ -1106,13 +1124,14 @@ try {
         else if (J.type === 'follow') {
           const Ld = J.leader, ry = Ld.yaw, rx = Math.cos(ry), rz = -Math.sin(ry);
           let tx = Ld.x - rx * 0.62, tz = Ld.z - rz * 0.62;
-          if (Ld.pose === 'sit' || Ld.state !== 'walk') { if (AF.boxBlocked(tx, p.y + 0.3, tz, 0.22, 1.2)) { tx = Ld.x - Math.sin(ry) * 0.8; tz = Ld.z - Math.cos(ry) * 0.8; } }
+          // beside the leader; along a wall or a hedge on the other side, or else right behind
+          if (AF.boxBlocked(tx, Ld.y + 0.55, tz, 0.22, 0.9)) { tx = Ld.x + rx * 0.62; tz = Ld.z + rz * 0.62; if (AF.boxBlocked(tx, Ld.y + 0.55, tz, 0.22, 0.9)) { tx = Ld.x - Math.sin(ry) * 0.8; tz = Ld.z - Math.cos(ry) * 0.8; } }
           const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz);
-          if (d > 6) { p.x = tx; p.z = tz; }
+          if (d > 6) { p.x = tx; p.z = tz; p.y = Ld.y; }
           else if (d > 0.06 && !AF.boxBlocked(p.x + dx / d * 0.3, p.y + 0.3, p.z + dz / d * 0.3, 0.2, 1.2)) { sp = Math.min(d / Math.max(pdt, 1e-3), Math.max(Ld.speed, p.speed) * 1.25); const st = Math.min(d, sp * pdt); p.x += dx / d * st; p.z += dz / d * st; moving = d > 0.12; p.tyaw = moving ? Math.atan2(dx, dz) : Ld.yaw; }
           else if (Ld.state === 'walk') p.tyaw = Ld.yaw;
           if (Ld.state !== 'walk' && d < 0.12) p.tyaw = Math.atan2(Ld.x - p.x, Ld.z - p.z);
-          const gy = AF.surfaceBelow(p.x, p.z, p.y + 0.6, 3); if (Number.isFinite(gy)) p.y += (gy - p.y) * Math.min(1, pdt * 14);
+          const gy = AF.surfaceBelow(p.x, p.z, Math.min(p.y, (Ld.pose === 'sit' ? AF.W.groundY(p.x, p.z) : Ld.y) + 0.35) + 0.6, 3); if (Number.isFinite(gy)) p.y += (gy - p.y) * Math.min(1, pdt * 14);
         }
       }
       // separation from other walkers (cheap: only walkers near the camera)
@@ -1125,7 +1144,7 @@ try {
       // yaw
       const turn = AF.angDiff(p.yaw, p.tyaw); p.yaw += turn * Math.min(1, pdt * (moving ? 10 : 5));
       p.root.position.set(p.x, p.y, p.z); p.root.rotation.y = p.yaw;
-      if (!far) animate(p, pdt, moving, sp);
+      if (!hide) { f.x = p.x; f.y = p.y; f.z = p.z; f.yaw = p.yaw; const due = f.lodAt(cam, pdt); if (due) animate(p, due); f.draw(); }
       // the talk prompt follows only residents someone could reach (hidden ones park it out of the scan's height band once)
       const it = p.interact;
       if (!hide) { it.x = p.x; it.y = p.y + 1.0; it.z = p.z; } else if (it.y !== -999) it.y = -999;
@@ -1135,54 +1154,9 @@ try {
   K.tick = peopleTick;
 
   // ============================================================ v2: CROWD (instanced ambient walkers) + EXTRAS (instanced people at spots)
-  // One InstancedMesh per (look variant x frame). Walk = 4-frame cycle (stride A, pass, stride B, pass). Extras reuse the pass frame
-  // plus 'sit' and 'work' frames. Meshes with no instances are hidden, so draw calls = populated (variant, frame) pairs only.
+  // Everyone is a 54-rig figure: one batch per look up close (a few dozen looks), shared palette bodies further off. The pose comes from
+  // the distance walked plus a gesture; engaged peds (77-combat) and co-op proxies draw through the same figures.
   const CR = K.crowd = { walkers: [], extras: [], V: [], stats: {}, on: true };
-  const mergeParts = (parts) => {
-    let nv = 0, ni = 0; for (const [g] of parts) { nv += g.attributes.position.count; ni += g.index.count; }
-    const P = new Float32Array(nv * 3), U = new Int16Array(nv * 2), Lp = new Uint16Array(nv), N = new Uint8Array(nv), I = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
-    let vo = 0, io = 0; const v = new THREE.Vector3();
-    for (const [g, M] of parts) {
-      const pa = g.attributes.position, c = pa.count;
-      for (let i = 0; i < c; i++) { v.fromBufferAttribute(pa, i).applyMatrix4(M); P[(vo + i) * 3] = v.x; P[(vo + i) * 3 + 1] = v.y; P[(vo + i) * 3 + 2] = v.z; }
-      U.set(g.attributes.aBU.array, vo * 2); Lp.set(g.attributes.aPal.array, vo); N.set(g.attributes.aAN.array, vo);
-      const gi = g.index.array; for (let k = 0; k < gi.length; k++) I[io + k] = gi[k] + vo;
-      vo += c; io += gi.length;
-    }
-    const out = new THREE.BufferGeometry();
-    out.setAttribute('position', new THREE.BufferAttribute(P, 3)); out.setAttribute('aBU', new THREE.BufferAttribute(U, 2));
-    out.setAttribute('aPal', new THREE.BufferAttribute(Lp, 1)); out.setAttribute('aAN', new THREE.BufferAttribute(N, 1));
-    out.setIndex(new THREE.BufferAttribute(I, 1)); out.computeBoundingSphere(); out.computeBoundingBox();
-    return out;
-  };
-  // pose a built person and bake it to one geometry
-  function bakePose(L, pose) {
-    const pr = buildPerson(L);
-    const running = pose === 'runA' || pose === 'runB';
-    const k = pose === 'a' || pose === 'runA' ? 1 : pose === 'b' || pose === 'runB' ? -1 : 0, A = running ? 0.85 : L.gait ?? (L.plan === 'kid' ? 0.62 : 0.5);
-    pr.legL.rotation.x = k * A; pr.legR.rotation.x = -k * A;
-    pr.armL.rotation.x = -k * A * 0.8; pr.armR.rotation.x = L.propR === 'cane' || L.propR === 'briefcase' ? k * 0.15 : k * A * 0.8;
-    if (pose === 'p') pr.body.position.y = 0.03;
-    if (running) pr.hips.rotation.x = 0.1;
-    if (pose === 'sit') { pr.legL.geometry = pr.legBG; pr.legR.geometry = pr.legBG; pr.armR.rotation.x = -0.55; pr.armL.rotation.x = -0.5; pr.hips.rotation.x = -0.02; }
-    if (pose === 'work') { pr.armR.rotation.x = -1.0; pr.armL.rotation.x = -0.75; pr.hips.rotation.x = 0.06; }
-    if (pose === 'hail') { pr.armR.rotation.x = -2.7; pr.armR.rotation.z = -0.2; }
-    if (pose === 'phone') {
-      pr.armL.rotation.x = -1.65; pr.head.rotation.x = 0.35;
-      const handset = new AF.Model(2, 4, 1); handset.box(0, 0, 0, 2, 4, 1, ck(0x252a2e)); handset.box(0, 1, 0, 2, 3, 1, ck(0xb0c9cf));
-      const device = mesh(geo('crowd-phone', () => handset, [0.5, 1, 0.5]), false); device.position.set(0, -pr.B.ah * VS, 0.1); pr.armL.add(device);
-    }
-    if (pose === 'chat') { pr.armR.rotation.x = -0.6; pr.armR.rotation.z = -0.3; pr.head.rotation.y = 0.35; }
-    if (pose === 'look') { pr.head.rotation.y = -0.6; pr.hips.rotation.z = 0.035; }
-    // hand-holding: the inner arm reaches sideways toward the partner and does not swing
-    if (L.hold === 'L') { pr.armL.rotation.x = -0.08; pr.armL.rotation.z = L.holdZ; }
-    if (L.hold === 'R') { pr.armR.rotation.x = -0.08; pr.armR.rotation.z = -L.holdZ; }
-    const parts = [];
-    if (L.chair) { pr.root.position.y = 8 * VS - pr.hipY; parts.push([chairGeo(), new THREE.Matrix4()]); }
-    pr.root.updateMatrixWorld(true);
-    pr.root.traverse((o) => { if (o.isMesh) parts.push([o.geometry, o.matrixWorld.clone()]); });
-    return mergeParts(parts);
-  }
   let chairG = null;
   function chairGeo() {
     if (chairG) return chairG;
@@ -1252,24 +1226,19 @@ try {
     sp('teenF', wom({ age: 'teen', set: { top: { style: 'cardigan', col: 0xe79aa8, col2: 0xf3f0e6, col3: 0xf3f0e6 }, skirt: { col: 0x86b3d6, len: 5, flare: 3, poodle: true }, bottom: { style: 'skirt', col: 0x86b3d6, sock: 0xf6f2ea }, hat: null, propR: null } }));
     sp('teenM', man({ age: 'teen', set: { top: { style: 'letterman', col: 0x7a2630, col2: 0xf3e7c8, col3: 0xf3e7c8, sleeve: 0xf3e7c8 }, bottom: { style: 'pants', col: 0x3e5f8a, cuff: true }, hat: null, skirt: null, apron: null, propR: null } }));
     sp('teenM2', man({ age: 'teen', set: { top: { style: 'shirt', col: 0xf3f0e6, short: true }, bottom: { style: 'pants', col: 0x45464b, cuff: true }, hat: 'newsboy', hatCol: 0x6a6258, hatCol2: 0x4a4238, skirt: null, apron: null, propR: null } }));
-    // the beat cop (77-combat's police pool): navy tunic, peaked cap, a revolver in the right hand
-    sp('cop', man({ set: { top: { style: 'suit', col: 0x1f2a44, tie: 0x141418, cuffs: true }, bottom: { style: 'pants', col: 0x1f2a44 }, hat: 'conductor', hatCol: 0x1f2a44, hatCol2: 0x141418, skirt: null, apron: null, propR: 'pistol', moustache: true } }), { cop: true });
-    // the mob (81-heist via 77's CB.spawnGoon): charcoal pinstripe, red tie, black fedora — drawn with the police frames
-    sp('goon', man({ set: { top: { style: 'suit', col: 0x2a2a30, tie: 0xb02a2a, cuffs: true }, bottom: { style: 'pants', col: 0x2a2a30 }, hat: 'fedora', hatCol: 0x141418, hatCol2: 0xb02a2a, skirt: null, apron: null, propR: 'pistol' } }), { cop: true });
+    // the beat cop (77-combat's police pool): navy tunic, peaked cap (the gun in his hand is a shared prop, by what he carries)
+    sp('cop', man({ set: { top: { style: 'suit', col: 0x1f2a44, tie: 0x141418, cuffs: true }, bottom: { style: 'pants', col: 0x1f2a44 }, hat: 'conductor', hatCol: 0x1f2a44, hatCol2: 0x141418, skirt: null, apron: null, propR: null, moustache: true } }), { cop: true });
+    // the mob (81-heist via 77's CB.spawnGoon): charcoal pinstripe, red tie, black fedora
+    sp('goon', man({ set: { top: { style: 'suit', col: 0x2a2a30, tie: 0xb02a2a, cuffs: true }, bottom: { style: 'pants', col: 0x2a2a30 }, hat: 'fedora', hatCol: 0x141418, hatCol2: 0xb02a2a, skirt: null, apron: null, propR: null } }), { cop: true });
     for (const L of out) { if (L.skirt === null) delete L.skirt; if (!L.bottom) L.bottom = { style: 'pants', col: 0x45464b }; if (L.skirt && L.bottom.style !== 'skirt' && !L.skirt.open) L.bottom = { style: 'skirt', col: L.skirt.col }; }
     return out;
   }
-  const FRAMES = ['a', 'p', 'b', 'sit', 'work', 'phone', 'chat', 'look', 'hail', 'runA', 'runB'];
-  const WALK_FRAMES = ['a', 'p', 'b', 'p'], COP_FRAMES = new Set(['a', 'p', 'b', 'work', 'hail', 'runA', 'runB']);
-  // which baked frames a look gets (draw calls = populated look x frame pairs, so rare frames go to a few looks only)
-  const wantFrame = (vi, V, L, f) => {
-    if (L.cop) return COP_FRAMES.has(f);
-    if ((f === 'runA' || f === 'runB') && (vi % 6 !== 0 || vi >= CR.nEve || V.kid || L.plan === 'elder')) return false;
-    if ((f === 'phone' || f === 'hail') && (vi % 6 !== 0 || vi >= CR.nEve || V.kid)) return false;
-    if ((f === 'chat' || f === 'look') && (V.chair || (vi < CR.nEve && vi % 4 !== 0))) return false;
-    if ((V.kid || vi >= CR.nEve) && (f === 'sit' || f === 'work')) return false;
-    if (V.chair && f !== 'p') return false;
-    return !(vi >= CR.nEve && f === 'b');   // group looks walk on two frames (a / pass) to keep draw calls down
+  // what a look can do (77-combat and 80-coop read these flags: V.im.work = an adult who can fight, V.im.phone, V.im.runA = a jogger)
+  const canDo = (vi, V, L) => {
+    const im = { p: true }, adult = !V.kid && !V.chair; if (V.chair) return im;
+    im.a = im.b = im.look = im.chat = true; if (L.cop) { im.work = im.hail = im.runA = im.runB = true; return im; }
+    if (adult && vi < CR.nEve) { im.work = im.sit = true; if (L.plan !== 'elder') { im.runA = im.runB = vi % 3 === 0; im.phone = im.hail = vi % 3 === 0; } }
+    return im;
   };
   function buildCrowdMeshes() {
     const looks = crowdLooks(), tier = AF.GFX && AF.GFX.tier;
@@ -1277,33 +1246,10 @@ try {
     const NW = tier === 'low' ? 70 : tier === 'high' ? 140 : 170, NE = tier === 'low' ? 90 : 220;
     CR.NW = NW; CR.NE = NE;
     for (let vi = 0; vi < looks.length; vi++) {
-      const L = looks[vi], kid = L.plan === 'kid', V = { L, im: {}, hipY: PLANS[L.plan].lh * VS, kid, chair: !!L.chair, cop: !!L.cop };
-      for (const f of FRAMES) {
-        if (!wantFrame(vi, V, L, f)) continue;
-        const g = bakePose(L, V.chair ? 'sit' : f), cap = V.cop ? 12 : f === 'sit' || f === 'work' ? NE : vi >= CR.nEve ? 48 : (f === 'p' ? NW + NE : NW);
-        const im = new THREE.InstancedMesh(g, AF.mat.voxel, cap);
-        im.count = 0; im.frustumCulled = false; im.castShadow = f !== 'sit' && f !== 'work'; im.receiveShadow = true; im.visible = false; im.name = 'crowd-' + vi + f;
-        im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        AF.scene.add(im); V.im[f] = im;
-      }
-      CR.V.push(V);
+      const L = looks[vi], V = { L, im: null, hipY: PLANS[L.plan].lh * VS, kid: L.plan === 'kid', chair: !!L.chair, cop: !!L.cop, fit: K.outfit(L, true) };
+      V.im = canDo(vi, V, L); CR.V.push(V); if (!AF.TEST) RG.makeLook(V.fit.L);
     }
-    // far LOD: beyond 38 m everyone is drawn from 8 shared looks (3 walk frames each) that never cast shadows — at that range the
-    // outfits read as colour blobs, and this cuts the crowd from ~110 draws (+ shadow draws) to ~24 + the few people near you
-    const dayN = CR.nDay || looks.length, pickN = 8;
-    CR.FAR = []; CR.farMap = CR.V.map((V, i) => (i < dayN ? i : i % dayN) % pickN);
-    for (let i = 0; i < pickN; i++) {
-      const V = CR.V[Math.floor(i * dayN / pickN)], F = {};
-      for (const f of ['a', 'p', 'b']) {
-        const src = V.im[f] || V.im.p; if (!src) continue;
-        const im = new THREE.InstancedMesh(src.geometry, AF.mat.voxel, NW + NE);
-        im.count = 0; im.frustumCulled = false; im.castShadow = false; im.receiveShadow = true; im.visible = false; im.name = 'crowd-far-' + i + f;
-        im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); AF.scene.add(im); F[f] = im;
-      }
-      CR.FAR.push(F);
-    }
-    CR.farCnt = CR.FAR.map(() => ({ a: 0, p: 0, b: 0 }));
-    CR.cnt = CR.V.map(() => ({ a: 0, p: 0, b: 0, sit: 0, work: 0, phone: 0, chat: 0, look: 0, hail: 0, runA: 0, runB: 0 }));
+    const handset = new AF.Model(2, 4, 1); handset.box(0, 0, 0, 2, 4, 1, ck(0x252a2e)); handset.box(0, 1, 0, 2, 3, 1, ck(0xb0c9cf)); RG.addProp('phone', AF.meshModel(handset, { vs: VS, anchor: [0.5, 0.6, 0], flat: true }), 24);
     CR.stats = { walkers: 0, moving: 0, extras: 0, cand: 0, draws: 0, stopped: 0 };
   }
   // ---- walkers
@@ -1370,7 +1316,7 @@ try {
     for (let i = 0; i < homes.length && GW.length < 3800; i++) {
       const [a0, b0, gww] = homes[i], id = GW.length, flip = r() < 0.5, a = flip ? b0 : a0, b = flip ? a0 : b0, mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
       let vd = (id * 7 + (id >> 3)) % nd; if (CR.V[vd].kid && r() < 0.5) vd = (vd + 1) % nd;
-      const g = { id, gww, vd, vn: nn > 0 ? nd + (id * 3 + (id >> 2)) % nn : vd, lat: -0.55 + r() * 1.1, s: 0.88 + r() * 0.24, width: 0.88 + r() * 0.25, grp: null, fol: null,
+      const g = { id, gww, vd, vn: nn > 0 ? nd + (id * 3 + (id >> 2)) % nn : vd, lat: -0.12 - r() * 0.62, s: 0.88 + r() * 0.24, width: 0.88 + r() * 0.25, grp: null, fol: null,
         eve: Math.abs(mx) < 35 && mz > 4 && mz < 165, stamp: 0, d2: 0, tl: null, tlGen: -1, slot: null, v: 1.2, nodes: null };
       const ZW = PL.west && PL.west.zoo; if (ZW && mx > ZW.x0 && mx < ZW.x1 && mz > ZW.z0 && mz < ZW.z1) g.zoo = true;   // visitors keep the zoo's hours
       // company: one in twelve walks as a couple / parent and child / friends / arm in arm; a wheelchair user every ~45
@@ -1455,32 +1401,35 @@ try {
   const freeSlot = () => { for (let i = 0; i < CR.NW; i++) { const w = CR.walkers[i]; if (w.gid === -1 && !w.lead && !w.agg) return w; } return null; };
   function unbind(w) {
     const g = GW[w.gid]; if (g && g.slot === w) g.slot = null;
-    CR.byGid.delete(w.gid); w.gid = -1; w.act = false; w.nf = 0; w.lag = 0; w.ret = false; w.talk = 0;
+    CR.byGid.delete(w.gid); w.gid = -1; w.act = false; w.nf = 0; w.lag = 0; w.ret = false; w.talk = 0; w.fright = 0;
     for (let i = 0; i < CR.NW; i++) { const q = CR.walkers[i]; if (q.lead === w && !q.agg) { q.lead = null; q.gid = -1; q.act = false; } }
   }
   function bind(g, W) {
     const w = freeSlot(); if (!w) return;
     w.gid = g.id; g.slot = w; CR.byGid.set(g.id, w);
-    Object.assign(w, { vd: g.vd, vn: g.vn, v: CR.night ? g.vn : g.vd, lat: g.lat, s: g.s, width: g.width, grp: g.grp, nf: 0, lag: 0, talk: 0, act: true, ret: false, dodge: 0, state: 'walk', lead: null, name: null, first: null, lines: null });
+    Object.assign(w, { vd: g.vd, vn: g.vn, v: CR.night ? g.vn : g.vd, lat: g.lat, s: g.s, width: g.width, grp: g.grp, nf: 0, lag: 0, talk: 0, act: true, ret: false, dodge: 0, fright: 0, av: 0, gap: 0, block: false, state: 'walk', lead: null, name: null, first: null, lines: null });
     if (g.fol) for (const f of g.fol) {
       const q = freeSlot(); if (!q) break;
       q.gid = -2; q.lead = w; q.vd = f[0]; q.vn = f[3] ?? f[0]; q.v = CR.night ? q.vn : q.vd; q.fl = f[1]; q.fb = f[2]; q.s = CR.V[f[0]].kid ? 1 : 0.97 + wr() * 0.06; q.width = 1; q.act = true; q.name = null; w.nf++;
     }
-    placeBound(w, W, 0, null, false); w.yaw = w.ty;
+    placeBound(w, W, 0, null, false); w.yaw = w.ty; if (w.fig) { w.fig.lx = NaN; w.fig.g = 0; w.fig.acc = 9; }
   }
   // which global walkers the pool shows: the nearest ones out at this hour inside the crowd radius (engaged / talking slots stay)
-  let stamp = 0; const CAND = [], KEEP = new Set();
+  let stamp = 0; const CAND = [], KEEP = new Set(), JUMP = { on: true, x: 1e9, z: 1e9 };
+  const seenAt = (x, z) => { const c = AF.camera, e = c.matrixWorld.elements, dx = x - e[12], dz = z - e[14], d = Math.hypot(dx, dz) || 1; return (-e[8] * dx - e[10] * dz) / d > 0.45 * Math.hypot(e[8], e[10]); };
   function rebind(C, W) {
     const h = AF.time ? AF.time.hours : 12, nightW = h >= 19.2 || h < 5, R = C.R, R2 = R * R;
-    stamp++; CAND.length = 0;
+    stamp++; CAND.length = 0; JUMP.on = Math.hypot(C.x - JUMP.x, C.z - JUMP.z) > 22 || AF.mode !== 'walk'; JUMP.x = C.x; JUMP.z = C.z;
     for (let gx = Math.floor((C.x - R) / GCELL); gx <= Math.floor((C.x + R) / GCELL); gx++) for (let gz = Math.floor((C.z - R) / GCELL); gz <= Math.floor((C.z + R) / GCELL); gz++) {
       const Lc = GGRID.get(gkey(gx, gz)); if (!Lc) continue;
       for (const g of Lc) {
         if (g.stamp === stamp) continue; g.stamp = stamp;
         const w = g.slot;
         if (w && (w.agg || w.talk > 0 || w.ret)) { g.d2 = -1; CAND.push(g); continue; }
-        if (!activeAt(g, h, nightW) || (CR.away.get(g.id) || -1e9) > W || CR.remote.has(g.id)) continue;
+        const on = activeAt(g, h, nightW); if ((!on && !w) || (CR.away.get(g.id) || -1e9) > W || CR.remote.has(g.id)) continue;
         evalWalker(g, W - (w ? w.lag || 0 : 0), EP); g.d2 = (EP.x - C.x) ** 2 + (EP.z - C.z) ** 2;
+        // nobody vanishes or appears in front of the camera when their hour strikes: they leave / join out of sight
+        if (!on && (g.d2 > 2025 || !seenAt(EP.x, EP.z)) || (!w && !JUMP.on && g.d2 < 1600 && g.d2 > 1 && seenAt(EP.x, EP.z))) continue;
         if (g.d2 < R2) CAND.push(g);
       }
     }
@@ -1492,36 +1441,76 @@ try {
     for (const g of KEEP) if (!g.slot) bind(g, W);
     candN = CAND.length;
   }
+  // ---- local life of a bound walker (never sent, always eases back onto the schedule through w.lag / w.dodge): someone in the way, a
+  // parked car or post on the pavement, a fright (a shot, a car at speed), something worth stopping for (a crash, a body, a fight)
+  const EYE = CR.eye = { x: 0, y: 0, z: 0, t: -99, r: 0 };   // the last thing worth looking at
+  CR.scene = (x, y, z, r, secs) => { EYE.x = x; EYE.y = y; EYE.z = z; EYE.r = r; EYE.t = AF.clock.t + secs; };
+  const startle = CR.startle = (w, x, z, secs) => { if (w.gid < 0 || w.agg || w.talk > 0 || (w.fright || 0) > 0) return; w.fright = secs; w.fx = x; w.fz = z; };
+  // a car coming at (dirX, dirZ is the way off its line): most leap aside, some freeze
+  CR.dive = (w, nx, nz, x, z) => { startle(w, x, z, 1.3); if (w.fright > 0 && (w.id * 7 + (AF.clock.t | 0)) % 10 < 7) { w.hopX = nx; w.hopZ = nz; w.hopT = 1.3; } };
+  CR.fear = { x: 0, z: 0, r: 0, t: -99 };   // gunfire: people on benches and behind counters duck until t
+  const CARS = []; let carsT = 0;
+  const nearCars = (dt) => {   // cars close enough to matter to anyone on screen, four times a second
+    if ((carsT -= dt) > 0) return; carsT = 0.25; CARS.length = 0; const VV = AF.vehicles, c = AF.camera.position; if (!VV) return;
+    for (const k of VV.cars) if (k.active !== false && !k.ai && Math.abs(k.x - c.x) < 40 && Math.abs(k.z - c.z) < 40) CARS.push(k);
+  };
+  const freeAt = (x, y, z) => { if (AF.boxBlocked(x, y + 0.35, z, 0.24, 1.1)) return false; for (const k of CARS) if (Math.abs(k.x - x) < 4 && Math.abs(k.z - z) < 4 && AF.vehicles.bodyDist(k, x, z) < 0.3) return false; return true; };
+  const SIDE = [0, 0.55, -0.55, 1.0, -1.0, 1.5];
+  // the sidestep that keeps the next metre clear (tour heading dx, dz; lane offset cr), re-chosen five times a second
+  const avoid = (w, dx, dz, cr) => {
+    const y = w.y; for (const o of SIDE) { const c = cr + o; let ok = true; for (const a of [0.25, 0.9]) if (!freeAt(EP.x + dz * c + dx * a, y, EP.z - dx * c + dz * a)) { ok = false; break; } if (ok) return o; }
+    return null;
+  };
+  // people keep out of each other: the later id gives way sideways (checked a few walkers a frame)
+  const crowdGap = (w, dx, dz) => {
+    let g = 0; for (let i = 0; i < CR.NW; i++) {
+      const q = CR.walkers[i]; if (q === w || !q.act || q.lead === w || w.lead === q || Math.abs(q.x - w.x) > 1.5 || Math.abs(q.z - w.z) > 1.5 || Math.abs(q.y - w.y) > 1) continue;
+      const ax = q.x - w.x, az = q.z - w.z, f = ax * dx + az * dz, sd = ax * dz - az * dx; if (f < -0.3 || f > 1.5 || Math.abs(sd) > 0.6) continue;
+      if (w.moving && !q.moving || q.id < w.id) g = sd > 0 ? -0.62 + sd : 0.62 + sd;
+    }
+    return AF.clamp(g, -0.7, 0.7);
+  };
   // a bound walker's place this frame: its tour at W - lag, the sidewalk lane, dodging the player, a talk or a return walk
   function placeBound(w, W, dt, pp, near) {
-    const g = GW[w.gid];
-    let hold = false, dg = 0;
+    const g = GW[w.gid], close = near && (w.x - crowdView.x) ** 2 + (w.z - crowdView.z) ** 2 < 900;
+    let hold = false, dg = 0; w.face = null; w.watch = false;
     if (w.talk > 0) { w.talk -= dt; hold = true; }
-    else if (pp && pp.walk && w.moving) {
+    else if ((w.fright || 0) > 0) { w.fright -= dt; hold = true; w.face = Math.atan2(w.fx - w.x, w.fz - w.z); }
+    else if (close && AF.clock.t < EYE.t && !w.nf && w.gid % 5 < 2 && Math.abs(EYE.y - w.y) < 3) {
+      const d2 = (EYE.x - w.x) ** 2 + (EYE.z - w.z) ** 2; if (d2 < EYE.r * EYE.r && d2 > 25) { hold = w.watch = true; w.face = Math.atan2(EYE.x - w.x, EYE.z - w.z); }
+    }
+    if (!hold && pp && pp.walk && w.moving) {
       const ax = pp.x - w.x, az = pp.z - w.z, d2 = ax * ax + az * az, fwd = ax * Math.sin(w.yaw) + az * Math.cos(w.yaw);
-      if (d2 < 1.0 && fwd > 0) hold = true;
-      else if (d2 < 7 && fwd > 0) { const side = ax * Math.cos(w.yaw) - az * Math.sin(w.yaw); dg = side > 0 ? -0.9 : 0.9; }   // step aside for the player
+      if (d2 < 0.8 && fwd > 0) hold = true;
+      else if (d2 < 9 && fwd > 0) { const side = ax * Math.cos(w.yaw) - az * Math.sin(w.yaw); if (Math.abs(side) < 0.9) dg = side > 0 ? -0.95 : 0.95; }   // step aside for the player
     }
     if (hold) w.lag = Math.min(90, (w.lag || 0) + dt); else if (w.lag > 0) w.lag = Math.max(0, w.lag - dt * 0.4);
-    w.dodge = (w.dodge || 0) + (dg - (w.dodge || 0)) * Math.min(1, dt * 3);
     evalWalker(g, W - (w.lag || 0), EP);
-    const A = EP.A, B = EP.B, L = legLen(A, B), dx = (B.x - A.x) / L, dz = (B.z - A.z) / L, cross = isCross(A, B);
-    const wander = near && !w.nf ? Math.sin(W * (CR.V[w.v].kid ? 1.1 : 0.36) + w.gid) * 0.12 : 0;
-    const cr = (cross ? (w.nf ? -0.3 : 0.2) : w.lat + wander) + (w.dodge || 0) * 0.35;
-    const tx = EP.x + dz * cr, tz = EP.z - dx * cr;
+    const A = EP.A, B = EP.B, L = legLen(A, B), dx = (B.x - A.x) / L, dz = (B.z - A.z) / L, cross = isCross(A, B), base = cross ? (w.nf ? -0.3 : -0.15) : w.lat;
+    if (close && dt > 0) {
+      w.avT = (w.avT || 0) - dt;
+      if (w.avT <= 0) { w.avT = 0.2 + (w.id % 7) * 0.01; const o = w.moving || w.av ? avoid(w, dx, dz, base) : 0; w.av = o == null ? 0 : o; w.block = o == null; w.gap = w.nf || w.lead ? 0 : crowdGap(w, dx, dz); }
+      if (w.block && w.moving && !hold) w.lag = Math.min(90, w.lag + dt * 0.6);
+    } else if (w.av || w.gap) { w.av = w.gap = 0; w.block = false; }
+    let hop = 0; if (w.hopT > 0) { w.hopT -= dt; hop = (w.hopX * dz - w.hopZ * dx >= 0 ? 1 : -1) * 1.9; if (!freeAt(EP.x + dz * (base + hop), w.y, EP.z - dx * (base + hop))) hop = -hop * 0.6; }
+    const want = hop || dg + (w.av || 0) + (dg ? 0 : w.gap || 0), k = 1 - Math.exp(-dt * (hop ? 7 : 4)); w.dodge = (w.dodge || 0) + (want - (w.dodge || 0)) * k;
+    const cr = base + w.dodge, tx = EP.x + dz * cr, tz = EP.z - dx * cr;
     w.A = A; w.B = B; w.speed = g.v;
     if (w.ret) {   // walking back to its stroll after a fright
-      const ex = tx - w.x, ez = tz - w.z, d = Math.hypot(ex, ez), st = 2.2 * dt;
-      if (d < 0.5 || d > 40) w.ret = false;
-      else { w.x += ex / d * Math.min(d, st); w.z += ez / d * Math.min(d, st); w.moving = true; w.ph += st * 2.3 / w.s; w.ty = Math.atan2(ex, ez); w.yaw += AF.angDiff(w.yaw, w.ty) * Math.min(1, dt * 8); w.y = AF.W.groundY(w.x, w.z); w.state = 'walk'; return; }
+      const d = Math.hypot(tx - w.x, tz - w.z); w.retT = (w.retT || 0) + dt;
+      if (d < 0.5 || ((d > 40 || w.retT > 15) && !seenAt(w.x, w.z))) { w.ret = false; w.retT = 0; }
+      else {
+        const o = AF.steer(w.mv || (w.mv = AF.steer.mover(w)), w.x, w.y, w.z, tx, tz, Math.min(d, (d > 12 ? 2.8 : 1.9) * dt), dt, null), da = AF.angDiff(w.yaw, o.yaw);
+        w.x = o.x; w.z = o.z; w.y += (o.y - w.y) * Math.min(1, dt * 12); w.moving = o.moved > 0; w.yaw += Math.sign(da) * Math.min(Math.abs(da) * Math.min(1, dt * 8), dt * 6); w.state = 'walk'; return;
+      }
     }
-    w.x = tx; w.z = tz; w.moving = EP.moving && !hold; w.ph = EP.dist * 2.3 / w.s;
-    w.state = w.talk > 0 ? 'idle' : EP.state === 'crossing' ? 'idle' : EP.state;
+    w.x = tx; w.z = tz; w.moving = EP.moving && !hold;
+    w.state = w.talk > 0 ? 'talk' : (w.fright || 0) > 0 ? 'startle' : w.watch ? 'watch' : EP.state === 'crossing' ? 'idle' : EP.state;
     if (w.state === 'browse') { const outward = PL.onRoad(w.x + dz * 3, w.z - dx * 3) ? -1 : 1; w.ty = Math.atan2(dz * outward, -dx * outward); }
     else w.ty = Math.atan2(dx, dz);
     if (w.state === 'chat') w.chatYaw = w.ty;
-    if (w.talk > 0 && pp) w.ty = Math.atan2(pp.x - w.x, pp.z - w.z);
-    w.yaw += AF.angDiff(w.yaw, w.state === 'chat' ? w.ty + Math.PI / 2 : w.ty) * (dt > 0 ? Math.min(1, dt * 8) : 1);
+    if (w.talk > 0 && pp) w.ty = Math.atan2(pp.x - w.x, pp.z - w.z); else if (w.face != null) w.ty = w.face;
+    const goal = w.state === 'chat' ? w.ty + Math.PI / 2 : w.ty, da = AF.angDiff(w.yaw, goal); w.yaw += dt > 0 ? Math.sign(da) * Math.min(Math.abs(da) * (1 - Math.exp(-dt * 8)), dt * 5.5) : da;
     w.y = EP.py !== undefined ? EP.py : AF.W.groundY(w.x, w.z);
   }
   function initWalkers() {
@@ -1538,31 +1527,13 @@ try {
     CR.night = AF.time.hours >= 19.2 || AF.time.hours < 5;
     rebind(crowdCentre(), AF.clock.w);
   }
-  const E = new Float32Array(16);
-  function putInst(im, i, x, y, z, yaw, s, width = 1) {
-    const c = Math.cos(yaw) * s, sn = Math.sin(yaw) * s, a = im.instanceMatrix.array, o = i * 16;
-    a[o] = c * width; a[o + 1] = 0; a[o + 2] = -sn * width; a[o + 3] = 0; a[o + 4] = 0; a[o + 5] = s; a[o + 6] = 0; a[o + 7] = 0;
-    a[o + 8] = sn; a[o + 9] = 0; a[o + 10] = c; a[o + 11] = 0; a[o + 12] = x; a[o + 13] = y; a[o + 14] = z; a[o + 15] = 1;
-  }
-  // flat on the back, head away from yaw: Ry(yaw) * Rx(-90deg) (knocked down / KO'd / run over)
-  function putLie(im, i, x, y, z, yaw, s) {
-    const c = Math.cos(yaw) * s, sn = Math.sin(yaw) * s, a = im.instanceMatrix.array, o = i * 16;
-    a[o] = c; a[o + 1] = 0; a[o + 2] = -sn; a[o + 3] = 0; a[o + 4] = -sn; a[o + 5] = 0; a[o + 6] = -c; a[o + 7] = 0;
-    a[o + 8] = 0; a[o + 9] = s; a[o + 10] = 0; a[o + 11] = 0; a[o + 12] = x; a[o + 13] = y + 0.14 * s; a[o + 14] = z; a[o + 15] = 1;
-  }
-  // tipped about the feet by angle a: Ry(yaw) * Rx(a); -PI/2 = putLie (on the back), +PI/2 face down, small = a flinch (77-combat)
-  function putFall(im, i, x, y, z, yaw, s, a) {
-    const c = Math.cos(yaw) * s, sn = Math.sin(yaw) * s, ca = Math.cos(a), sa = Math.sin(a), m = im.instanceMatrix.array, o = i * 16;
-    m[o] = c; m[o + 1] = 0; m[o + 2] = -sn; m[o + 3] = 0; m[o + 4] = sn * sa; m[o + 5] = s * ca; m[o + 6] = c * sa; m[o + 7] = 0;
-    m[o + 8] = sn * ca; m[o + 9] = -s * sa; m[o + 10] = c * ca; m[o + 11] = 0; m[o + 12] = x; m[o + 13] = y + 0.14 * s * Math.abs(sa); m[o + 14] = z; m[o + 15] = 1;
-  }
   const crossingAxis = [0, 0];
   // group members keep station beside / behind their leader (a bound global walker)
   function stepWalker(w, dt) {
     w.age += dt;
     const L = w.lead, heading = L.state === 'chat' ? L.chatYaw : L.yaw, c = Math.cos(heading), sn = Math.sin(heading), lat = w.fl ?? 0.55, bk = w.fb || 0;
     w.x = L.x + c * lat - sn * bk; w.z = L.z - sn * lat - c * bk; w.yaw = L.state === 'chat' ? Math.atan2(L.x - w.x, L.z - w.z) : L.yaw;
-    w.state = L.state; w.moving = L.moving; w.ph = L.ph + 2; w.act = L.act; w.y = L.A && L.A.py !== undefined ? L.y : AF.W.groundY(w.x, w.z);
+    w.state = L.state; w.moving = L.moving; w.act = L.act; w.y = L.A && L.A.py !== undefined ? L.y : AF.W.groundY(w.x, w.z);
   }
   // ---- extras
   const EX_NO = /^(gull|duck|pigeon|cat|dog|bird|swan|horse|bed|goose|sparrow)$/;
@@ -1604,7 +1575,7 @@ try {
   function refreshExtras() {
     const c = AF.camera.position, h = AF.time.hours;
     exAt = { x: c.x, y: c.y, z: c.z }; exH = h;
-    const R = 42, cand = [];
+    const R = AF.MOBILE ? 38 : 52, cand = [];
     const gx0 = Math.floor((c.x - R) / 16), gx1 = Math.floor((c.x + R) / 16), gz0 = Math.floor((c.z - R) / 16), gz1 = Math.floor((c.z + R) / 16);
     for (let gx = gx0; gx <= gx1; gx++) for (let gz = gz0; gz <= gz1; gz++) {
       const a = exGrid.get(gx * 1000 + gz); if (!a) continue;
@@ -1620,117 +1591,124 @@ try {
       const sit = k === 'sit' || k === 'bench' || k === 'audience' || k === 'stoop' || s.stoop;
       const pose = sit ? 'sit' : k === 'work' || k === 'counter' ? 'work' : k === 'dance' ? 'dance' : 'stand';
       if (s._ey === undefined) s._ey = sit ? (s.y ?? 0.5) : standY(s.x, s.z, s.y ?? 0.25);
-      CR.extras.push({ s, v, pose, x: s.x, y: sit ? s._ey - V.hipY + 0.02 : s._ey, z: s.z, yaw: s.yaw || 0, ph: hash(s) * 10 });
+      const e = s._ex || (s._ex = { s, v: -1, pose: '', x: 0, y: 0, z: 0, yaw: 0, ph: hash(s) * 10, fig: null, seatH: 0.5 });
+      if (e.v !== v || e.pose !== pose) { e.v = v; e.pose = pose; e.x = s.x; e.z = s.z; e.yaw = s.yaw || 0; e.y = sit ? s._ey - V.hipY + 0.02 : s._ey; if (sit) e.seatH = seatDrop(s.x, s._ey + 0.02, s.z, e.yaw); if (e.fig) e.fig.wear(V.fit); else e.fig = new RG.Fig(V.fit); e.fig.lx = NaN; e.name = null; }
+      CR.extras.push(e);
     }
   }
   let bindT = 0; const bindAt = { x: 1e9, z: 1e9 };
+  const GUNP = { pistol: 'revolver', smg: 'tommy', lmg: 'lmg' }, HM = new THREE.Matrix4();
+  const figOf = (w) => { const V = CR.V[w.v]; if (!w.fig) w.fig = new RG.Fig(V.fit); else if (w.fig.fit !== V.fit) w.fig.wear(V.fit); return w.fig; };
+  const place = (f, w) => { f.x = w.x; f.y = w.y; f.z = w.z; f.yaw = w.yaw; f.s = w.s; f.w = w.width || 1; f.pitch = f.roll = 0; f.d2 = 0; };
+  const gunIn = (f, wpn) => { const WK = AF.walkers, key = WK && WK.gunProp && WK.gunProp(GUNP[wpn] || wpn); if (key) RG.prop(key, RG.hand(f, true, HM, f.pitch > -0.4)); };
+  // an engaged ped / officer / goon from its fight state (77-combat), or a co-op proxy from the frame its owner sent
+  const drawFighter = (w, dt, t, A) => {
+    const f = figOf(w), P = f.P, M = f.M, V = CR.V[w.v], cam = AF.camera.position; place(f, w);
+    const lie = A ? A.lie : w.lie, fr = A ? A.f : w.nf, gun = A ? A.kind === 'gun' : V.cop && (fr === 'work' || !w.lie), wpn = A ? A.wpn : 'pistol';
+    if (A) { f.y += A.dy || 0; if (lie || A.tilt) { f.pitch = lie ? A.fallA ?? -Math.PI / 2 : A.tilt; f.yaw += A.twist || 0; } } else if (lie) { w.fallT = Math.min(1, (w.fallT || 0) + dt / 0.45); f.pitch = -Math.PI / 2 * w.fallT * w.fallT; } else w.fallT = 0;
+    if (lie) f.y += 0.13 * Math.abs(Math.sin(f.pitch));
+    const due = f.lodAt(cam, dt);
+    if (due) {
+      f.crouch = A ? RG.damp(f.crouch, A.low ? 0.85 : 0, 8, due) : 0; f.step(due, t, w.id);
+      if (lie) { RG.fall(P, M, A ? A.fallT : w.fallT, w.id, A ? A.fallTo > 0 : false); f.lx = NaN; f.aim = 0; }
+      else if (gun) {
+        const H = RG.H, aim = fr === 'work' || (A && (A.burst > 0 || A.aimT > 0)) ? 1 : A && A.see ? 0.55 : 0; f.aim = RG.damp(f.aim, aim, 11, due);
+        H.cls = wpn === 'pistol' ? 'pistol' : wpn === 'lmg' ? 'lmg' : 'smg'; H.w = 1; H.aim = AF.smooth(0.3, 0.95, f.aim); H.run = (f.v > 2.2 ? 1 : 0) * (1 - H.aim); H.rk = 0; H.pitch = A ? A.pitch || 0 : 0; H.rec = A ? Math.max(0, 1 - (AF.clock.t - (A.shotT || -9)) * 6) : 0; H.sway = 0; RG.hold(f, H);
+      } else if (fr === 'hail' || fr === 'work' || (A && A.swing > 0)) {   // a haymaker: load, throw
+        const k = A && A.swing > 0 ? 1 - A.swing / 0.45 : fr === 'work' ? 0.6 : 0.2, R = (w.id + (A ? A.sw | 0 : 0)) & 1, e = k < 0.45 ? -AF.smooth(0, 0.4, k) * 0.5 : k < 0.62 ? AF.lerp(-0.5, 1, (k - 0.45) / 0.17) : 1 - AF.smooth(0.62, 1, k), sg = R ? -1 : 1, U = M.U1 + M.U2;
+        P[RJ.TY] = -sg * 0.6 * e; P[RJ.TX] += 0.16 + 0.1 * Math.max(0, e); hR(f, R ? -0.1 : -0.13, R && e > 0 ? 0.02 : -0.1, R ? U * AF.lerp(0.45, 1.05, Math.max(0, e)) + Math.min(0, e) * 0.2 : 0.3); hL(f, R ? 0.13 : 0.1, !R && e > 0 ? 0.02 : -0.1, R ? 0.3 : U * AF.lerp(0.45, 1.05, Math.max(0, e)) + Math.min(0, e) * 0.2);
+      } else if (A && A.kind !== 'flee' && A.st !== 'down' && f.v < 2.6) { hR(f, -0.13, -0.12, 0.3); hL(f, 0.12, -0.08, 0.36); P[RJ.TX] += 0.08; }   // fists up
+      else if (A && A.kind === 'flee' && f.v > 1.5) { P[RJ.ALX] = -2.5 + Math.sin(t * 13 + w.id) * 0.25; P[RJ.ARX] = -2.5 - Math.sin(t * 13 + w.id) * 0.25; P[RJ.ELL] = P[RJ.ELR] = -0.8; if (w.id % 3) { P[RJ.ALX] += 1.6; P[RJ.ARX] += 1.6; P[RJ.ELL] = P[RJ.ELR] = -1.5; } }
+      f.act(A && A.cower > 0 && !lie ? 'cower' : null, due, t, w.id);
+      if (A && A.flinch > 0) { const k = Math.sin(Math.min(1, A.flinch / 0.35) * Math.PI); P[RJ.HX] -= 0.3 * k * -A.fdir; P[RJ.TZ] += (w.id & 1 ? 0.2 : -0.2) * k; P[RJ.ALX] -= 0.5 * k; P[RJ.KNL] += 0.35 * k; P[RJ.THL] -= 0.2 * k; }
+    }
+    f.draw(); if (gun && f.d2 < 6400 && !(lie && A && A.t > 1.2)) gunIn(f, wpn);
+  };
   function crowdTick(dt, t) {
     if (!CR.V.length || !CR.on) return;
     const C = crowdCentre(), pp = crowdPlayer, player = AF.player, camera = AF.camera.position;
     pp.walk = AF.mode === 'walk' && !!player && (player.x ?? (player.body && player.body.x)) != null;
     pp.x = pp.walk ? player.x ?? player.body.x : camera.x; pp.z = pp.walk ? player.z ?? player.body.z : camera.z;
-    const hN = AF.time ? AF.time.hours : 12, nightW = hN >= 19.2 || hN < 5;
-    if (nightW !== CR.night) { CR.night = nightW; for (const w of CR.walkers) w.v = nightW ? w.vn : w.vd; bindT = 0; }
-    if (Math.hypot(C.x - bindAt.x, C.z - bindAt.z) > 25) bindT = 0;
+    const hN = AF.time ? AF.time.hours : 12, nightW = hN >= 19.2 || hN < 5, jump = Math.hypot(C.x - bindAt.x, C.z - bindAt.z);
+    if (nightW !== CR.night) { CR.night = nightW; bindT = 0; }
+    if (jump > 25) bindT = 0;
     // co-op: a ped another player is fighting is drawn from their snapshots (80-coop), not from our copy
     if (CR.remote.size) for (const [gid, until] of CR.remote) { if (until < performance.now()) CR.remote.delete(gid); else { const w = CR.byGid.get(gid); if (w && !w.agg) unbind(w); } }
     if ((bindT -= dt) <= 0) { bindT = 0.25; bindAt.x = C.x; bindAt.z = C.z; rebind(C, t); }
-    dt = Math.min(dt, 0.1);
-    const cnt = CR.cnt;
-    for (const c of cnt) for (const frame of FRAMES) c[frame] = 0;
-    let act = 0, mov = 0, stopped = 0, draws = 0;
-    const FAR2 = 65 * 65, LOOK2 = 38 * 38;
-    const fc = CR.farCnt; for (const c of fc) c.a = c.p = c.b = 0;
+    dt = Math.min(dt, 0.1); nearCars(dt);
+    let act = 0, mov = 0, stopped = 0;
     const CB = AF.combat;
     for (const w of CR.walkers) {
       // co-op proxies (80-coop): another player's engaged ped or cop, posed from the network, drawn like the crowd
-      if (w.net) {
-        if (w.act && CR.V[w.v]) {
-          const V = CR.V[w.v]; let f = w.nf; if (!V.im[f]) f = 'p';
-          const im = V.im[f], c = cnt[w.v];
-          if (c[f] < im.instanceMatrix.count) { if (!c[f]) draws++; if (w.lie) putLie(im, c[f]++, w.x, w.y, w.z, w.yaw, w.s); else putInst(im, c[f]++, w.x, w.y, w.z, w.yaw, w.s, 1); }
-        }
-        continue;
-      }
-      // engaged (77-combat owns them: fleeing, fighting, down) or a cop: stepped there, always drawn at full detail
+      if (w.net) { if (w.act && CR.V[w.v]) drawFighter(w, dt, t, null); else if (w.fig) w.fig.lx = NaN; continue; }
+      // engaged (77-combat owns them: fleeing, fighting, down) or a cop: stepped there
       if (w.agg) {
-        if (CB && CB.stepPed(w, dt)) {
-          const V = CR.V[w.v], A = w.agg; let f = A.f;
-          if (!V.im[f]) f = f === 'runA' || f === 'runB' ? WALK_FRAMES[Math.floor(w.ph) & 3] : 'p';
-          const im = V.im[f] || V.im.p, c = cnt[w.v];
-          if (c[f] < im.instanceMatrix.count) { if (!c[f]) draws++; if (A.lie || A.tilt) putFall(im, c[f]++, w.x, w.y, w.z, w.yaw + (A.twist || 0), w.s, A.lie ? (A.fallA ?? -1.5708) : A.tilt); else putInst(im, c[f]++, w.x, w.y + (A.dy || 0), w.z, w.yaw, w.s, w.width); }
-          act++; continue;
-        }
+        if (CB && CB.stepPed(w, dt)) { drawFighter(w, dt, t, w.agg); act++; continue; }
         const wasDown = w.agg.st === 'down';
         if (CB) CB.release(w);
         if (w.cop || w.goon) continue;
         // back into the shared crowd: walk back to its stroll, or (knocked down / chased far off) leave the scene for a while
         if (w.gid >= 0) {
           evalWalker(GW[w.gid], t, EP);
-          if (wasDown || (EP.x - w.x) ** 2 + (EP.z - w.z) ** 2 > 1600) { CR.away.set(w.gid, t + (wasDown ? 600 : 120)); unbind(w); continue; }
-          w.ret = true; w.lag = 0;
+          if (wasDown || ((EP.x - w.x) ** 2 + (EP.z - w.z) ** 2 > 1600 && !seenAt(w.x, w.z))) { CR.away.set(w.gid, t + (wasDown ? 600 : 120)); unbind(w); continue; }
+          w.ret = true; w.retT = 0; w.lag = 0;
         } else if (!w.lead) { w.gid = -1; w.act = false; continue; }
       }
       if (w.cop || w.goon) continue;
       if (!w.act) continue;
-      const ddx = w.x - C.x, ddz = w.z - C.z, near = ddx * ddx + ddz * ddz <= FAR2;
+      const ddx = w.x - C.x, ddz = w.z - C.z, near = ddx * ddx + ddz * ddz <= 4225;
       if (w.lead) stepWalker(w, dt);
       else if (w.gid >= 0) placeBound(w, t, dt, pp, near);
       else { w.act = false; continue; }
       if (!w.act) continue;
+      // day and evening clothes change where nobody is looking
+      const v = CR.night ? w.vn : w.vd; if (w.v !== v && (ddx * ddx + ddz * ddz > 1600 || !seenAt(w.x, w.z))) w.v = v;
       act++; if (w.moving) mov++; else stopped++;
-      const V = CR.V[w.v];
-      if (!V.chair && CR.FAR.length) {
-        const px = w.x - camera.x, pz = w.z - camera.z;
-        if (px * px + pz * pz > LOOK2) {
-          const fi = CR.farMap[w.v], ff = w.moving ? WALK_FRAMES[Math.floor(w.ph) & 3] : 'p', fim = CR.FAR[fi][ff];
-          if (fim && fc[fi][ff] < fim.instanceMatrix.count) putInst(fim, fc[fi][ff]++, w.x, w.y + (ff === 'p' && w.moving ? 0 : -0.03), w.z, w.yaw, w.s, w.width);
-          continue;
+      const V = CR.V[w.v], f = figOf(w), P = f.P; place(f, w);
+      const due = f.lodAt(camera, dt);
+      if (due) {
+        w.age += due;
+        if (V.chair) { RG.sit(P, f.M, t, w.id, null, 0.5); P[RJ.HY] = 0.5 - V.hipY; if (w.moving) { const c = Math.sin(t * 3 + w.id); hR(f, -0.24, -0.34 + c * 0.05, 0.05 + c * 0.14); hL(f, 0.24, -0.34 + c * 0.05, 0.05 + c * 0.14); } }
+        else {
+          f.step(due, t, w.id);
+          const still = !w.moving, st = w.state, alt = Math.sin(t * 0.42 + (w.lead ? w.lead.id + Math.PI : w.id)) > 0, prop = V.L.propR;
+          f.act(!still ? null : st === 'startle' ? (w.fright > 2 ? 'cower' : 'startle') : st === 'watch' ? (Math.sin(t * 0.7 + w.id) > 0.75 ? 'point' : w.id % 3 ? null : 'listen') : st === 'phone' ? 'phone' : st === 'talk' ? 'talk' : st === 'chat' ? (alt ? 'talk' : 'listen') : st === 'wave' ? 'wave' : Math.sin(t * 0.35 + w.id * 1.9) > 0.1 ? 'look' : null, due, t, w.id);
+          if (f.g < 0.3 && prop && /cane|briefcase|purse|bag/.test(prop)) { P[RJ.ARX] *= 0.3; P[RJ.ELR] = -0.1; P[RJ.ART] = 0; }
+          // hand in hand: the inner arm reaches for the partner and doesn't swing
+          if (V.L.hold === 'L') { P[RJ.ALX] = -0.08; P[RJ.ALZ] = V.L.holdZ; P[RJ.ELL] = -0.05; P[RJ.ALT] = 0; } else if (V.L.hold === 'R') { P[RJ.ARX] = -0.08; P[RJ.ARZ] = -V.L.holdZ; P[RJ.ELR] = -0.05; P[RJ.ART] = 0; }
+          // a glance at whoever passes close by
+          let g = 0; if (pp.walk && near && f.d2 < 400) { const ax = pp.x - w.x, az = pp.z - w.z; if (ax * ax + az * az < 20) { g = AF.angDiff(w.yaw, Math.atan2(ax, az)); g = Math.abs(g) < 1.9 && (w.id + Math.floor(t / 6)) % 3 ? AF.clamp(g, -1.05, 1.05) : 0; } }
+          w.gl = RG.damp(w.gl || 0, g, 5, due); P[RJ.HD] += w.gl;
         }
       }
-      let f = V.chair ? 'p' : w.moving ? WALK_FRAMES[Math.floor(w.ph) & 3] : 'p';
-      if (near && w.moving && w.speed > 2.3 && V.im.runA) f = Math.floor(w.ph) & 1 ? 'runA' : 'runB';
-      if (near && !w.moving && !V.chair) {
-        if (w.state === 'sit') f = 'sit';
-        else if (w.state === 'phone') f = 'phone';
-        else if (w.state === 'wave') f = Math.sin(w.age * 7) > -0.5 ? 'hail' : 'p';
-        else if (w.state === 'chat') f = Math.sin(w.age * 2 + w.id) > 0 ? 'chat' : 'look';
-        else if (w.state === 'idle' || w.state === 'browse') f = Math.sin(w.age * 0.7 + w.id) > 0 ? 'look' : 'p';
-      }
-      if (!V.im[f]) f = 'p';
-      if (!cnt[w.v][f] && draws >= 100 && f !== 'sit') f = 'p';
-      const im = V.im[f];
-      const c = cnt[w.v]; if (c[f] >= im.instanceMatrix.count) continue;
-      if (!c[f] && draws >= 110) continue;
-      if (!c[f]) draws++;
-      const sway = near && !w.moving && w.state !== 'sit' ? Math.sin(w.age * 1.3 + w.id) * 0.025 : 0;
-      putInst(im, c[f]++, w.x + Math.cos(w.yaw) * sway, w.y + (f === 'p' && w.moving && !V.chair ? 0 : -0.03), w.z - Math.sin(w.yaw) * sway, w.yaw, w.s, w.width);
+      f.draw();
+      if (f.gid === 'phone' && f.g > 0.4 && f.d2 < 1200) RG.prop('phone', RG.hand(f, false, HM, false));
     }
     // extras
     exT -= dt;
-    const cam = AF.camera.position;
-    if (exGrid && (exT <= 0 || Math.hypot(cam.x - exAt.x, cam.z - exAt.z, cam.y - exAt.y) > 5)) { exT = 2; refreshExtras(); }
+    if (exGrid && (exT <= 0 || Math.hypot(camera.x - exAt.x, camera.z - exAt.z, camera.y - exAt.y) > 5)) { exT = 2; refreshExtras(); }
+    const FE = CR.fear, afraid = AF.clock.t < FE.t;
     for (const e of CR.extras) {
-      const V = CR.V[e.v]; let f = 'p';
-      if (e.pose === 'sit') f = 'sit';
-      else if (e.pose === 'work') f = (Math.sin(t * 1.6 + e.ph) > 0.2) ? 'work' : 'p';
-      else if (e.pose === 'dance') f = WALK_FRAMES[Math.floor(t * 3 + e.ph) & 3];
-      const im = V.im[f]; if (!im) continue; const c = cnt[e.v]; if (c[f] >= im.instanceMatrix.count) continue;
-      if (!c[f]) { if (draws >= 110) continue; draws++; }
-      const sway = e.pose === 'stand' ? Math.sin(t * 0.4 + e.ph) * 0.25 : e.pose === 'dance' ? t * 0.8 + e.ph : 0;
-      putInst(im, c[f]++, e.x, e.y, e.z, e.yaw + sway, 1);
+      const f = e.fig, id = e.ph; f.x = e.x; f.y = e.y; f.z = e.z; f.yaw = e.yaw; const due = f.lodAt(camera, dt);
+      if (due) {
+        if (afraid && (e.x - FE.x) ** 2 + (e.z - FE.z) ** 2 < FE.r * FE.r && e.pose !== 'sit') { f.step(due, t, id); f.lx = e.x; f.lz = e.z; f.act('cower', due, t, id); }
+        else if (e.pose === 'sit') { RG.sit(f.P, f.M, t, id, null, e.seatH); if (afraid && (e.x - FE.x) ** 2 + (e.z - FE.z) ** 2 < FE.r * FE.r) { f.P[RJ.TX] += 0.55; f.P[RJ.ALX] = f.P[RJ.ARX] = -2.3; f.P[RJ.ELL] = f.P[RJ.ELR] = -1.9; } }
+        else if (e.pose === 'dance') { RG.dance(f.P, f.M, t, id * 3 | 0); f.yaw = e.yaw + t * 0.5 + id; }
+        else { f.step(due, t, id); f.lx = e.x; f.lz = e.z; if (e.pose === 'stand') f.act(Math.sin(t * 0.3 + id) > 0.3 ? (id % 2 > 1 ? 'talk' : 'look') : id % 3 < 1 ? 'listen' : null, due, t, id); else f.act('work', due, t, id); }
+      } else if (e.pose === 'dance') f.yaw = e.yaw + t * 0.5 + id;
+      f.draw();
     }
-    for (let v = 0; v < CR.V.length; v++) for (const f in CR.V[v].im) { const im = CR.V[v].im[f], n = cnt[v][f]; if (im.count !== n || n) { im.count = n; im.visible = n > 0; if (n) im.instanceMatrix.needsUpdate = true; } }
-    for (let i = 0; i < CR.FAR.length; i++) for (const f in CR.FAR[i]) { const im = CR.FAR[i][f], n = fc[i][f]; if (im.count !== n || n) { im.count = n; im.visible = n > 0; if (n) im.instanceMatrix.needsUpdate = true; } }
-    const stats = CR.stats; stats.walkers = act; stats.moving = mov; stats.extras = CR.extras.length; stats.cand = candN; stats.global = GW.length; stats.draws = draws; stats.stopped = stopped;
+    const stats = CR.stats; stats.walkers = act; stats.moving = mov; stats.extras = CR.extras.length; stats.cand = candN; stats.global = GW.length; stats.draws = RG.stats.draws; stats.stopped = stopped;
     // talkable passer-by: the nearest walker within 2 m of the player
     if (CR.it && pp.walk) {
       let best = null, bd = 2.2;
       for (const w of CR.walkers) { if (!w.act || w.lead || w.agg || w.net) continue; const d = Math.abs(w.x - pp.x) + Math.abs(w.z - pp.z); if (d < bd) { bd = d; best = w; } }
       for (const e of CR.extras) { if (e.pose !== 'sit' && e.pose !== 'stand') continue; const d = Math.abs(e.x - pp.x) + Math.abs(e.z - pp.z) + Math.abs(e.y - (AF.player.y || 0)) * 0.5; if (d < bd) { bd = d; best = e; } }
-      CR.near = best;
-      if (best) { if (best.id == null) best.id = Math.floor(hash(best.s) * 1e6); if (!best.name) nameWalker(best); CR.it.x = best.x; CR.it.y = best.y + 1; CR.it.z = best.z; CR.it.label = (best.pose === 'sit' ? 'Chat with ' : 'Talk to ') + best.first; }
-      else { CR.it.x = 1e6; CR.it.z = 1e6; }
+      if (best !== CR.near || (best && best.gid !== CR.nearG)) {
+        CR.near = best; CR.nearG = best ? best.gid : 0;
+        if (best) { if (best.id == null) best.id = Math.floor(hash(best.s) * 1e6); if (!best.name) nameWalker(best); CR.it.label = (best.pose === 'sit' ? 'Chat with ' : 'Talk to ') + best.first; }
+      }
+      if (best) { CR.it.x = best.x; CR.it.y = best.y + 1; CR.it.z = best.z; } else { CR.it.x = 1e6; CR.it.z = 1e6; }
     }
   }
   const PASSER = [
@@ -1786,16 +1764,9 @@ try {
     if (s) spotsTaken.add(s);
     for (const p of people) if (p.spot === s && s) { p.spot = null; p.x += 3; p.state = 'idle'; }
     const L = makeLook('police', 'm', 'adult', AF.rng(1107)); L.moustache = true; L.beard = false; L.glasses = null; L.smile = true; L.skin = 0xefc19f; L.hair = 0x8a3b1f;
-    L.top = Object.assign({}, L.top, { cuffs: true, cuff: 0xf6f4ee });
-    const pr = buildPerson(L);
-    const gmod = new AF.Model(3, 3, 4); gmod.box(0, 0, 0, 3, 3, 4, ck(0xf6f4ee, 0.04, 0.1));
-    const gg = AF.meshModel(gmod, { vs: VS, anchor: [0.5, 1, 0.5] });
-    for (const arm of [pr.armL, pr.armR]) { const g = mesh(gg, false); g.position.y = -(pr.B.ah - 2.5) * VS; arm.add(g); }
-    // brass whistle on a chain at the collar
-    const wm = new AF.Model(2, 1, 3); wm.box(0, 0, 0, 2, 1, 3, ck(0xd8b84a, 0.05, 0.1));
-    const wh = mesh(AF.meshModel(wm, { vs: VS, anchor: [0.5, 0, 0.5] }), false); wh.position.set(0.12, pr.B.th * VS - 0.18, pr.B.td / 2 * VS + 0.02); pr.hips.add(wh);
-    pr.root.position.set(x, y, z); AF.scene.add(pr.root);
-    const c = COP.p = { x, y, z, yaw: 0, parts: pr, look: L, li: 0, wave: 0, lastFlow: null, turnT: 0 };
+    L.top = Object.assign({}, L.top, { cuffs: true, cuff: 0xf6f4ee }); L.gloves = 0xf6f4ee;
+    const fig = K.figure(L), arm = () => ({ rotation: { x: 0, y: 0, z: 0 } });
+    const c = COP.p = { x, y, z, yaw: 0, fig, parts: { armL: arm(), armR: arm() }, look: L, li: 0, wave: 0, lastFlow: null, turnT: 0 };
     const LINES = ["Officer Callahan, Grand and Meridian, eleven years on this box. Nobody runs my corner.", "When my right hand's out, you stop. When my glove waves, you go. Simple as pie.",
       "The whistle's for the cabbies. The wink's for the ladies. The nightstick's for show, mostly.", "Mind the streetcar, friend. She's got the right of way and eighteen tons of it.",
       "Harbour Days Saturday: the fleet's in and I'll have sailors crossing against the light till midnight."];
@@ -1804,7 +1775,7 @@ try {
   }
   function copTick(dt, t) {
     const c = COP.p; if (!c) return;
-    const cam = AF.camera.position; const far = Math.abs(cam.x - c.x) + Math.abs(cam.z - c.z) > 220; c.parts.root.visible = !far || cam.y > 30; if (far) return;
+    const cam = AF.camera.position; const far = Math.abs(cam.x - c.x) + Math.abs(cam.z - c.z) > 220; if (far) return;
     const T = AF.trafficLight, sx = T && T.state ? T.state(c.x, c.z, 'x') : 'green', sz = T && T.state ? T.state(c.x, c.z, 'z') : 'red';
     const flow = sx !== 'red' ? 'x' : sz !== 'red' ? 'z' : c.lastFlow || 'x';
     if (flow !== c.lastFlow) { c.lastFlow = flow; c.turnT = 0.9; }
@@ -1812,58 +1783,58 @@ try {
     // face across the flowing traffic: flow along x -> face +/-z, arms along x (and vice versa); pick the half-turn nearest the camera
     const base = flow === 'x' ? 0 : Math.PI / 2, tgt = Math.cos(base) * (cam.z - c.z) + Math.sin(base) * (cam.x - c.x) >= 0 ? base : base + Math.PI;
     c.yaw += AF.angDiff(c.yaw, tgt) * Math.min(1, dt * 3.2);
-    const pr = c.parts, amber = (flow === 'x' ? sx : sz) === 'amber';
-    pr.root.position.set(c.x, c.y, c.z); pr.root.rotation.y = c.yaw;
+    const pr = c.parts, f = c.fig, P = f.P, amber = (flow === 'x' ? sx : sz) === 'amber';
+    f.x = c.x; f.y = c.y; f.z = c.z; f.yaw = c.yaw; f.lodAt(cam, dt); f.step(dt, t, 3);
     const L = pr.armL.rotation, R = pr.armR.rotation, k = Math.min(1, dt * 7);
     let lx = 0, ly = 0, lz = 1.48, rx = 0, ry = 0, rz = -1.48;
     if (c.turnT > 0) { lz = 0.3; rz = -0.3; rx = -0.2; }                                  // mid-turn: arms drop while he pivots
     else if (amber) { rx = -2.95; rz = -0.1; lz = 0.12; lx = -0.2; }                      // whistle hand up: clear the box
-    else { ry = 0.55 + Math.sin(t * 3.4) * 0.6; lx = 0; }                                  // right glove beckons the flowing lane through
+    else ry = -1.0 - Math.sin(t * 3.4) * 0.85;                                                // right glove beckons the flowing lane through (the elbow)
     if (c.wave > 0) { c.wave -= dt; rx = -2.7; ry = 0; rz = -0.35 + Math.sin(t * 9) * 0.35; }
     L.x += (lx - L.x) * k; L.y += (ly - L.y) * k; L.z += (lz - L.z) * k; R.x += (rx - R.x) * k; R.y += (ry - R.y) * k; R.z += (rz - R.z) * k;
-    pr.hips.rotation.x = Math.sin(t * 1.7) * 0.012; pr.body.position.y = amber ? Math.abs(Math.sin(t * 6)) * 0.02 : 0;
-    pr.head.rotation.y = amber ? 0 : Math.sin(t * 0.6) * 0.5;
+    P[RJ.ALX] = L.x; P[RJ.ALZ] = L.z; P[RJ.ALT] = 0; P[RJ.ELL] = -0.06; P[RJ.ARX] = R.x; P[RJ.ARZ] = R.z; P[RJ.ART] = 0; P[RJ.ELR] = Math.min(-0.05, R.y);
+    P[RJ.HD] = amber ? 0 : Math.sin(t * 0.6) * 0.5; f.draw();
   }
   // ============================================================ R2 STREET VIGNETTES: the man chasing his hat down Grand, delivery men carrying crates
   const VIG = K.vignettes = [];
-  const swing = (pr, ph, A, carry) => { const sn = Math.sin(ph); pr.legL.rotation.x = sn * A; pr.legR.rotation.x = -sn * A; pr.armL.rotation.x = carry ? -1.0 : -sn * A * 0.8; pr.armR.rotation.x = carry ? -1.0 : sn * A * 0.8; pr.body.position.y = Math.abs(Math.cos(ph)) * 0.035; };
   function buildVignettes() {
     const r = AF.rng(777);
     // 1. the gust: a fedora bowls down the Grand Ave sidewalk and its owner scrambles after it (every ~34 s)
     { const L = makeLook('shopper', 'm', 'adult', r); L.top = { style: 'suit', col: 0x6a5a45, tie: 0xb3342c, cuffs: true }; L.bottom = { style: 'pants', col: 0x6a5a45, cuff: true }; L.hat = null; L.propR = 'briefcase'; L.moustache = true; delete L.skirt; L.apron = null;
-      const pr = buildPerson(L); AF.scene.add(pr.root);
+      const fig = K.figure(L);
       const hm = new AF.Model(12, 5, 12), hc = ck(0x3a4a5a, 0.15), hb = ck(0x1c1c22, 0.1);
       for (let x = 0; x < 12; x++) for (let z = 0; z < 12; z++) { const dx = x - 5.5, dz = z - 5.5; if (dx * dx + dz * dz <= 5.6 * 5.6) hm.set(x, 0, z, hc); }
       hm.box(2, 1, 2, 10, 3, 10, hc); hm.box(2, 1, 2, 10, 2, 10, hb); hm.box(3, 3, 3, 9, 4, 9, hc); hm.box(5, 3, 4, 7, 4, 8, 0);
       const hat = mesh(AF.meshModel(hm, { vs: VS, anchor: [0.5, 0, 0.5] })); AF.scene.add(hat);
       const x0 = -10.6, z0 = 22, z1 = 52;
-      VIG.push({ kind: 'hat', pr, hat, x0, z0, z1, T: 34, off: 3, headY: pr.hipY + pr.B.th * VS + 8 * VS });
+      VIG.push({ kind: 'hat', fig, hat, x0, z0, z1, T: 34, off: 3, headY: fig.M.neck + 8 * VS });
     }
     // 2. delivery men: crate in from the kerb to a shop door on Grand / Bay, then back out empty-handed
     { const doors = [];
       for (const b of (AF.buildings || [])) { if (!b || !b.doors || !/shop|store|grocer|bakery|deli|cafe|diner|drug|market|automat/i.test((b.kind || '') + ' ' + (b.id || '') + ' ' + (b.name || ''))) continue; const d = b.doors[0]; if (d && Number.isFinite(d.x) && Math.abs(d.y ?? 0.25) < 0.8) doors.push(d); }
       doors.sort((a, b) => Math.hypot(a.x, a.z - 40) - Math.hypot(b.x, b.z - 40));
       let n = 0;
+      const box = new AF.Model(6, 5, 5), w1 = ck(0x9a7a4a, 0.2), w2 = ck(0x6a4a2a, 0.1); box.box(0, 0, 0, 6, 5, 5, w1); box.box(0, 0, 0, 6, 1, 5, w2); box.box(0, 4, 0, 6, 5, 5, w2); RG.addProp('crate', AF.meshModel(box, { vs: VS, anchor: [0.5, 0.2, 0.5], flat: true }), 4);
       for (const d of doors) {
         if (n >= 4) break;
         const yw = d.yaw || 0, fx = Math.sin(yw), fz = Math.cos(yw);
         const kx = d.x - fx * 1.7, kz = d.z - fz * 1.7, gy = AF.W.groundY(kx, kz);
         if (AF.boxBlocked(kx, gy + 0.3, kz, 0.3, 1.2) || AF.boxBlocked(d.x, AF.W.groundY(d.x, d.z) + 0.3, d.z, 0.3, 1.2)) continue;
         const L = makeLook(n % 2 ? 'milkman' : 'mechanic', 'm', 'adult', r); if (!(n % 2)) { L.top = { style: 'coverall', col: 0x8a6a40, col2: 0x6a4a2a }; L.bottom = { style: 'pants', col: 0x6a4a2a }; L.hat = 'flatcap'; L.hatCol = 0x4a3a2a; }
-        L.propR = 'crate'; const prC = buildPerson(L); const L2 = Object.assign({}, L, { propR: null }); const pr2 = buildPerson(L2);
-        const pr = prC; pr.armRC = pr.armR.geometry; pr.armRE = pr2.armR.geometry; AF.scene.add(pr.root);
+        L.propR = null; const fig = K.figure(L);
         // the crate stack on the kerb
         const cm = new AF.Model(8, 10, 8), cw = ck(0x9a7a4a, 0.2), cd = ck(0x6a4a2a, 0.1); cm.box(0, 0, 0, 8, 5, 8, cw); cm.box(0, 4, 0, 8, 5, 8, cd); cm.box(1, 5, 1, 7, 10, 7, cw); cm.box(1, 9, 1, 7, 10, 7, cd);
-        const crate = mesh(VIG.crateG || (VIG.crateG = AF.meshModel(cm, { vs: 1 / 12, anchor: [0.5, 0, 0.5] }))); crate.position.set(kx + Math.cos(yw) * 0.9, gy, kz - Math.sin(yw) * 0.9); crate.rotation.y = yw; AF.scene.add(crate); pr.crate = crate;
-        VIG.push({ kind: 'deliv', pr, ax: kx, az: kz, bx: d.x - fx * 0.2, bz: d.z - fz * 0.2, T: 16 + n * 1.7, off: n * 4.1 });
+        const crate = mesh(VIG.crateG || (VIG.crateG = AF.meshModel(cm, { vs: 1 / 12, anchor: [0.5, 0, 0.5] }))); crate.position.set(kx + Math.cos(yw) * 0.9, gy, kz - Math.sin(yw) * 0.9); crate.rotation.y = yw; AF.scene.add(crate);
+        VIG.push({ kind: 'deliv', fig, crate, ax: kx, az: kz, bx: d.x - fx * 0.2, bz: d.z - fz * 0.2, T: 16 + n * 1.7, off: n * 4.1 });
         n++;
       }
     }
   }
+  const CM = new THREE.Matrix4();
   function vignetteTick(dt, t) {
     const cam = AF.camera.position;
     for (const v of VIG) {
-      const pr = v.pr, near = Math.abs(cam.x - (v.x0 ?? v.ax)) + Math.abs(cam.z - (v.z0 ?? v.az)) < (AF.MOBILE ? 90 : 170); pr.root.visible = near; if (v.hat) v.hat.visible = near; if (pr.crate) pr.crate.visible = near; if (!near) continue;
+      const f = v.fig, P = f.P, near = Math.abs(cam.x - (v.x0 ?? v.ax)) + Math.abs(cam.z - (v.z0 ?? v.az)) < (AF.MOBILE ? 90 : 170); if (v.hat) v.hat.visible = near; if (v.crate) v.crate.visible = near; if (!near) continue;
       const k = (((t + v.off) % v.T) + v.T) % v.T / v.T;
       if (v.kind === 'hat') {
         // 0-.08 strolling, .08 gust: hat lifts + bowls along the pavement; .12-.62 he runs after it; .62 catches it; .62-1 strolls back, hat on
@@ -1872,11 +1843,11 @@ try {
         else if (k < 0.62) { const u = (k - 0.08) / 0.54; hz = v.z0 + 1.2 + Math.min(1, u * 1.25) * (L - 1.2); hy = 0.25 + Math.abs(Math.sin(u * 13)) * 0.35 * (1 - u) + (u < 0.05 ? (0.05 - u) * 30 : 0); hRoll = u * 26; mz = k < 0.12 ? v.z0 + 1.2 : v.z0 + 1.2 + Math.max(0, (k - 0.12) / 0.5) * (L - 1.9); run = k >= 0.12; }
         else { const u = (k - 0.62) / 0.38; mz = v.z1 - 0.7 - u * (L - 1.9); hatOn = true; back = true; }
         const yaw = back ? Math.PI : 0, gy = AF.W.groundY(v.x0, mz);
-        pr.root.position.set(v.x0, gy, mz); pr.root.rotation.y = yaw;
-        const ph = t * (run ? 11 : 4.6); swing(pr, ph, run ? 0.9 : 0.5, false);
-        if (run) { pr.armL.rotation.x = -1.6 + Math.sin(ph) * 0.2; pr.hips.rotation.x = 0.2; } else pr.hips.rotation.x = 0.03;
-        if (k >= 0.08 && k < 0.12) { pr.armL.rotation.x = -2.6; pr.legL.rotation.x = pr.legR.rotation.x = 0; }   // clutches at his head
-        if (hatOn) { v.hat.position.set(v.x0, gy + pr.body.position.y + v.headY, mz); v.hat.rotation.set(0, yaw, 0); }
+        f.x = v.x0; f.y = gy; f.z = mz; f.yaw = yaw; f.lodAt(cam, dt); f.step(dt, t, 2); P[RJ.ARX] *= 0.3; P[RJ.ELR] = -0.1;
+        if (run) { P[RJ.ALX] = -1.5 + Math.sin(t * 9) * 0.2; P[RJ.ELL] = -0.3; P[RJ.TX] += 0.14; }
+        if (k >= 0.08 && k < 0.12) hL(f, 0.1, 0.42, 0.05);   // clutches at his head
+        f.draw();
+        if (hatOn) { v.hat.position.set(v.x0, gy + P[RJ.HY] + v.headY, mz); v.hat.rotation.set(0, yaw, 0); }
         else { v.hat.position.set(v.x0 + Math.sin(hRoll * 0.3) * 0.2, AF.W.groundY(v.x0, hz) + hy, hz); v.hat.rotation.set(hRoll, 0, 1.45); }
       } else {
         // 0-.4 kerb -> door carrying a crate, .4-.5 inside the door, .5-.9 back out empty, .9-1 picks up the next crate
@@ -1884,11 +1855,12 @@ try {
         if (k < 0.4) { u = k / 0.4; carry = true; x = v.ax + (v.bx - v.ax) * u; z = v.az + (v.bz - v.az) * u; yaw = Math.atan2(v.bx - v.ax, v.bz - v.az); }
         else if (k < 0.5) { x = v.bx; z = v.bz; moving = false; yaw = Math.atan2(v.bx - v.ax, v.bz - v.az); carry = k < 0.45; }
         else if (k < 0.9) { u = (k - 0.5) / 0.4; x = v.bx + (v.ax - v.bx) * u; z = v.bz + (v.az - v.bz) * u; yaw = Math.atan2(v.ax - v.bx, v.az - v.bz); }
-        else { x = v.ax; z = v.az; moving = false; yaw = Math.atan2(v.bx - v.ax, v.bz - v.az) + 1.2; carry = k > 0.95; pr.hips.rotation.x = Math.sin((k - 0.9) / 0.1 * Math.PI) * 0.5; }
-        const g = carry ? pr.armRC : pr.armRE; if (pr.armR.geometry !== g) pr.armR.geometry = g;
-        pr.root.position.set(x, AF.W.groundY(x, z), z); pr.root.rotation.y = yaw;
-        if (moving) { swing(pr, t * 4.4 + v.off, carry ? 0.4 : 0.55, carry); pr.hips.rotation.x = carry ? 0.08 : 0.03; }
-        else { pr.legL.rotation.x = pr.legR.rotation.x = 0; pr.armR.rotation.x = carry ? -1.0 : -0.3; pr.armL.rotation.x = carry ? -1.0 : -0.2; if (k < 0.9) pr.hips.rotation.x = 0.03; }
+        else { x = v.ax; z = v.az; moving = false; yaw = Math.atan2(v.bx - v.ax, v.bz - v.az) + 1.2; carry = k > 0.95; }
+        f.x = x; f.y = AF.W.groundY(x, z); f.z = z; f.yaw = yaw; f.lodAt(cam, dt); f.step(dt, t, 5 + v.off); void moving;
+        if (k >= 0.9) { const b = Math.sin((k - 0.9) / 0.1 * Math.PI); P[RJ.TX] += b * 0.6; RG.gesture.cower(P, f.M, 0, b * 0.4); P[RJ.TX] = 0.05 + b * 0.6; P[RJ.HX] = -b * 0.3; }
+        if (carry || k >= 0.9) { hR(f, -0.17, -0.3 - (carry ? 0 : 0.2), 0.32); hL(f, 0.17, -0.3 - (carry ? 0 : 0.2), 0.32); }
+        f.draw();
+        if (carry && f.d2 < 3600) { const c = Math.cos(yaw), sn = Math.sin(yaw), u2 = f.M.sh - 0.34; CM.makeRotationY(yaw); CM.setPosition(x + sn * 0.36, f.y + u2, z + c * 0.36); RG.prop('crate', CM); }
       }
     }
   }

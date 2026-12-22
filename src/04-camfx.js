@@ -16,7 +16,7 @@ try {
     on = s != null ? s !== '0' : !(typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
   } catch (e) { /* storage blocked */ }
   const CF = AF.camfx = { get on() { return on; }, amp: 0, wk: 0, fovK: 0 };
-  CF.setOn = (v) => { on = !!v; try { localStorage.setItem('portSolace.shake', on ? '1' : '0'); } catch (e) { /* storage blocked */ } syncMenu(); };
+  CF.setOn = (v) => { on = !!v; try { localStorage.setItem('portSolace.shake', on ? '1' : '0'); } catch (e) { /* storage blocked */ } };
 
   // one-shot slots (fixed pool, no allocation)
   const SLOTS = [];
@@ -107,18 +107,6 @@ try {
     saveQ.copy(cam.quaternion);
     e.set(pit * lim, yaw * lim, rol * lim, 'YXZ'); q.setFromEuler(e); cam.quaternion.multiply(q);
     shakenQ.copy(cam.quaternion); cam.updateMatrixWorld(); applied = true;
-  });
-
-  // ---------------------------------------------------------------- menu row (injected into the pause menu, no 71-ui edit)
-  let seg = null;
-  function syncMenu() { if (seg) for (const b of seg.querySelectorAll('button')) b.classList.toggle('on', (b.dataset.v === '1') === on); }
-  AF.onBuild('camfx-menu', 840, () => {
-    const bright = document.querySelector('#m-menu [data-k=bright]'), row = bright && bright.closest('.row');
-    if (!row) return;
-    row.insertAdjacentHTML('afterend', '<div class="row"><label>Camera shake</label><div class="seg" data-k="shake"><button data-v="1" title="Shake, speed wind and impacts">On</button><button data-v="0" title="Steady camera (reduced motion)">Off</button></div></div>');
-    seg = row.nextElementSibling.querySelector('[data-k=shake]');
-    seg.addEventListener('click', (ev) => { const b = ev.target.closest('button'); if (b) CF.setOn(b.dataset.v === '1'); });
-    syncMenu();
   });
 
   if (AF.test) AF.test('camfx: shake rotates the camera after the modes and restores it next frame', () => {

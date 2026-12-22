@@ -184,6 +184,7 @@ try {
   { const pts = []; for (let i = 0; i <= 64; i++) { const a = i / 64 * Math.PI * 2; pts.push([LK.cx + Math.cos(a) * LK.rx * 1.3, LK.cz + Math.sin(a) * LK.rz * 1.38]); } PATHS.push({ w: 3.2, pts }); }
   PKS.paths = PATHS;
   let pathMask = null;
+  AF.onBuild('park-free', 904, () => { pathMask = null; });      // 10 MB, only used while planting
   const onPath = (x, z) => { const i = W.col(x, z); return i >= 0 && pathMask && pathMask[i] === 1; };
 
   // ------------------------------------------------------------ GROUND (order 160): lawns, stone lake edge, paths, plazas
