@@ -584,7 +584,7 @@ try {
       // AF.view near / far; aiming (PL.aim, 77-combat) pulls in over the shoulder
       const zoom = PL.aim ? 0.42 : AF.view.dist[AF.view.i];
       const maxBoom = AF.lerp(5.4 * zoom, 2.8 * Math.min(1.2, zoom), WK.indoor);
-      let shoulder = AF.lerp(PL.aim ? 0.75 : 0.62, 0.34, WK.indoor);
+      let shoulder = AF.lerp(PL.aim ? 0.75 : 0.62, 0.34, WK.indoor) * Math.min(1, c.aspect);   // an upright phone keeps you in the middle
       for (let s = 0.1; s <= shoulder; s += 0.1) if (solid(hx + rx * (s + 0.12), hy, hz + rz * (s + 0.12))) { shoulder = Math.max(0, s - 0.2); break; }
       const px = hx + rx * shoulder, py = hy, pz = hz + rz * shoulder;
       BR.px = px; BR.py = py; BR.pz = pz; BR.dx = dx; BR.dy = dy; BR.dz = dz; BR.rx = rx; BR.rz = rz; BR.max = maxBoom;
@@ -618,7 +618,7 @@ try {
       if (player.mesh) player.mesh.visible = player.visible && !PL.hideMesh;
     }
     // a running stride widens the view a touch (eased, outdoors only); aiming narrows it (a rifle scope further, and quicker)
-    const fov = PL.aim ? PL.aimFov || 40 : WK.fp ? 62 : 50 + (WK.running ? 4 * (1 - WK.indoor) : 0);
+    const fov = PL.aim ? PL.aimFov || 40 : WK.fp ? 62 : (c.aspect < 1 ? 62 : 50) + (WK.running ? 4 * (1 - WK.indoor) : 0);
     WK.fov = AF.lerp(WK.fov || 50, fov, 1 - Math.exp(-dt * (PL.scope || (WK.fov || 50) < 24 ? 14 : 4)));
     if (Math.abs(c.fov - WK.fov) > 0.02) { c.fov = WK.fov; c.updateProjectionMatrix(); }
     AF.camTarget.set(hx, hy, hz);

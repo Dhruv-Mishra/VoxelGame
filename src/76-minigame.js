@@ -28,7 +28,7 @@ try {
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const snd = (id, vol, rate) => { const A = AF.audio; if (A && A.LIB && A.LIB[id]) A.play(id, { bus: 'ui', vol: vol ?? 1, rate }); };
   const rr = (g, x, y, w, h, r) => { r = Math.min(r, w / 2, h / 2); g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); };
-  const COL = { ink: '#eef1f2', dim: '#a9b1b6', acc: '#8bd8c3', gold: '#f5c542', ok: '#7ddc8a', bad: '#ff6b6b', bg: '#070a0e' };
+  const COL = { ink: '#eef1f2', dim: '#a9b1b6', acc: '#8accff', gold: '#ffc45c', ok: '#7edb9f', bad: '#ff8072', bg: '#07121a' };
   class Minigame {
     constructor(def = {}) {
       this.label = def.label || '';
@@ -56,53 +56,43 @@ try {
   // ---------------------------------------------------------------- style + panel
   const st = document.createElement('style');
   st.textContent = `
-  #ui #mg{position:absolute;inset:0;display:none;align-items:center;justify-content:center;z-index:12;box-sizing:border-box;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));background:radial-gradient(ellipse at center,rgba(3,6,10,.28),rgba(2,4,8,.62));touch-action:none}
+  #ui #mg{position:absolute;inset:0;display:none;align-items:center;justify-content:center;z-index:12;padding:var(--st) var(--sr) var(--sb) var(--sl);background:rgba(4,11,17,.5);touch-action:none}
   #ui #mg.open{display:flex}
-  #ui #mg .mg-p{position:relative;box-sizing:border-box;width:min(640px,100%);max-height:100%;display:grid;grid-template-columns:1fr;grid-template-areas:'hd' 'sub' 'tm' 'st' 'msg' 'ctl' 'hint';gap:8px;padding:14px 18px 12px;background:rgba(9,11,15,.94);border:1px solid rgba(255,255,255,.08);border-radius:8px;box-shadow:0 24px 70px rgba(0,0,0,.55);animation:uiIn .16s ease;transition:box-shadow .25s}
-  #ui #mg .mg-p.f-bad{box-shadow:0 0 0 2px rgba(255,107,107,.75),0 24px 70px rgba(0,0,0,.55)} #ui #mg .mg-p.f-ok{box-shadow:0 0 0 2px rgba(125,220,138,.75),0 24px 70px rgba(0,0,0,.55)}
-  #ui #mg .mg-hd{grid-area:hd;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;border-bottom:2px solid var(--gold);padding-bottom:6px}
-  #ui #mg .mg-k{font:700 10px var(--font);letter-spacing:1.8px;text-transform:uppercase;color:var(--gold)}
-  #ui #mg h2{margin:1px 0 0;font:400 22px/1.1 Limelight,Georgia,serif;letter-spacing:1px;color:#fff}
-  #ui #mg .mg-x{flex:none;width:34px;height:34px;border-radius:6px;background:rgba(255,255,255,.07);font-size:16px;color:var(--dim);transition:background .15s,color .15s} #ui #mg .mg-x:hover{background:rgba(255,107,107,.22);color:#fff}
-  #ui #mg .mg-sub{grid-area:sub;font-size:13px;color:var(--ink);opacity:.86;line-height:1.35}
-  #ui #mg .mg-tm{grid-area:tm;height:4px;border-radius:2px;background:rgba(255,255,255,.08);overflow:hidden} #ui #mg .mg-tm.off{display:none}
-  #ui #mg .mg-tm i{display:block;height:100%;width:100%;background:var(--gold);transform-origin:0 50%;transition:background .3s} #ui #mg .mg-tm.low i{background:#ff6b6b}
-  #ui #mg .mg-st{grid-area:st;position:relative;height:clamp(200px,46vh,380px);border-radius:6px;overflow:hidden;background:#06080c;box-shadow:inset 0 0 0 1px rgba(255,255,255,.06);touch-action:none}
+  #ui #mg .mg-p{position:relative;width:min(640px,100%);max-height:100%;display:grid;grid-template-columns:1fr;grid-template-areas:'hd' 'sub' 'tm' 'st' 'msg' 'ctl' 'hint';gap:10px;padding:12px 16px 16px;background:var(--panel);border-radius:var(--r3);animation:uiIn .16s ease}
+  #ui #mg .mg-p.f-bad{box-shadow:0 0 0 3px var(--bad)} #ui #mg .mg-p.f-ok{box-shadow:0 0 0 3px var(--ok)}
+  #ui #mg .mg-hd{grid-area:hd;display:flex;align-items:center;justify-content:space-between;gap:10px} #ui #mg .mg-hd>div{padding-left:6px} #ui #mg .mg-k{display:none}
+  #ui #mg .mg-x{flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--fill)} #ui #mg .mg-x:active{background:var(--fill2)}
+  #ui #mg .mg-sub{grid-area:sub;padding:0 6px;font-size:14px;color:#dbe5eb;line-height:1.4}
+  #ui #mg .mg-tm{grid-area:tm;height:4px;border-radius:2px;background:var(--fill2);overflow:hidden} #ui #mg .mg-tm.off{display:none}
+  #ui #mg .mg-tm i{display:block;height:100%;width:100%;background:var(--accent);transform-origin:0 50%} #ui #mg .mg-tm.low i{background:var(--bad)}
+  #ui #mg .mg-st{grid-area:st;position:relative;height:clamp(200px,46vh,380px);border-radius:var(--r2);overflow:hidden;background:#07121a;touch-action:none}
   #ui #mg .mg-st canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
   #ui #mg .mg-st.dom canvas{display:none} #ui #mg .mg-dom{position:absolute;inset:0;display:none} #ui #mg .mg-st.dom .mg-dom{display:block}
-  #ui #mg .mg-res{position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;background:rgba(4,6,10,.62);pointer-events:none}
-  #ui #mg .mg-res.on{display:flex;animation:mgRes .28s cubic-bezier(.2,.9,.3,1.3)}
-  #ui #mg .mg-res b{font:400 34px/1.1 Limelight,Georgia,serif;letter-spacing:2px;text-transform:uppercase;color:#7ddc8a;text-shadow:0 2px 14px rgba(0,0,0,.8)} #ui #mg .mg-res.bad b{color:#ff6b6b}
-  #ui #mg .mg-res small{margin-top:6px;color:var(--dim);font-size:12px}
-  @keyframes mgRes{from{opacity:0;transform:scale(1.15)}to{opacity:1;transform:none}}
-  #ui #mg .mg-msg{grid-area:msg;min-height:18px;text-align:center;font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums}
-  #ui #mg .mg-msg.ok{color:#7ddc8a} #ui #mg .mg-msg.bad{color:#ff7b7b} #ui #mg .mg-msg.info{color:var(--gold)}
+  #ui #mg .mg-res{position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;background:rgba(4,11,17,.72);pointer-events:none}
+  #ui #mg .mg-res.on{display:flex;animation:mgRes .2s ease-out}
+  #ui #mg .mg-res b{font-size:36px;font-weight:750;letter-spacing:-.03em;color:var(--ok)} #ui #mg .mg-res.bad b{color:var(--bad)} #ui #mg .mg-res small{margin-top:4px;color:#dbe5eb;font-size:14px}
+  @keyframes mgRes{from{opacity:0;transform:scale(1.06)}}
+  #ui #mg .mg-msg{grid-area:msg;min-height:20px;text-align:center;font-size:14px;color:var(--dim);font-variant-numeric:tabular-nums} #ui #mg .mg-msg.ok{color:var(--ok)} #ui #mg .mg-msg.bad{color:var(--bad)} #ui #mg .mg-msg.info{color:var(--accent)}
   #ui #mg .mg-ctl{grid-area:ctl;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center} #ui #mg .mg-ctl:empty{display:none}
-  #ui #mg .mg-b{min-height:40px;min-width:92px;padding:0 16px;border-radius:6px;background:rgba(255,255,255,.08);font:600 13px var(--font);letter-spacing:.4px;color:#fff;transition:background .12s,transform .08s;touch-action:none}
-  #ui #mg .mg-b:hover{background:rgba(255,255,255,.15)} #ui #mg .mg-b:active,#ui #mg .mg-b.on{transform:scale(.96);background:rgba(255,255,255,.2)}
-  #ui #mg .mg-b.pri{background:var(--gold);color:#221a06} #ui #mg .mg-b.pri:hover{background:#ffd666} #ui #mg .mg-b.red{background:#a8323a} #ui #mg .mg-b.red:hover{background:#c23c46}
-  #ui #mg .mg-b[disabled]{opacity:.35;pointer-events:none} #ui #mg .mg-b kbd{margin-left:6px;opacity:.75}
-  #ui #mg .mg-hint{grid-area:hint;text-align:center;font-size:11px;color:var(--dim);line-height:1.6}
+  #ui #mg .mg-b{min-height:48px;min-width:92px;padding:0 18px;border-radius:24px;background:var(--fill);font-weight:600;touch-action:none} #ui #mg .mg-b:active,#ui #mg .mg-b.on{background:var(--fill2)}
+  #ui #mg .mg-b.pri{background:var(--accent);color:var(--on-accent)} #ui #mg .mg-b.red{background:#b8403a} #ui #mg .mg-b[disabled]{opacity:.35;pointer-events:none} #ui #mg .mg-b kbd{margin-left:8px;background:rgba(244,247,248,.18);color:inherit} #ui.touch #mg .mg-b kbd{display:none}
+  #ui.touch #mg .mg-hint{line-height:1.4}
+  #ui #mg .mg-hint{grid-area:hint;text-align:center;font-size:13px;color:var(--dim);line-height:1.9} #ui #mg .mg-hint kbd{background:var(--fill2);color:var(--ink)}
   #ui #mg .mg-sls{display:grid;grid-template-columns:auto 1fr auto;gap:4px 10px;align-items:center;width:100%}
-  #ui #mg .mg-sls span{font:700 10px var(--font);letter-spacing:1.2px;text-transform:uppercase;color:var(--gold)} #ui #mg .mg-sls em{font-style:normal;font-size:12px;color:var(--dim);min-width:58px;text-align:right;font-variant-numeric:tabular-nums}
-  #ui #mg input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:30px;background:transparent;margin:0;touch-action:none}
-  #ui #mg input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:rgba(255,255,255,.14)}
-  #ui #mg input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:rgba(255,255,255,.14)}
-  #ui #mg input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;margin-top:-9px;border-radius:50%;background:var(--gold);box-shadow:0 2px 6px rgba(0,0,0,.5)}
-  #ui #mg input[type=range]::-moz-range-thumb{width:24px;height:24px;border:0;border-radius:50%;background:var(--gold)}
+  #ui #mg .mg-sls span{font-size:13px;font-weight:600} #ui #mg .mg-sls em{font-style:normal;font-size:12px;color:var(--dim);min-width:58px;text-align:right;font-variant-numeric:tabular-nums}
+  #ui #mg input[type=range]{width:100%} #ui #mg input[type=range]::-webkit-slider-thumb{background:var(--accent)} #ui #mg input[type=range]::-moz-range-thumb{background:var(--accent)}
   #ui #mg .mg-arr{display:none;gap:8px} #ui #mg .mg-ctl.jam .mg-arr{display:flex} #ui #mg .mg-ctl.jam .mg-drillb{display:none}
   #ui #mg .mg-arr .mg-b{min-width:56px;font-size:20px}
-  #ui.touch #mg .mg-b{min-height:46px}
   @media (orientation:landscape) and (max-height:560px){
-    #ui #mg{padding:max(8px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
-    #ui #mg .mg-p{width:min(900px,100%);height:100%;grid-template-columns:minmax(190px,34%) 1fr;grid-template-rows:auto auto auto auto 1fr auto;grid-template-areas:'hd st' 'sub st' 'tm st' 'msg st' 'ctl st' 'hint st';align-content:start;gap:6px 12px;padding:10px 12px}
+    #ui #mg{padding:8px var(--sr) 8px var(--sl)}
+    #ui #mg .mg-p{width:min(900px,100%);height:100%;grid-template-columns:minmax(200px,34%) 1fr;grid-template-rows:auto auto auto auto 1fr auto;grid-template-areas:'hd st' 'sub st' 'tm st' 'msg st' 'ctl st' 'hint st';align-content:start;gap:6px 14px;padding:10px 12px}
     #ui #mg .mg-st{height:auto;min-height:0}
-    #ui #mg h2{font-size:18px} #ui #mg .mg-sub{font-size:12px} #ui #mg .mg-msg{text-align:left;font-size:12px} #ui #mg .mg-hint{text-align:left}
+    #ui #mg h2{font-size:18px} #ui #mg .mg-sub,#ui #mg .mg-msg{font-size:13px} #ui #mg .mg-msg{text-align:left;padding:0 6px} #ui.touch #mg .mg-hint{display:none}
     #ui #mg .mg-ctl{justify-content:flex-start;align-self:end} #ui #mg .mg-b{min-width:0;padding:0 12px}
   }`;
   document.head.appendChild(st);
   const el = document.createElement('div'); el.id = 'mg'; el.className = 'pe';
-  el.innerHTML = '<div class="mg-p"><div class="mg-hd"><div><div class="mg-k"></div><h2></h2></div><button class="mg-x" aria-label="Give up" title="Give up (Esc)">\u2715</button></div>' +
+  el.innerHTML = '<div class="mg-p"><div class="mg-hd"><div><div class="mg-k"></div><h2></h2></div><button class="mg-x" aria-label="Give up" title="Give up (Esc)">' + UI.icon('close') + '</button></div>' +
     '<div class="mg-sub"></div><div class="mg-tm off"><i></i></div><div class="mg-st"><canvas></canvas><div class="mg-dom"></div><div class="mg-res"><b></b><small></small></div></div>' +
     '<div class="mg-msg"></div><div class="mg-ctl"></div><div class="mg-hint"></div></div>';
   root.appendChild(el);
@@ -163,7 +153,7 @@ try {
     if (cur) { const p = cur; end(p, false, { cancelled: true }); if (!p.done) finish(p, p.res || { ok: false, cancelled: true, kind: p.kind }); }
     return new Promise((resolve) => {
       const c = cur = makeCtx(kind, K, opts, resolve);
-      kEl.textContent = opts.label || K.label; tEl.textContent = opts.title || K.title; subEl.textContent = opts.sub || K.sub;
+      kEl.textContent = opts.label || K.label; tEl.textContent = opts.title || K.title; subEl.textContent = opts.sub || K.sub; subEl.style.display = UI.tip(kind + (opts.sub || '')) ? '' : 'none';
       hintEl.innerHTML = (c.touch ? K.hintTouch : K.hint) || K.hint || '';
       tmEl.classList.toggle('off', !c.time); tmEl.classList.remove('low'); tmFill.style.transform = 'scaleX(1)';
       msgEl.className = 'mg-msg'; msgEl.textContent = ''; resEl.className = 'mg-res'; ctlEl.innerHTML = ''; ctlEl.className = 'mg-ctl'; domEl.innerHTML = '';
@@ -871,9 +861,10 @@ try {
   #ui #mg .kp-row i.g{background:#2f8a4a} #ui #mg .kp-row i.y{background:#a8841c} #ui #mg .kp-row em{font-style:normal;font-size:11px;color:var(--dim);margin-left:6px;white-space:nowrap}
   #ui #mg .kp-led{display:flex;gap:6px;align-items:center;font-size:10px;letter-spacing:1px;color:var(--dim)} #ui #mg .kp-led i{width:9px;height:9px;border-radius:50%;background:#4a2424} #ui #mg .kp-led i.on{background:#ff4b4b;box-shadow:0 0 6px #ff4b4b} #ui #mg .kp-led i.ok{background:#45e07a;box-shadow:0 0 6px #45e07a}
   #ui #mg .kp-note{font-size:11px;color:var(--dim);line-height:1.4} #ui #mg .kp-note b{color:var(--gold)}
-  @media (orientation:landscape) and (max-height:560px){#ui #mg .kp{gap:10px} #ui #mg .kp-pad{gap:5px;padding:8px} #ui #mg .kp-h{min-height:0} #ui #mg .dl-cd{width:34px;height:50px;font-size:13px} #ui #mg .dl-cards{min-height:50px}}`;
+  @media (orientation:landscape) and (max-height:560px){#ui #mg .kp{gap:10px} #ui #mg .kp-pad{gap:5px;padding:8px} #ui #mg .kp-h{min-height:0} #ui #mg .dl-cd{width:34px;height:50px;font-size:13px} #ui #mg .dl-cards{min-height:50px}}
+  @media (orientation:portrait) and (max-width:520px){#ui #mg .kp{flex-direction:column-reverse;gap:10px} #ui #mg .kp-k{width:72px;height:50px} #ui #mg .mg-st:has(.kp){height:min(62vh,440px)} #ui #mg .kp-side{width:100%;max-width:none;display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;align-items:start} #ui #mg .kp-h{grid-area:1/2/3/3;min-height:0} #ui #mg .kp-note{grid-column:1/3}}`;
   document.head.appendChild(st2);
-  const SUITS = ['\u2660', '\u2665', '\u2666', '\u2663'], RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+  const SUITS = ['\u2660\ufe0e', '\u2665\ufe0e', '\u2666\ufe0e', '\u2663\ufe0e'], RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
   const bval = (cd) => (cd % 13 >= 9 ? 0 : (cd % 13) + 1);
   const btot = (hd) => hd.reduce((a, cd) => a + bval(cd), 0) % 10;
   // one punto banco coup from an eight-deck shoe (draws treated as independent) with the full third-card tableau

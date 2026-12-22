@@ -274,7 +274,7 @@ try {
   });
   // ---------------------------------------------------------------- weapon HUD (top right), weapon wheel, crosshair, hit markers
   const WI = {
-    fists: '<path d="M6 19 16 9M14 7.5l3 3M16.5 5.5l2 2M9 13h4"/>',
+    fists: '<path d="' + UI.icons.hit + '"/>',
     melee: '<path d="M5 19 17 7M14.5 4.5l5 5M4 20l2-2M8 13l3 3"/>',
     revolver: '<path d="M3 9h13l2-2h2v5h-4l-1 1h-3l-1 4H7l1-4H3zM12 12v1"/>',
     shotgun: '<path d="M1 10h17l2-1h3v3h-7l-2 2h-3l-1 3H6l1-3-6-1z"/>',
@@ -291,25 +291,18 @@ try {
   const wIcon = (k) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + (WI[k] || WI.melee) + '</svg>';
   const wcss = document.createElement('style');
   wcss.textContent = `
-  #ui #h-wheel{position:absolute;left:50%;top:50%;width:var(--wd);height:var(--wd);margin:calc(var(--wd) / -2) 0 0 calc(var(--wd) / -2);--wd:min(300px,74vh);--wr:calc(var(--wd) * .36);border-radius:50%;display:none;pointer-events:none;
-    background:radial-gradient(circle,rgba(10,13,17,.78) 0 60%,rgba(10,13,17,.35) 61% 70%,rgba(10,13,17,0) 71%);animation:wIn .12s ease}
+  #ui #h-wheel{position:absolute;left:50%;top:50%;width:var(--wd);height:var(--wd);margin:calc(var(--wd) / -2) 0 0 calc(var(--wd) / -2);--wd:min(320px,78vh,86vw);--wr:calc(var(--wd) * .37);border-radius:50%;display:none;pointer-events:none;background:radial-gradient(circle,rgba(8,19,28,.88) 0 70%,rgba(8,19,28,0) 71%);animation:wIn .12s ease}
   #ui #h-wheel.open{display:block}
-  #ui #h-wheel .it{position:absolute;left:50%;top:50%;width:70px;margin:-26px 0 0 -35px;display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--dim);transition:color .1s,transform .1s;transform:translate(var(--x),var(--y))}
-  #ui #h-wheel .it svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-  #ui #h-wheel .it small{font-size:10px;font-variant-numeric:tabular-nums;opacity:.8;white-space:nowrap}
-  #ui #h-wheel .it.on{color:var(--accent);transform:translate(var(--x),var(--y)) scale(1.18)}
-  #ui #h-wheel .ctr{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;width:46%}
-  #ui #h-wheel .ctr b{display:block;font-size:13px;font-weight:600;color:var(--ink)} #ui #h-wheel .ctr span{font-size:11px;color:var(--dim);font-variant-numeric:tabular-nums}
-  #ui #h-wpn{display:none;flex-direction:column;align-items:flex-end;gap:0;margin-top:3px;color:var(--ink);text-shadow:0 1px 2px rgba(0,0,0,.95),0 0 10px rgba(0,0,0,.5);touch-action:none;transition:transform .15s}
-  #ui #h-wpn.on{display:flex} #ui #h-wpn.pop{transform:scale(1.08)}
-  #ui #h-wpn .r1{display:flex;align-items:center;gap:6px;max-width:230px}
-  #ui #h-wpn svg{width:26px;height:26px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 1px 2px rgba(0,0,0,.7))}
-  #ui #h-wpn i{font-style:normal;font-size:12px;letter-spacing:.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.9}
-  #ui #h-wpn .nx{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:13px;line-height:1;color:var(--ink);background:rgba(6,8,12,.45);box-shadow:0 0 0 1px rgba(255,255,255,.14);text-shadow:none;cursor:pointer}
-  #ui #h-wpn .nx:hover,#ui #h-wpn .nx:active{background:var(--accent);color:#112723}
-  #ui #h-wpn .r2{font-variant-numeric:tabular-nums;line-height:1.1;min-height:4px} #ui #h-wpn .r2 b{font-weight:700;font-size:17px} #ui #h-wpn .r2 span{font-size:12px;opacity:.75;margin-left:3px}
-  #ui #h-wpn .r2 b.out{color:#ff8a7a} #ui #h-wpn .r2 b.ld{color:var(--gold)}
-  #ui.touch #h-wpn .nx{width:30px;height:30px;font-size:16px}
+  #ui #h-wheel .it{position:absolute;left:50%;top:50%;width:60px;height:60px;min-height:0;padding:0;margin:-30px 0 0 -30px;border-radius:50%;display:grid;place-items:center;align-content:center;gap:1px;color:var(--dim);transform:translate(var(--x),var(--y))}
+  #ui #h-wheel .it svg{width:30px;height:30px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round} #ui #h-wheel .it small{font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
+  #ui #h-wheel .it.on{color:var(--on-accent);background:var(--accent)} #ui #h-wheel .it.on small{color:var(--on-accent)}
+  #ui #h-wheel .ctr{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;width:44%} #ui #h-wheel .ctr b{display:block;font-size:15px;line-height:1.25} #ui #h-wheel .ctr span{font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums}
+  /* the weapon in hand: icon + rounds; its name shows for a moment after a switch, and bare fists leave the screen (keys and touch still switch) */
+  #ui #h-wpn{position:relative;display:none;align-items:center;gap:8px;height:48px;padding:0 14px 0 12px;border-radius:24px;background:var(--glass);touch-action:none;transition:opacity .3s 1s} #ui #h-wpn.on{display:flex} #ui #h-wpn.idle{opacity:0} #ui #h-wpn.pop,#ui.touch #h-wpn.idle{opacity:1;transition-delay:0s}
+  #ui #h-wpn .ic svg{display:block;width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  #ui #h-wpn i{position:absolute;right:calc(100% + 10px);font-style:normal;font-size:14px;font-weight:600;white-space:nowrap;text-shadow:var(--shade);opacity:0;transition:opacity .3s .9s} #ui #h-wpn.pop i{opacity:1;transition:none}
+  #ui #h-wpn .r2{font-variant-numeric:tabular-nums} #ui #h-wpn .r2:empty{display:none} #ui #h-wpn .r2 b{font-size:18px} #ui #h-wpn .r2 span{font-size:13px;color:#c6d5df;margin-left:5px} #ui #h-wpn .r2 b.out{color:var(--bad)} #ui #h-wpn .r2 b.ld{color:var(--accent)}
+  #ui #h-wpn .nx{display:grid;place-items:center;color:var(--dim)} #ui #h-wpn .nx .i{width:16px;height:16px} #ui:not(.touch) #h-wpn .nx{display:none!important}
   #ui #h-xh{position:absolute;left:50%;top:50%;width:0;height:0;display:none;pointer-events:none;--g:6px}
   #ui #h-xh.on{display:block}
   #ui #h-xh i{position:absolute;background:#fff;border-radius:1px;box-shadow:0 0 2px rgba(0,0,0,.9),0 0 1px rgba(0,0,0,.9)}
@@ -325,12 +318,12 @@ try {
   #ui.photo #h-wheel,#ui.mapping #h-wheel,#ui.titling #h-wheel,#ui.photo #h-xh,#ui.mapping #h-xh,#ui.cine #h-xh,#ui.photo #h-hm{display:none!important}
   @keyframes wIn{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}`;
   document.head.appendChild(wcss);
-  const uiRoot = document.getElementById('ui'), hRight = document.getElementById('h-right');
+  const uiRoot = document.getElementById('ui');
   const wheelEl = document.createElement('div'); wheelEl.id = 'h-wheel'; wheelEl.innerHTML = '<div class="ctr"><b></b><span></span></div>'; uiRoot.appendChild(wheelEl);
-  // the weapon HUD: icon, name, a ▸ (next weapon; hold the chip for the wheel), magazine / reserve
+  // the weapon HUD: icon + magazine / reserve; tap = the next weapon, hold = the wheel
   const chip = document.createElement('div'); chip.id = 'h-wpn'; chip.className = 'hud pe';
-  chip.innerHTML = '<div class="r1"><span class="ic"></span><i></i><button class="nx" aria-label="Next weapon">\u25b8</button></div><div class="r2"></div>';
-  if (hRight) hRight.appendChild(chip); else uiRoot.appendChild(chip);
+  chip.innerHTML = '<i></i><span class="ic"></span><div class="r2"></div><button class="nx" aria-label="Next weapon">' + UI.icon('next') + '</button>';
+  UI.slots.weapon.appendChild(chip);
   const chipIc = chip.querySelector('.ic'), chipName = chip.querySelector('i'), chipAmmo = chip.querySelector('.r2'), chipNext = chip.querySelector('.nx');
   const xh = document.createElement('div'); xh.id = 'h-xh'; xh.innerHTML = '<i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="d"></i>'; uiRoot.appendChild(xh);
   const hm = document.createElement('div'); hm.id = 'h-hm'; hm.innerHTML = '<i></i><i></i><i></i><i></i>'; uiRoot.appendChild(hm);
@@ -393,7 +386,7 @@ try {
   const hudPaint = (dt) => {
     firedT += dt; hudPop = Math.max(0, hudPop - dt);
     const on = (AF.mode === 'walk' || VF.can) && !H.dead && (owned().length > 1 || !!CB.gallery || !!cur());
-    chip.classList.toggle('on', on); chip.classList.toggle('pop', hudPop > 0);
+    chip.classList.toggle('on', on); chip.classList.toggle('pop', hudPop > 0); chip.classList.toggle('idle', !cur() && !CB.gallery);
     if (!on) return;
     // repaint only on a change (nothing is built per frame)
     const gal = CB.gallery, id = gal ? '@gal' : slotId(), n = owned().length, gun = !gal && !!GUNS[id], sg = CB.cheat.god;
@@ -1517,12 +1510,12 @@ try {
   // ---- the seeker's target box (+ a LOCKING / LOCKED tag over it): pooled DOM, placed after the camera owners and camfx moved
   // the camera (tick 'combat-seek-box'); the box hugs the target's projected oriented bounds and closes in as the lock builds
   const skcss = document.createElement('style');
-  skcss.textContent = `#h-seek{position:fixed;left:0;top:0;display:none;pointer-events:none;z-index:6;--c:#ff3b30;box-sizing:border-box;border:1px solid rgba(255,59,48,.35);
+  skcss.textContent = `#h-seek{position:fixed;left:0;top:0;display:none;pointer-events:none;z-index:6;--c:#ff4a3d;box-sizing:border-box;border:1px solid rgba(255,59,48,.35);
   background:linear-gradient(var(--c),var(--c)) 0 0/14px 2px no-repeat,linear-gradient(var(--c),var(--c)) 0 0/2px 14px no-repeat,linear-gradient(var(--c),var(--c)) 100% 0/14px 2px no-repeat,
   linear-gradient(var(--c),var(--c)) 100% 0/2px 14px no-repeat,linear-gradient(var(--c),var(--c)) 0 100%/14px 2px no-repeat,linear-gradient(var(--c),var(--c)) 0 100%/2px 14px no-repeat,
   linear-gradient(var(--c),var(--c)) 100% 100%/14px 2px no-repeat,linear-gradient(var(--c),var(--c)) 100% 100%/2px 14px no-repeat;filter:drop-shadow(0 0 1px #000) drop-shadow(0 0 3px rgba(0,0,0,.6));will-change:transform}
   #h-seek.ok{--c:#39ff6a;border-color:rgba(57,255,106,.45)}
-  #h-seek b{position:absolute;left:50%;bottom:100%;margin-bottom:5px;transform:translateX(-50%);font:700 11px/1 system-ui,sans-serif;letter-spacing:.18em;color:var(--c);text-shadow:0 1px 2px #000;white-space:nowrap}`;
+  #h-seek b{position:absolute;left:50%;bottom:100%;margin-bottom:5px;transform:translateX(-50%);font:700 12px/1 var(--font);color:var(--c);text-shadow:0 1px 2px #000;white-space:nowrap}`;
   document.head.appendChild(skcss);
   const seekEl = document.createElement('div'); seekEl.id = 'h-seek'; seekEl.innerHTML = '<b>LOCKING</b>'; document.body.appendChild(seekEl);
   const lockEl = seekEl.firstChild;   // the LOCKING / LOCKED tag over the box

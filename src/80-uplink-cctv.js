@@ -8,42 +8,32 @@ try {
 // runs a minigame (76-minigame) first, then has a cooldown. The body stays where it is (at the terminal, or crouched with a
 // tablet in solo); in co-op the actions go to the zone's authority through 80-stealth's 'act' messages.
 {
-  const PI = Math.PI, S = AF.stealth;
+  const PI = Math.PI, S = AF.stealth, UI = AF.ui;
   const css = document.createElement('style');
-  css.textContent = `#cctv{position:fixed;inset:0;z-index:8;display:none;pointer-events:none;font:600 13px/1.25 ui-monospace,Menlo,Consolas,monospace;color:#cfe9d4;letter-spacing:.04em}
-#cctv.on{display:block}
-#cctv .scan{position:absolute;inset:0;background:repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 1px,transparent 1px 3px),radial-gradient(ellipse at center,rgba(0,0,0,0) 55%,rgba(0,0,0,.65) 100%);}
-#cctv .tint{position:absolute;inset:0;background:rgba(40,90,60,.16)}
-#cctv .static{position:absolute;inset:0;opacity:0;background:repeating-radial-gradient(circle at 37% 41%,#777 0 1px,#111 1px 2px,#aaa 2px 3px);transition:opacity .15s}
-#cctv .static.on{opacity:.92}
-#cctv .top{position:absolute;left:18px;top:14px;right:18px;display:flex;justify-content:space-between;text-shadow:0 1px 2px #000}
-#cctv .rec::before{content:'';display:inline-block;width:9px;height:9px;border-radius:50%;background:#e33;margin-right:7px;vertical-align:1px;animation:cc-blink 1s steps(2) infinite}
-@keyframes cc-blink{50%{opacity:0}}
-#cctv .name{font-size:16px;color:#fff}
-#cctv .list{position:absolute;left:14px;top:60px;display:flex;flex-direction:column;gap:3px;pointer-events:auto}
-#cctv .list button,#cctv .acts button,#cctv .nav button{font:inherit;color:#cfe9d4;background:rgba(8,20,14,.72);border:1px solid rgba(160,230,180,.35);border-radius:3px;padding:5px 10px;text-align:left;cursor:pointer}
-#cctv .list button.cur{background:rgba(60,170,100,.55);color:#fff;border-color:#9fe8b8}
-#cctv .list button.off{color:#f0b060}
-#cctv .acts{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:flex;flex-wrap:wrap;gap:6px;justify-content:center;max-width:92vw;pointer-events:auto}
-#cctv .acts button{padding:8px 12px}
-#cctv .acts button.mis{border-color:#ffd23a;color:#ffe9a0}
-#cctv .acts button[disabled]{opacity:.45;cursor:default}
-#cctv .nav{position:absolute;right:14px;top:60px;display:flex;gap:6px;pointer-events:auto}
-#cctv .hint{position:absolute;right:18px;bottom:70px;opacity:.75;text-align:right;font-size:11px}
-#cctv .tag{position:absolute;left:0;top:0;transform:translate(-50%,-100%);white-space:nowrap;font-size:11px;padding:1px 5px;border-radius:2px;background:rgba(0,0,0,.55);border:1px solid rgba(200,255,210,.35);display:none}
-#cctv .tag.g1{border-color:#ffd23a;color:#ffe680}#cctv .tag.g2{border-color:#ff4040;color:#ff9090;background:rgba(80,0,0,.6)}
-#cctv .tag.me{border-color:#5fd0ff;color:#bfefff}#cctv .tag.pt{pointer-events:auto;cursor:pointer;border-color:#9fe8b8}#cctv .tag.pt:hover{background:rgba(60,170,100,.7)}
-#cctv .tag.lt{border-color:#ffe28a;color:#fff3c4}#cctv .tag.dn{opacity:.55;text-decoration:line-through}
-#cctv .msg{position:absolute;left:50%;top:22%;transform:translateX(-50%);padding:6px 14px;background:rgba(0,0,0,.6);border:1px solid rgba(160,230,180,.4);opacity:0;transition:opacity .25s}
-#cctv .msg.on{opacity:1}
-#cctv.busy .tags,#cctv.busy .list,#cctv.busy .nav,#cctv.busy .acts,#cctv.busy .hint{display:none}
+  css.textContent = `#cctv{position:fixed;inset:0;z-index:8;display:none;pointer-events:none;font:600 14px/1.3 var(--font);color:#dff3e6}
+#cctv.on{display:block} #cctv *{box-sizing:border-box} #cctv svg.i{width:20px;height:20px}
+#cctv .scan{position:absolute;inset:0;background:repeating-linear-gradient(0deg,rgba(0,0,0,.14) 0 1px,transparent 1px 3px),radial-gradient(ellipse at center,rgba(0,0,0,0) 55%,rgba(0,10,6,.62) 100%)}
+#cctv .tint{position:absolute;inset:0;background:rgba(40,90,60,.14)}
+#cctv .static{position:absolute;inset:0;opacity:0;background:repeating-radial-gradient(circle at 37% 41%,#777 0 1px,#111 1px 2px,#aaa 2px 3px);transition:opacity .15s} #cctv .static.on{opacity:.92}
+#cctv button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 16px;border:0;border-radius:22px;font:inherit;color:inherit;background:rgba(6,22,15,.78);cursor:pointer;pointer-events:auto;touch-action:manipulation;white-space:nowrap} #cctv button:active{background:rgba(60,150,95,.8)} #cctv button[disabled]{opacity:.45}
+#cctv .top{position:absolute;left:var(--sl);right:var(--sr);top:var(--st);display:flex;align-items:center;gap:12px} #cctv .name{flex:1;min-width:0;font-size:16px;color:#fff;text-shadow:var(--shade);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#cctv .rec{display:none} #cctv .feed{font-variant-numeric:tabular-nums;text-shadow:var(--shade)} #cctv .nav{display:flex;gap:6px} #cctv .nav button{width:44px;padding:0}
+#cctv .list{position:absolute;left:var(--sl);top:calc(var(--st) + 56px);display:flex;flex-direction:column;gap:6px;align-items:flex-start;max-height:calc(100% - 200px);overflow:auto;pointer-events:auto;scrollbar-width:none} #cctv .list button{min-height:40px} #cctv .list button.cur{background:#dff3e6;color:#0b2418} #cctv .list button.off{color:var(--accent)}
+#cctv .acts{position:absolute;left:var(--sl);right:var(--sr);bottom:var(--sb);display:flex;flex-wrap:wrap;gap:8px;justify-content:center} #cctv .acts button.mis{background:var(--accent);color:var(--on-accent)}
+#cctv .hint{display:none}
+#cctv .tag{position:absolute;left:0;top:0;display:none;align-items:center;gap:5px;padding:3px 9px;border-radius:12px;background:rgba(6,22,15,.72);font-size:12px;white-space:nowrap} #cctv .tag .i{width:15px;height:15px}
+#cctv .tag.g1{background:var(--accent);color:var(--on-accent)}#cctv .tag.g2{background:#b3261e;color:#fff}#cctv .tag.me{background:#8accff;color:#0b2033}#cctv .tag.dn{opacity:.6}
+#cctv .tag.pt{min-height:36px;padding:0 13px;border-radius:18px;pointer-events:auto;cursor:pointer;background:#dff3e6;color:#0b2418}
+#cctv .msg{position:absolute;left:50%;top:22%;transform:translateX(-50%);padding:9px 18px;border-radius:20px;background:rgba(6,22,15,.86);opacity:0;transition:opacity .25s} #cctv .msg.on{opacity:1}
+#cctv.busy .tags,#cctv.busy .list,#cctv.busy .nav,#cctv.busy .acts{display:none}
+@media(max-height:520px),(orientation:portrait){#cctv .list{flex-direction:row;right:var(--sr);max-height:none;gap:6px;touch-action:pan-x} #cctv .list button{flex:none}}
 body.cctv-on #ui .hud,body.cctv-on #h-cross,body.cctv-on #h-xh,body.cctv-on #h-hm,body.cctv-on #alert-marks{display:none!important}`;
   document.head.appendChild(css);
   const el = document.createElement('div'); el.id = 'cctv';
-  el.innerHTML = '<div class="tint"></div><div class="scan"></div><div class="static"></div><div class="top"><span class="rec">REC <span class="clock"></span></span><span class="name"></span><span class="feed"></span></div>' +
-    '<div class="list"></div><div class="nav"><button data-n="-1">\u25c0 PREV</button><button data-n="1">NEXT \u25b6</button><button data-x="1">\u2715 EXIT</button></div><div class="tags"></div><div class="msg"></div><div class="hint"></div><div class="acts"></div>';
+  el.innerHTML = '<div class="tint"></div><div class="scan"></div><div class="static"></div><div class="top"><span class="name"></span><span class="feed"></span><div class="nav"><button data-n="-1" aria-label="Previous camera">' + UI.icon('back') + '</button><button data-n="1" aria-label="Next camera">' + UI.icon('next') + '</button><button data-x="1" aria-label="Close">' + UI.icon('close') + '</button></div></div>' +
+    '<div class="list scroll"></div><div class="tags"></div><div class="msg"></div><div class="acts"></div>';
   document.body.appendChild(el);
-  const $ = (s) => el.querySelector(s), nameEl = $('.name'), clockEl = $('.clock'), feedEl = $('.feed'), listEl = $('.list'), actsEl = $('.acts'), tagsEl = $('.tags'), staticEl = $('.static'), msgEl = $('.msg'), hintEl = $('.hint');
+  const $ = (s) => el.querySelector(s), nameEl = $('.name'), feedEl = $('.feed'), listEl = $('.list'), actsEl = $('.acts'), tagsEl = $('.tags'), staticEl = $('.static'), msgEl = $('.msg');
   const CC = AF.cctv = { on: false, o: null, zone: null, i: 0, pan: 0, tilt: 0, busy: false, cd: 0, msgT: 0 };
   const feeds = () => (CC.zone ? CC.zone.cams : []);
   const msg = (t) => { msgEl.textContent = t; msgEl.classList.add('on'); CC.msgT = 2.6; };
@@ -54,20 +44,20 @@ body.cctv-on #ui .hud,body.cctv-on #h-cross,body.cctv-on #h-xh,body.cctv-on #h-h
   // what the lens can see, re-checked ~7 times a second (tags through walls would give the maze away)
   const VIS = new Map(); let visT = 0;
   const seen = (key, x, y, z) => { let v = VIS.get(key); if (v === undefined) { const c = AF.camera.position; v = S.los(c.x, c.y, c.z, x, y, z); VIS.set(key, v); } return v; };
-  const tagAt = (x, y, z, text, cls, onClick, key) => {
+  const tagAt = (x, y, z, text, cls, onClick, key, icon) => {
     if (key && !seen(key, x, y - 0.3, z)) return;
     const v = TV.set(x, y, z).project(AF.camera); if (v.z > 1 || v.x < -1.1 || v.x > 1.1 || v.y < -1.1 || v.y > 1.1) return;
     let t = TAGS[nTag];
-    if (!t) { const e = document.createElement('div'); e.className = 'tag'; e.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); if (e._click) e._click(); }); tagsEl.appendChild(e); t = TAGS[nTag] = { e, text: '', cls: '' }; }
+    if (!t) { const e = document.createElement('div'); e.className = 'tag'; e.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); if (e._click) e._click(); }); tagsEl.appendChild(e); t = TAGS[nTag] = { e, text: '', cls: '', icon: '' }; }
     nTag++;
-    if (t.text !== text) { t.text = text; t.e.textContent = text; }
+    if (t.text !== text || t.icon !== (icon || '')) { t.text = text; t.icon = icon || ''; t.e.replaceChildren(icon ? UI.svg(icon) : '', text); }
     if (t.cls !== cls) { t.cls = cls; t.e.className = 'tag ' + cls; }
     t.e._click = onClick || null;
     t.e.style.transform = 'translate(' + ((v.x * 0.5 + 0.5) * innerWidth).toFixed(0) + 'px,' + ((-v.y * 0.5 + 0.5) * innerHeight).toFixed(0) + 'px) translate(-50%,-100%)';
-    t.e.style.display = 'block';
+    t.e.style.display = 'flex';
   };
   const TV = new THREE.Vector3();
-  const STL = { patrol: 'PATROL', sus: 'SUSPICIOUS', search: 'SEARCHING', look: 'SEARCHING', return: 'RETURNING', alert: 'ALERT', combat: 'HOSTILE', down: 'DOWN' };
+  const STL = { patrol: '', sus: 'suspicious', search: 'searching', look: 'searching', return: '', alert: 'alert', combat: 'hostile', down: 'down' };
   const drawTags = () => {
     nTag = 0; const z = CC.zone; if (!z) return;
     if ((visT -= AF.clock.dt || 0.016) <= 0) { visT = 0.15; VIS.clear(); }
@@ -77,13 +67,13 @@ body.cctv-on #ui .hud,body.cctv-on #h-cross,body.cctv-on #h-xh,body.cctv-on #h-h
       const a = g.a; if (!a || g.hid || g.reserve && !g.live || (a.x - cp.x) ** 2 + (a.z - cp.z) ** 2 > 40 * 40) continue;
       if (g.path && !g.path.active && !a.ctl) continue;
       const lvl = g.down ? 'dn' : g.st === 'alert' || g.st === 'combat' ? 'g2' : g.lv > 0.25 ? 'g1' : '';
-      const state = g.dead ? 'DEAD' : g.down ? 'UNCONSCIOUS' : a.rxOn && a.rx.st > 0 ? 'STAGGERED' : STL[g.st] || 'PATROL';
-      tagAt(a.x, a.y + (g.down ? 0.6 : 2.2), a.z, (g.name || 'Guard').toUpperCase() + ' \u00b7 ' + state, lvl, null, g);
+      const state = g.dead ? 'dead' : g.down ? 'out cold' : a.rxOn && a.rx.st > 0 ? 'staggered' : STL[g.st] || '';
+      tagAt(a.x, a.y + (g.down ? 0.6 : 2.2), a.z, (g.name || 'Guard') + (state ? ', ' + state : ''), lvl, null, g);
     }
-    if (AF.coop && AF.coop.players) for (const r of AF.coop.players.values()) if (r && r.seen && S.inZone(z.id, r.x, r.y, r.z, 4)) tagAt(r.x, r.y + 2.1, r.z, '\u25c6 ' + (r.name || 'CREW').toUpperCase(), 'me', null, r);
-    if (CC.o && CC.o.tablet) { const p = AF.player; tagAt(p.x, p.y + 2.1, p.z, '\u25c6 YOU', 'me'); }
-    for (const p of z.points) { if ((p.x - cp.x) ** 2 + (p.z - cp.z) ** 2 > 32 * 32) continue; tagAt(p.x, p.y + 0.4, p.z, (p.cd > 0 ? '\u23f1 ' : '\u260e ') + p.name, 'pt', () => doAct({ kind: 'dist', id: p.i, label: p.name }), p); }
-    for (const l of z.lights) { const x = (l.box[0] + l.box[2]) / 2, zz = (l.box[1] + l.box[3]) / 2; if ((x - cp.x) ** 2 + (zz - cp.z) ** 2 > 32 * 32) continue; tagAt(x, (l.y || 0.5) + 3.2, zz, (l.off > 0 ? '\u25cc ' : '\u2600 ') + l.name, 'pt lt', () => doAct({ kind: 'dark', id: l.i, label: l.name }), l); }
+    if (AF.coop && AF.coop.players) for (const r of AF.coop.players.values()) if (r && r.seen && S.inZone(z.id, r.x, r.y, r.z, 4)) tagAt(r.x, r.y + 2.1, r.z, (r.peer && r.peer.name) || 'Crew', 'me', null, r);
+    if (CC.o && CC.o.tablet) { const p = AF.player; tagAt(p.x, p.y + 2.1, p.z, 'You', 'me'); }
+    for (const p of z.points) { if ((p.x - cp.x) ** 2 + (p.z - cp.z) ** 2 > 32 * 32) continue; tagAt(p.x, p.y + 0.4, p.z, p.name, 'pt', () => doAct({ kind: 'dist', id: p.i, label: p.name }), p, p.cd > 0 ? 'clock' : 'bell'); }
+    for (const l of z.lights) { const x = (l.box[0] + l.box[2]) / 2, zz = (l.box[1] + l.box[3]) / 2; if ((x - cp.x) ** 2 + (zz - cp.z) ** 2 > 32 * 32) continue; tagAt(x, (l.y || 0.5) + 3.2, zz, l.name, 'pt lt', () => doAct({ kind: 'dark', id: l.i, label: l.name }), l, l.off > 0 ? 'mute' : 'sun'); }
     for (let k = nTag; k < TAGS.length; k++) if (TAGS[k].e.style.display !== 'none') TAGS[k].e.style.display = 'none';
   };
 
@@ -118,13 +108,13 @@ body.cctv-on #ui .hud,body.cctv-on #h-cross,body.cctv-on #h-xh,body.cctv-on #h-h
   const render = () => {
     const z = CC.zone; if (!z) return;
     const cams = feeds();
-    listEl.innerHTML = cams.map((c, i) => '<button data-i="' + i + '" class="' + (i === CC.i ? 'cur ' : '') + (c.off > 0 ? 'off' : '') + '">' + (i + 1) + ' \u00b7 ' + c.name + (c.off > 0 ? ' \u27f2' : '') + '</button>').join('');
+    listEl.innerHTML = cams.map((c, i) => '<button data-i="' + i + '" class="' + (i === CC.i ? 'cur ' : '') + (c.off > 0 ? 'off' : '') + '">' + c.name + (c.off > 0 ? ', looped' : '') + '</button>').join('');
     const c = cams[CC.i], list = [];
     if (c && c.range > 0) list.push({ kind: 'loop', id: c.i, label: 'Loop ' + c.name, sub: 'Feed a recorded loop to the guard desk' });
     const extra = (CC.o && CC.o.actions && CC.o.actions()) || [];
     actsEl.innerHTML = '';
     for (const a of extra.concat(list)) {
-      const b = document.createElement('button'); b.textContent = (a.mission ? '\u2605 ' : '') + a.label + (CC.busy ? '' : ''); if (a.mission) b.className = 'mis';
+      const b = UI.button(a.mission ? 'mis' : '', a.mission ? 'flag' : 'reload', '', a.label);
       b.disabled = CC.busy || (a.kind === 'loop' && c.off > 0) || !!a.disabled;
       b.addEventListener('click', (e) => { e.stopPropagation(); doAct(a); });
       actsEl.appendChild(b);
@@ -155,7 +145,6 @@ body.cctv-on #ui .hud,body.cctv-on #h-cross,body.cctv-on #h-xh,body.cctv-on #h-h
       CC.prevZone = S.zone;
       if (S.zone !== CC.zone) S.activate(CC.zone.id);
       CC.on = true; el.classList.add('on'); document.body.classList.add('cctv-on'); setFeed(CC.i);
-      hintEl.innerHTML = AF.touch ? 'Drag to look \u00b7 tap a \u260e / \u2600 tag to use it' : 'Drag / mouse to look \u00b7 Q / E switch feeds \u00b7 1\u20139 pick \u00b7 click \u260e / \u2600 tags \u00b7 X exits';
       if (AF.input.releaseLock) AF.input.releaseLock();
       AF.interactTarget = null; AF.emit('hud', { speed: null }); AF.emit('hint', '');
       const P = AF.player; CC.seat = o.sit ? (AF.PL.seat = { x: P.x, y: P.y, z: P.z, yaw: P.yaw, seatH: 0.7, lean: 0.12 }) : null;
@@ -195,11 +184,9 @@ body.cctv-on #ui .hud,body.cctv-on #h-cross,body.cctv-on #h-xh,body.cctv-on #h-h
       if (staticT > 0 && (staticT -= dt) <= 0) staticEl.classList.remove('on');
       if (CC.cd > 0) CC.cd -= dt;
       if (CC.msgT > 0 && (CC.msgT -= dt) <= 0) msgEl.classList.remove('on');
-      const h = AF.time.hours, hh = Math.floor(h), mm = Math.floor((h - hh) * 60), ss = Math.floor(((h - hh) * 60 - mm) * 60);
-      clockEl.textContent = String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0') + ':' + String(ss).padStart(2, '0');
-      const nm = (CC.zone.feedTitle || 'KESTREL') + ' \u00b7 ' + c.name + (c.off > 0 ? ' \u00b7 LOOPED ' + Math.ceil(c.off) + 's' : '');
+      const nm = c.name + (c.off > 0 ? ', looped for ' + Math.ceil(c.off) + ' s' : '');
       if (nameEl.textContent !== nm) nameEl.textContent = nm;
-      const fd = (CC.i + 1) + ' / ' + cams.length + (CC.cd > 0 ? ' \u00b7 UPLINK ' + Math.ceil(CC.cd) + 's' : '');
+      const fd = CC.cd > 0 ? 'Uplink ' + Math.ceil(CC.cd) + ' s' : (CC.i + 1) + ' / ' + cams.length;
       if (feedEl.textContent !== fd) feedEl.textContent = fd;
       const extra = (CC.o && CC.o.actions && CC.o.actions()) || [];
       const key = extra.map((a) => a.label + (a.disabled ? 0 : 1)).join('|') + CC.busy + CC.i + (c.off > 0);

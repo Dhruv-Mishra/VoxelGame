@@ -1,205 +1,183 @@
 // ================================================================ 72-touch.js
 try {
-// ===== 72-touch: phone + tablet controls — a floating stick on the left (push it to the rim to run), drag-to-look on the right, pinch to
-//       zoom from the sky, and ONE context cluster bottom-right: a big primary action plus up to three secondaries picked from what the
-//       player is doing (fists / melee, a gun drawn: FIRE / AIM / CROUCH, driving, flying, riding, skydiving), with small utilities (camera,
-//       job, bag) beside it. Weapons switch from the weapon HUD (77-combat: tap its ▸, hold it for the wheel).
-//       Everything feeds AF.input, so the modes don't care.  (OWNER: player) =====
+// ===== 72-touch: phone + tablet controls  (OWNER: ui) =====
+// Left thumb: a stick that appears where it lands (push past the rim to run). Right thumb: one big button that always does what fits the
+//   moment, at most two small ones beside it, everything else behind the dots; the free area is the look pad (and holding FIRE looks too).
+//   In a plane the big button's place is taken by the throttle slider. Pinch zooms from the sky.
+// Everything feeds AF.input (keys, stick, mouse deltas), so the modes don't care. AF.touchUI { sync(), buttons(), utils() }.
 {
   if (AF.touch) {
-    const I = AF.input, root = document.getElementById('ui'), cv = document.getElementById('cv');
-    const st = document.createElement('style');
-    st.textContent = `
-      #ui .tc-stick{position:absolute;width:112px;height:112px;margin:-56px 0 0 -56px;border-radius:50%;background:var(--bg);border:1px solid var(--line);display:none;pointer-events:none;transition:border-color .15s}
-      #ui .tc-stick i{position:absolute;left:50%;top:50%;width:42px;height:42px;margin:-21px 0 0 -21px;border-radius:50%;background:rgba(238,241,242,.3)}
-      #ui .tc-stick.run{border-color:var(--accent)} #ui .tc-stick.run i{background:var(--accent)}
-      #ui .tc-btns{position:absolute;right:max(14px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));width:150px;height:150px;pointer-events:none}
-      #ui .tc-util{position:absolute;right:calc(max(14px,env(safe-area-inset-right)) + 156px);bottom:max(14px,env(safe-area-inset-bottom));display:flex;flex-direction:row-reverse;gap:6px;align-items:flex-end}
-      @media(max-width:450px){#ui .tc-util{display:grid;grid-template-columns:44px 44px;direction:rtl}}
-      #ui .tc{position:absolute;width:54px;height:54px;border-radius:50%;background:var(--bg);border:1px solid var(--line);color:var(--ink);display:none;flex-direction:column;align-items:center;justify-content:center;gap:1px;touch-action:none;user-select:none;-webkit-user-select:none;pointer-events:auto;transition:background .18s}
-      #ui .tc svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
-      #ui .tc.s0{right:0;bottom:0;width:72px;height:72px} #ui .tc.s0 svg{width:28px;height:28px}
-      #ui .tc.s1{right:88px;bottom:4px} #ui .tc.s2{right:64px;bottom:64px} #ui .tc.s3{right:4px;bottom:88px}
-      #ui .tc.s0,#ui .tc.s1,#ui .tc.s2,#ui .tc.s3{display:flex}
-      #ui .tc.s0{background:#153d44d9;border-color:#91dfc8a8;color:#c6fff1}
-      #ui .tc-util .tc{position:static;width:44px;height:44px;display:none;background:var(--hud)} #ui .tc-util .tc.u{display:flex} #ui .tc-util .tc svg{width:20px;height:20px}
-      #ui .tc.on,#ui .tc:active{background:var(--accent);color:#112723}
-      #ui.titling .tc-btns,#ui.titling .tc-util,#ui.titling .tc-stick,#ui.photo .tc-btns,#ui.photo .tc-util{display:none!important}
-      #ui.touch .round{width:44px;height:44px;font-size:14px}
-      #ui.touch #h-prompt{font-size:13px;padding:8px 12px 8px 8px}`;
-    document.head.appendChild(st);
-    const stick = document.createElement('div'); stick.className = 'tc-stick'; stick.innerHTML = '<i></i>'; root.appendChild(stick);
-    const knob = stick.firstChild;
-    const pad = document.createElement('div'); pad.className = 'tc-btns hud'; root.appendChild(pad);
-    const util = document.createElement('div'); util.className = 'tc-util hud'; root.appendChild(util);
-    const P = {
-      up: '<path d="M12 19V5M5 12l7-7 7 7"/>', stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>', exit: '<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/>',
-      fist: '<path d="M7 11V7a2 2 0 0 1 4 0v3M11 10V6a2 2 0 0 1 4 0v4M15 10V8a2 2 0 0 1 4 0v5a7 7 0 0 1-7 7h-1a6 6 0 0 1-6-6v-2a2 2 0 0 1 2-2z"/>',
-      aim: '<circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/>', fire: '<path d="M13 3c2 7-3 7-1 11 2-1 4-3 4-5 7 10-3 15-8 11-5-4-2-10 1-12 0 2 1 3 1 3 2-3 0-5 3-8Z"/>',
-      more: '<path d="M4 12h.5m7.25 0h.5m7.25 0h.5" stroke-width="4"/>',
-      interact: '<path d="M8 13V5a1.5 1.5 0 0 1 3 0v6-8a1.5 1.5 0 0 1 3 0v8-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v7a7 7 0 0 1-12 5l-5-6a2 2 0 0 1 3-2l2 2"/>',
-      cam: '<rect x="3" y="7" width="18" height="13" rx="3"/><circle cx="12" cy="13.5" r="3.5"/><path d="M9 7l1.5-3h3L15 7"/>',
-      job: '<rect x="3" y="8" width="18" height="12" rx="2"/><path d="M9 8V5h6v3M3 13h18"/>', plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>',
-      walk: '<circle cx="12" cy="4.5" r="2"/><path d="M12 7v7M12 14l-3 6M12 14l3 6M8 10h8"/>', chute: '<path d="M3 11a9 7 0 0 1 18 0zM4 11l8 8 8-8M12 11v8"/>',
-      bag: '<path d="M5 8h14l-1 12H6zM9 8V6a3 3 0 0 1 6 0v2"/>',
-      crouch: '<circle cx="12" cy="6" r="2"/><path d="M11 9l-3 4 4 1-1 6M8 13l-2 5M12 14l5-1"/>',
+    const UI = AF.ui, I = AF.input, root = document.getElementById('ui'), cv = document.getElementById('cv'), { el, add, button, icon } = UI;
+    document.head.append(el('style', '', `
+      #ui .stk{position:absolute;left:0;top:0;width:116px;height:116px;margin:-58px 0 0 -58px;border-radius:50%;background:rgba(8,19,28,.34);box-shadow:inset 0 0 0 2px rgba(244,247,248,.34);opacity:0;pointer-events:none;will-change:transform}
+      #ui .stk i{position:absolute;left:33px;top:33px;width:50px;height:50px;border-radius:50%;background:rgba(244,247,248,.72);will-change:transform} #ui .stk.on{opacity:1} #ui .stk.run{box-shadow:inset 0 0 0 3px var(--accent)} #ui .stk.run i{background:var(--accent)}
+      #ui .stk.rest{opacity:.55;transition:opacity .3s}
+      #ui .tc{position:absolute;right:var(--sr);bottom:var(--sb);width:0;height:0}
+      #ui .tc button{position:absolute;display:none;place-items:center;border-radius:50%;background:rgba(8,19,28,.62);color:var(--ink);pointer-events:auto;touch-action:none} #ui .tc button.v{display:grid} #ui .tc .i{pointer-events:none}
+      #ui .tc .b0{right:0;bottom:0;width:80px;height:80px;background:rgba(244,247,248,.9);color:#0f1d28} #ui .tc .b0 .i{width:34px;height:34px}
+      #ui .tc .b1{right:94px;bottom:0;width:58px;height:58px} #ui .tc .b2{right:76px;bottom:76px;width:58px;height:58px} #ui .tc .b1 .i,#ui .tc .b2 .i{width:26px;height:26px}
+      #ui .tc .mo{right:16px;bottom:98px;width:48px;height:48px} #ui .tc .tr{width:56px;height:56px;bottom:0}
+      #ui .tc button.on{background:var(--accent);color:var(--on-accent)} #ui .tc button.dn{transform:scale(.93)}
+      #ui .tc.open .b0,#ui .tc.open .b1,#ui .tc.open .b2,#ui .tc.open .thr{display:none} #ui .tc:not(.open) .tr{display:none}
+      #ui .thr{position:absolute;right:0;bottom:0;width:60px;height:200px;border-radius:30px;background:rgba(8,19,28,.62);overflow:hidden;display:none;pointer-events:auto;touch-action:none} #ui .fly .thr{display:block}
+      #ui .thr i{position:absolute;inset:0;background:var(--accent);transform-origin:50% 100%;transform:scaleY(0)} #ui .thr .i{position:absolute;left:19px;bottom:16px;color:var(--ink);mix-blend-mode:difference}
+      #ui .fly .b1{right:74px} #ui .fly .b2{right:74px;bottom:70px} #ui .fly .mo{right:142px;bottom:5px}
+      #ui.talking .stk.rest,#ui.nostick .stk.rest{opacity:0}
+      #ui.titling .stk,#ui.photo .stk,#ui.modal .stk,#ui.paused .stk,#ui.mapping .stk,#ui.cine .stk,#ui.talking .tc{display:none}`));
+
+    // ---------------------------------------------------------------- actions: id -> [icon, key, how (tap | hold | aim = hold + look), name]
+    const ACT = {
+      use: ['hand', 'KeyE', 'tap', 'Interact'], jump: ['jump', 'Space', 'tap', 'Jump'], hit: ['hit', 'KeyQ', 'hold', 'Attack'], fire: ['fire', 'KeyQ', 'aim', 'Fire'], aim: ['aim', 'KeyZ', 'tap', 'Aim'], reload: ['reload', 'KeyR', 'tap', 'Reload'],
+      crouch: ['crouch', 'KeyC', 'tap', 'Crouch'], stop: ['hand', 'KeyE', 'tap', 'Stop the needle'], brake: ['brake', 'Space', 'hold', 'Brake'], exit: ['exit', 'KeyE', 'tap', 'Get out'], horn: ['horn', 'KeyH', 'tap', 'Horn'], boost: ['travel', 'ShiftLeft', 'hold', 'Burst'],
+      fexit: ['exit', 'KeyF', 'tap', 'Get out'], bail: ['chute', 'KeyF', 'tap', 'Bail out'], wbrake: ['brake', 'KeyB', 'hold', 'Wheel brakes'], walk: ['walk', 'Tab', 'tap', 'Walk'], chute: ['chute', 'Space', 'tap', 'Open the parachute'], skip: ['skip', 'Space', 'tap', 'Skip'],
+      cam: ['view', 'KeyV', 'tap', 'Camera'], job: ['job', 'KeyJ', 'tap', 'Job'], bag: ['bag', 'KeyI', 'tap', 'Bag'],
     };
-    // id: [icon, key, kind, accessible name]
-    const DEF = {
-      more: [P.more, '', 'menu', 'More actions'], interact: [P.interact, 'KeyE', 'tap', 'Interact'],
-      hit: [P.fist, 'KeyQ', 'hold', 'Attack'], fire: [P.fire, 'KeyQ', 'hold', 'Fire'], aim: [P.aim, 'KeyZ', 'tap', 'Aim'],
-      crouch: [P.crouch, 'KeyC', 'tap', 'Crouch'], jump: [P.up, 'Space', 'tap', 'Jump'], stop: [P.stop, 'KeyE', 'tap', 'Stop the needle'],
-      brake: [P.stop, 'Space', 'hold', 'Brake'], exit: [P.exit, 'KeyE', 'tap', 'Get out'], fexit: [P.exit, 'KeyF', 'tap', 'Get out of the plane'],
-      thrU: [P.plus, 'thr+', 'thr', 'Increase throttle'], thrD: [P.minus, 'thr-', 'thr', 'Decrease throttle'], wbrake: [P.stop, 'KeyB', 'hold', 'Wheel brakes'],
-      walk: [P.walk, 'Tab', 'tap', 'Walk'], chute: [P.chute, 'Space', 'tap', 'Deploy parachute'],
-      cam: [P.cam, 'KeyV', 'tap', 'Camera view'], job: [P.job, 'KeyJ', 'tap', 'Job'], bag: [P.bag, 'KeyI', 'tap', 'Bag'],
-    };
-    const UTIL = new Set(['more', 'cam', 'job', 'bag']), B = {};
-    let expanded = false;
-    const held = new Map();
-    const release = id => {
-      held.delete(id);
-      const [, key, kind] = DEF[id];
-      if (kind === 'thr') I.throttle = held.has('thrU') ? 1 : held.has('thrD') ? -1 : 0;
-      else if (kind === 'hold') I.down.delete(key);
-    };
-    for (const id in DEF) {
-      const [icon, key, kind, aria] = DEF[id];
-      const b = document.createElement('button'); b.className = 'tc pe'; b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>`; b.setAttribute('aria-label', aria); b.title = aria;
-      (UTIL.has(id) ? util : pad).appendChild(b);
-      const down = (e) => {
-        e.preventDefault(); e.stopPropagation();
-        if (kind === 'menu') { expanded = !expanded; sync(); return; }
-        if (kind === 'hold' || kind === 'thr') {
-          if (held.has(id)) return;
-          held.set(id, e.pointerId); b.setPointerCapture(e.pointerId);
-        }
-        if (kind === 'thr') { I.throttle = key === 'thr+' ? 1 : -1; return; }
-        I.pressed.add(key); if (kind === 'hold') I.down.add(key);
-        if (UTIL.has(id)) { expanded = false; sync(); }
-      };
-      const up = e => { if (held.get(id) === e.pointerId) release(id); };
-      b.addEventListener('pointerdown', down); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
-      B[id] = b;
-    }
-    // ---------------------------------------------------------------- context: which buttons the current action needs (5 Hz, DOM only on change)
-    const RIDES = new Set(['row', 'ride', 'funride', 'jetski', 'carousel', 'passenger']), CAM_MODES = new Set(['walk', 'drive', 'fly', 'jetski', 'passenger']);
-    const JOB_CAR = (T) => !!(T && (T.cab || T.id === 'bus' || T.kind === 'van' || T.id === 'firetruck' || T.kind === 'bike'));
-    const act = [], use = [];
+    const RIDES = new Set(['row', 'ride', 'funride', 'carousel', 'passenger']), CAMS = new Set(['walk', 'drive', 'fly', 'jetski', 'passenger']);
+    const jobCar = (T) => !!T && (T.cab || T.id === 'bus' || T.kind === 'van' || T.id === 'firetruck' || T.kind === 'bike');
+    let act = [], tray = [], open = false, fightT = -99, stillT = 0;
+    AF.on('hurt', (n, src) => { if (src !== 'fall' && src !== 'crash') fightT = AF.clock.t; });
+    // is a fight likely: only then may the big button punch, so a stray tap in the street never starts one
+    const threat = (CB) => CB.stars > 0 || CB.engaged > 0 || !!(AF.stealth && AF.stealth.zone) || AF.clock.t - fightT < 8;
     const pick = () => {
-      const m = AF.mode, CB = AF.combat, HUD = AF.hud, J = AF.jobs;
-      act.length = 0; use.length = 0;
-      // seated with a gun drawn (drive-by, 77-combat): FIRE + AIM join the vehicle's buttons
-      const vgun = CB && CB.vfire && CB.vfire.can && !!CB.gun();
+      const m = AF.mode, CB = AF.combat, P = AF.player, V = AF.vehicles && AF.vehicles.player; act = []; tray = [];
+      if (!CB || !P) return;
+      const vgun = !!(CB.vfire && CB.vfire.can && CB.gun());
       if (m === 'walk') {
-        const gal = CB && CB.gallery, gun = CB && (gal || CB.gun());
-        if (HUD && HUD.meterOn && HUD.meterOn()) act.push('stop');
-        else if (AF.player.swimming || AF.player.climbing) act.push('jump');
-        else {
-          const interact = !gun && !!AF.interactTarget && !held.has('hit');
-          act.push(gun ? 'fire' : interact ? 'interact' : 'hit', 'jump');
-          if (gun && !gal) act.push('aim');
-          if (interact && expanded) act.push('hit');
-          if (!gal && (gun || expanded || AF.player.crouch || AF.stealth?.zone)) act.push('crouch');
-        }
-      } else if (m === 'drive') { if (vgun) act.push('fire', 'brake', 'exit', 'aim'); else act.push('brake', 'exit'); }
-      else if (m === 'fly') { const pl = AF.planes && AF.planes.cur; act.push('thrU', 'thrD', 'fexit'); if (pl && pl.onGround) act.push('wbrake'); }
+        const gal = CB.gallery, g = CB.gun(), it = !!AF.interactTarget, W = g && CB.GUNS[g];
+        if (AF.hud.meterOn && AF.hud.meterOn()) act.push('stop');
+        else if (P.swimming || P.climbing) act.push('jump');
+        else if (gal) act.push('fire');
+        else if (g) act.push('fire', 'aim', it ? 'use' : CB.magOf(g) < W.mag * 0.34 && CB.resOf(g) > 0 ? 'reload' : AF.stealth && AF.stealth.zone ? 'crouch' : 'jump');
+        else if (threat(CB)) act.push(it ? 'use' : 'hit', it ? 'hit' : 'jump', 'crouch');
+        else { act.push(it ? 'use' : 'jump'); if (it) act.push('jump'); if (P.crouch) act.push('crouch'); }
+        if (!gal && act[0] !== 'stop') { for (const a of ['cam', 'bag', 'job', g ? 'reload' : 'hit', 'crouch']) if (!act.includes(a) && (a !== 'crouch' || !P.swimming)) tray.push(a); }
+      } else if (m === 'drive') {
+        // a gun out: the third button brakes while you roll and lets you out once you have stopped
+        if (vgun) act.push('fire', 'aim', stillT > 0.6 ? 'exit' : 'brake'); else act.push('brake', 'exit', 'horn');
+        tray.push('cam'); for (const a of ['exit', 'horn']) if (!act.includes(a)) tray.push(a); if (V && jobCar(V.type)) tray.push('job');
+      } else if (m === 'fly') { const pl = AF.planes && AF.planes.cur; act.push('', pl && pl.onGround ? 'fexit' : 'bail', pl && pl.onGround ? 'wbrake' : ''); tray.push('cam'); }
       else if (m === 'aerial') act.push('walk');
       else if (m === 'skydive') act.push('chute');
-      else if (RIDES.has(m)) { if (vgun) act.push('fire', 'exit', 'aim'); else act.push('exit'); }
-      else if (vgun) act.push('fire', 'aim');
-      if (CAM_MODES.has(m)) use.push('more');
-      if (!expanded) return;
-      if (CAM_MODES.has(m)) use.push('cam');
-      if (J && (J.cur || m === 'walk' || (m === 'drive' && AF.vehicles.player && JOB_CAR(AF.vehicles.player.type)))) use.push('job');
-      if (m === 'walk' && AF.inv) use.push('bag');
+      else if (m === 'jetski') { if (vgun) act.push('fire', 'aim', 'exit'); else act.push('boost', 'exit'); tray.push('cam'); }
+      else if (m === 'ferry-ride' || m === 'tender') act.push('exit', 'skip');
+      else if (RIDES.has(m)) { if (vgun) act.push('fire', 'aim', 'exit'); else act.push('exit'); }
+      if (CAMS.has(m) && !tray.length) tray.push('cam');
     };
-    let key = '';
+
+    // ---------------------------------------------------------------- the cluster: three buttons, the dots, the tray, the throttle
+    const pad = add('div', '', 'tc hud'), held = new Map();
+    const release = (b) => { const id = held.get(b); if (!id) return; held.delete(b); b.classList.remove('dn'); let used = false; for (const o of held.values()) if (ACT[o][1] === ACT[id][1]) used = true; if (!used) I.down.delete(ACT[id][1]); };
+    const releaseAll = () => { for (const b of [...held.keys()]) release(b); };
+    const make = (cls) => {
+      const b = button(cls); b._id = ''; pad.append(b);
+      b.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); e.stopPropagation(); const id = b._id; if (!id || held.has(b)) return;
+        const [, key, how] = ACT[id]; b._pid = e.pointerId; b._x = e.clientX; b._y = e.clientY; try { b.setPointerCapture(e.pointerId); } catch (er) { /* synthetic */ }
+        held.set(b, id); b.classList.add('dn'); I.pressed.add(key); if (how !== 'tap') I.down.add(key);
+        if (id === 'hit') fightT = AF.clock.t;
+        if (cls === 'tr') { open = false; sync(); }
+      });
+      b.addEventListener('pointermove', (e) => { if (b._pid !== e.pointerId || !held.has(b) || ACT[held.get(b)][2] !== 'aim') return; look(e.clientX - b._x, e.clientY - b._y); b._x = e.clientX; b._y = e.clientY; });
+      for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(t, (e) => { if (b._pid === e.pointerId) { release(b); I.mouse.buttons = lookId == null ? 0 : 1; sync(); } });
+      return b;
+    };
+    const B = [make('b0'), make('b1'), make('b2')], TR = [0, 66, 132, 198, 264].map((x) => { const b = make('tr'); b.style.right = x + 'px'; return b; });
+    const dots = button('mo', 'more', 'More actions'); pad.append(dots);
+    dots.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); open = !open; releaseAll(); sync(); });
+    const thr = el('div', 'thr', [el('i')]), fill = thr.firstChild, TH = { pid: null, want: null, v: -1 }; thr.insertAdjacentHTML('beforeend', icon('plane')); thr.setAttribute('role', 'slider'); thr.setAttribute('aria-label', 'Throttle'); pad.append(thr);
+    const setThr = (e) => { const r = thr.getBoundingClientRect(), v = (r.bottom - 14 - e.clientY) / (r.height - 28); TH.want = v < 0.05 ? 0 : v > 0.95 ? 1 : v; };
+    thr.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); TH.pid = e.pointerId; try { thr.setPointerCapture(e.pointerId); } catch (er) { /* synthetic */ } setThr(e); });
+    thr.addEventListener('pointermove', (e) => { if (e.pointerId === TH.pid) setThr(e); });
+    for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) thr.addEventListener(t, (e) => { if (e.pointerId === TH.pid) TH.pid = null; });
+    const put = (b, id) => {
+      const name = id === 'use' && AF.interactTarget ? UI.interact(AF.interactTarget).icon : id ? ACT[id][0] : '';
+      if (b._id !== id || b._ic !== name) { b._id = id; b._ic = name; b.classList.toggle('v', !!id); if (id) { b.innerHTML = icon(name); b.setAttribute('aria-label', ACT[id][3]); } }
+      const on = id === 'aim' ? !!AF.combat.aimToggle : id === 'crouch' ? !!AF.player.crouch : id === 'job' && !!(AF.jobs && AF.jobs.cur); if (b._on !== on) { b._on = on; b.classList.toggle('on', on); }
+    };
     const sync = () => {
       pick();
-      const k = act.join() + '|' + use.join();
-      if (k !== key) {
-        key = k;
-        for (const id in B) { const b = B[id], i = act.indexOf(id); if (UTIL.has(id)) b.classList.toggle('u', use.includes(id)); else b.className = 'tc pe' + (i >= 0 ? ' s' + i : ''); }
-        for (const id of held.keys()) if (!act.includes(id)) release(id);
-        B.more.setAttribute('aria-expanded', expanded); B.more.classList.toggle('on', expanded);
-      }
-      const CB = AF.combat; B.aim.classList.toggle('on', !!(CB && CB.aimToggle)); B.crouch.classList.toggle('on', !!(AF.player && AF.player.crouch));
+      for (const [b, id] of held) if (!act.includes(id) && !tray.includes(id)) release(b);
+      for (let i = 0; i < 3; i++) if (!held.has(B[i])) put(B[i], act[i] || '');   // a held button keeps its meaning until you let go
+      for (let i = 0; i < TR.length; i++) if (!held.has(TR[i])) put(TR[i], tray[i] || '');
+      if (!tray.length) open = false;
+      dots.classList.toggle('v', tray.length > 0); pad.classList.toggle('open', open); pad.classList.toggle('fly', AF.mode === 'fly');
+      if (dots._o !== open) { dots._o = open; dots.innerHTML = icon(open ? 'close' : 'more'); dots.setAttribute('aria-expanded', open); }
     };
-    AF.on('mode', () => { expanded = false; sync(); }); sync();
+    AF.on('mode', (m) => { root.classList.toggle('nostick', m === 'cctv' || m === 'ferry-ride' || m === 'tender' || m === 'aerial' || m === 'dead'); open = false; TH.want = null; TH.pid = null; I.throttle = 0; sync(); });
     let syncT = 0;
-    AF.onTick('touch-ui', 950, (dt) => { if ((syncT += dt) >= 0.2) { syncT = 0; sync(); } });
-    AF.touchUI = { sync, buttons: () => act.slice(), utils: () => use.slice() };
+    AF.onTick('touch-ui', 952, (dt) => {
+      const V = AF.mode === 'drive' && AF.vehicles.player; stillT = V && Math.abs(V.v) < 0.8 ? stillT + dt : 0;
+      if ((syncT += dt) >= 0.1) { syncT = 0; sync(); }
+    });
+    // the slider asks for a setting; the plane's own lever (0.7 of its travel a second, 52-planes) follows it exactly
+    AF.onTick('touch-throttle', 140, (dt) => {
+      const pl = AF.mode === 'fly' && AF.planes.cur; if (!pl) return;
+      if (TH.want != null) { const d = TH.want - pl.throttle; I.throttle = AF.clamp(d / Math.max(1e-3, Math.min(dt, 0.05) * 0.7), -1, 1); if (Math.abs(d) < 1e-3 && TH.pid == null) { TH.want = null; I.throttle = 0; } }
+      const v = Math.round((TH.pid != null ? TH.want : pl.throttle) * 100) / 100; if (v !== TH.v) { TH.v = v; fill.style.transform = 'scaleY(' + v + ')'; thr.setAttribute('aria-valuenow', Math.round(v * 100)); }
+    });
+    AF.touchUI = { sync, buttons: () => act.filter(Boolean), utils: () => tray.slice() };
 
-    // the stick (left 45% of the screen) and drag-to-look (the rest); the stick pushed to its rim runs
-    const stickState = { x: 0, y: 0, run: false };
-    let sId = null, sx = 0, sy = 0, lookId = null, lx = 0, ly = 0;
+    // ---------------------------------------------------------------- the stick (left 45 % of the screen) and the look pad (the rest)
+    const stick = add('div', '', 'stk', el('i')), knob = stick.firstChild, R = 58, ST = { x: 0, y: 0, run: false };
+    let sId = null, sx = 0, sy = 0, lookId = null, lx = 0, ly = 0, lastTap = 0, used = false;
     const pinch = new Map();
+    // a swipe across half the screen turns you about 130 degrees at the default look speed; quick flicks reach further
+    const look = (dx, dy) => { const k = 2 * (1 + Math.min(0.9, Math.hypot(dx, dy) / 40)); I.mouse.dx += dx * k; I.mouse.dy += dy * k * 0.85; I.mouse.buttons = 1; };
+    const place = (x, y) => { stick.style.transform = 'translate(' + x + 'px,' + y + 'px)'; };
+    const rest = () => { if (used) return; stick.classList.add('rest'); place(Math.max(92, innerWidth * 0.13), innerHeight - 96); };
+    rest(); addEventListener('resize', rest);
     cv.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
     cv.addEventListener('pointerdown', (e) => {
       if (e.pointerType !== 'touch') return;
-      e.preventDefault();
-      if (AF.ui && AF.ui.modalOpen()) return;
-      if (expanded) { expanded = false; sync(); }
-      cv.setPointerCapture(e.pointerId);
-      const left = e.clientX < innerWidth * 0.45 && AF.mode !== 'aerial';
-      if (left && sId == null) { sId = e.pointerId; sx = e.clientX; sy = e.clientY; stick.style.left = sx + 'px'; stick.style.top = sy + 'px'; stick.style.display = 'block'; knob.style.transform = ''; }
+      e.preventDefault(); if (UI.modalOpen()) return;
+      if (open) { open = false; sync(); }
+      try { cv.setPointerCapture(e.pointerId); } catch (er) { /* synthetic */ }
+      if (sId == null && e.clientX < innerWidth * 0.45 && AF.mode !== 'aerial') { sId = e.pointerId; sx = e.clientX; sy = e.clientY; used = true; knob.style.transform = ''; place(sx, sy); stick.classList.remove('rest'); stick.classList.add('on'); }
       else if (lookId == null) { lookId = e.pointerId; lx = e.clientX; ly = e.clientY; I.mouse.buttons = 1; }
-      else { pinch.set(e.pointerId, [e.clientX, e.clientY]); }
+      else pinch.set(e.pointerId, [e.clientX, e.clientY]);
       if (lookId != null) pinch.set(lookId, [lx, ly]);
     }, { passive: false });
     cv.addEventListener('pointermove', (e) => {
       if (e.pointerType !== 'touch') return;
       if (e.pointerId === sId) {
-        let dx = e.clientX - sx, dy = e.clientY - sy; const d = Math.hypot(dx, dy), R = 56;
+        let dx = e.clientX - sx, dy = e.clientY - sy; const d = Math.hypot(dx, dy);
+        if (d > R * 1.35) { const k = 1 - R * 1.35 / d; sx += dx * k; sy += dy * k; place(sx, sy); }   // the base trails a thumb that wanders off
         if (d > R) { dx *= R / d; dy *= R / d; }
-        knob.style.transform = `translate(${dx}px,${dy}px)`;
-        stickState.x = dx / R; stickState.y = -dy / R;
-        const run = d > R * 0.92; if (run !== stickState.run) { stickState.run = run; stick.classList.toggle('run', run); }
-        I.stick = stickState;
+        knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+        const dead = d < 7; ST.x = dead ? 0 : dx / R; ST.y = dead ? 0 : -dy / R;
+        const run = d > R * 0.94; if (run !== ST.run) { ST.run = run; stick.classList.toggle('run', run); }
       } else if (pinch.size >= 2 && pinch.has(e.pointerId)) {
-        const pts = [...pinch.values()], d0 = Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]);
-        pinch.set(e.pointerId, [e.clientX, e.clientY]);
+        const pts = [...pinch.values()], d0 = Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]); pinch.set(e.pointerId, [e.clientX, e.clientY]);
         if (e.pointerId === lookId) { lx = e.clientX; ly = e.clientY; }
-        const q = [...pinch.values()], d1 = Math.hypot(q[0][0] - q[1][0], q[0][1] - q[1][1]);
-        I.mouse.wheel += (d0 - d1) * 4;
-      } else if (e.pointerId === lookId) {
-        I.mouse.dx += (e.clientX - lx) * 1.5; I.mouse.dy += (e.clientY - ly) * 1.5; lx = e.clientX; ly = e.clientY; I.mouse.buttons = 1;
-        pinch.set(lookId, [lx, ly]);
-      }
+        const q = [...pinch.values()]; I.mouse.wheel += (d0 - Math.hypot(q[0][0] - q[1][0], q[0][1] - q[1][1])) * 4;
+      } else if (e.pointerId === lookId) { look(e.clientX - lx, e.clientY - ly); lx = e.clientX; ly = e.clientY; pinch.set(lookId, [lx, ly]); }
     });
+    const dropStick = () => { sId = null; stick.classList.remove('on', 'run'); ST.x = ST.y = 0; ST.run = false; };
     const end = (e) => {
       if (e.pointerType !== 'touch') return;
       pinch.delete(e.pointerId);
-      if (e.pointerId === sId) { sId = null; stick.style.display = 'none'; stick.classList.remove('run'); stickState.x = stickState.y = 0; stickState.run = false; I.stick = stickState; }
+      if (e.pointerId === sId) dropStick();
       if (e.pointerId === lookId) { lookId = null; I.mouse.buttons = 0; }
     };
-    cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end); cv.addEventListener('lostpointercapture', end);
-    const cancelTouches = () => {
-      for (const id of held.keys()) release(id);
-      pinch.clear(); sId = lookId = null; expanded = false; lastTap = 0;
-      stick.style.display = 'none'; stick.classList.remove('run');
-      stickState.x = stickState.y = 0; stickState.run = false;
-      I.mouse.buttons = I.mouse.dx = I.mouse.dy = I.mouse.wheel = 0;
-      I.pressed.clear(); sync();
-    };
-    addEventListener('blur', cancelTouches); addEventListener('pagehide', cancelTouches);
-    addEventListener('orientationchange', cancelTouches);
-    document.addEventListener('visibilitychange', () => { if (document.hidden) cancelTouches(); });
-    // double tap on the sky view lands you there
-    let lastTap = 0;
+    for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) cv.addEventListener(t, end);
+    // a double tap on the sky view lands you there
     cv.addEventListener('pointerup', (e) => { if (e.pointerType !== 'touch' || AF.mode !== 'aerial') return; const n = performance.now(); if (n - lastTap < 320) { const p = AF.pickWorld(e.clientX, e.clientY); if (p && AF.PL.flyDownTo) AF.PL.flyDownTo(p); } lastTap = n; });
-    I.stick = stickState;
+    // every held input lets go on an interruption, a rotation or a lost graphics context
+    const letGo = () => { releaseAll(); pinch.clear(); dropStick(); lookId = null; open = false; lastTap = 0; TH.pid = TH.want = null; I.throttle = 0; I.mouse.buttons = I.mouse.dx = I.mouse.dy = I.mouse.wheel = 0; I.pressed.clear(); I.down.clear(); sync(); };
+    for (const t of ['blur', 'pagehide', 'orientationchange']) addEventListener(t, letGo);
+    cv.addEventListener('webglcontextlost', letGo); document.addEventListener('visibilitychange', () => { if (document.hidden) letGo(); });
+    I.stick = ST; sync();
 
-    AF.test('touch: the action cluster follows the context (fists, gun drawn)', () => {
-      const CB = AF.combat, S = AF.save, was = AF.mode, slot = CB.slot, had = S.guns.revolver;
+    AF.test('touch: one big button follows the moment, at most two beside it, held inputs let go', () => {
+      const CB = AF.combat, S = AF.save, was = AF.mode, slot = CB.slot, had = S.guns.revolver, it = AF.interactTarget, ft = fightT, stars = CB.stars, ev = (t) => new PointerEvent(t, { pointerId: 77, bubbles: true, pointerType: 'touch' });
       try {
         if (AF.mode !== 'walk') AF.setMode('walk', {});
-        CB.slot = 0; sync(); const fists = act[0] === (AF.interactTarget ? 'interact' : 'hit') && !act.includes('aim') && use.join() === 'more';
-        S.guns.revolver = true; CB.slot = CB.owned().indexOf('revolver'); sync(); const gun = act[0] === 'fire' && act.includes('aim') && act.includes('crouch') && !act.includes('wpn');
-        const max = act.length <= 4;
-        return { ok: fists && gun && max && B.fire.classList.contains('s0'), info: `fists ${fists}, gun ${gun}, <=4 ${max}: ${act.join()}` };
-      } finally { CB.slot = slot; if (!had) delete S.guns.revolver; if (was && was !== AF.mode) AF.setMode(was); sync(); }
+        CB.slot = 0; fightT = -99; CB.stars = 0; AF.interactTarget = null; sync(); const calm = act[0] === 'jump' && !act.includes('hit') && tray.includes('hit');
+        AF.interactTarget = { label: 'Talk to Mabel' }; sync(); const near = act[0] === 'use' && B[0]._ic === 'talk';
+        AF.interactTarget = null; fightT = AF.clock.t; sync(); const fight = act[0] === 'hit'; B[0].dispatchEvent(ev('pointerdown')); const down = I.down.has('KeyQ'); letGo(); const up = !I.down.has('KeyQ') && !held.size;
+        S.guns.revolver = true; CB.slot = CB.owned().indexOf('revolver'); sync(); const gun = act[0] === 'fire' && act[1] === 'aim' && act.length <= 3;
+        return { ok: calm && near && fight && down && up && gun, info: `calm ${calm}, talk ${near}, fight ${fight}, hold ${down}/${up}, gun ${gun}: ${act.join()} + ${tray.join()}` };
+      } finally { CB.slot = slot; if (!had) delete S.guns.revolver; AF.interactTarget = it; fightT = ft; CB.stars = stars; if (was && was !== AF.mode) AF.setMode(was); sync(); }
     });
   }
 }

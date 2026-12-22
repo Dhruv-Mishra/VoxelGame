@@ -102,12 +102,12 @@ try {
     if (want) { PT.mine = make(want, myLeader); if (PT.mine && !quiet) toast({ title: PETS[want].name, text: PETS[want].breed + ' \u2014 at your heels.', kind: 'pet' }); }
     sendPet();
   };
-  PT.treat = () => { const p = PT.mine; if (!p) return; p.wag = 4; p.hop = 0.5; if (AF.audio && !p.def.cat) AF.audio.play('an_dog', { x: p.x, y: p.y, z: p.z }); AF.emit('bubble', { who: p, name: p.def.name, text: p.def.cat ? 'Prrrr \u2665' : 'Woof! \u2665', dur: 2.5 }); toast({ text: p.def.name + ' does a happy little spin.', kind: 'pet' }); };
+  PT.treat = () => { const p = PT.mine; if (!p) return; p.wag = 4; p.hop = 0.5; if (AF.audio && !p.def.cat) AF.audio.play('an_dog', { x: p.x, y: p.y, z: p.z }); AF.emit('bubble', { who: p, name: p.def.name, text: p.def.cat ? 'Prrrr \u2665\ufe0e' : 'Woof! \u2665\ufe0e', dur: 2.5 }); toast({ text: p.def.name + ' does a happy little spin.', kind: 'pet' }); };
   // pet it (E)
   let petIt = null;
   AF.onBuild('pets-interact', 897, () => {
     petIt = AF.addInteract({ x: 0, y: -999, z: 0, r: 1.0, prio: -0.2, label: 'Pet', can: () => AF.mode === 'walk' && !!PT.mine,
-      act: () => { const p = PT.mine; if (!p) return; p.wag = 3; p.hop = p.def.cat ? 0 : 0.45; AF.emit('bubble', { who: p, name: p.def.name, text: '\u2665', dur: 1.8 }); if (AF.audio && !p.def.cat && Math.random() < 0.5) AF.audio.play('an_dog', { x: p.x, y: p.y, z: p.z, vol: 0.6 }); } });
+      act: () => { const p = PT.mine; if (!p) return; p.wag = 3; p.hop = p.def.cat ? 0 : 0.45; AF.emit('bubble', { who: p, name: p.def.name, text: '\u2665\ufe0e', dur: 1.8 }); if (AF.audio && !p.def.cat && Math.random() < 0.5) AF.audio.play('an_dog', { x: p.x, y: p.y, z: p.z, vol: 0.6 }); } });
   });
   AF.on('friend', () => { PT.set(activeId(), true); });
 

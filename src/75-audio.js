@@ -546,17 +546,6 @@ try {
     if ((reapT += dt) > 20) { reapT = 0; reap(); }
   });
 
-  // ---------------------------------------------------------------- settings row: Sound on / off + a volume slider (pause menu)
-  AF.on('ready', () => {
-    const stack = document.querySelector('#m-menu .stack'); if (!stack) return;
-    const row = document.createElement('div'); row.className = 'row';
-    row.innerHTML = '<label>Sound</label><div class="seg"><button data-s="1">On</button><button data-s="0">Off</button></div><input data-k="vol" type="range" min="0" max="1" step="0.05" aria-label="Volume">';
-    const sync = () => { row.querySelectorAll('button').forEach((b) => b.classList.toggle('on', (b.dataset.s === '1') === A.on)); row.querySelector('input').value = String(A.vol); };
-    row.addEventListener('click', (e) => { const b = e.target.closest('[data-s]'); if (b) { A.setOn(b.dataset.s === '1'); if (AF.sfx && AF.sfx.set) AF.sfx.set(A.on); sync(); } e.stopPropagation(); });
-    row.querySelector('input').addEventListener('input', (e) => { A.setVolume(+e.target.value); e.stopPropagation(); });
-    stack.parentNode.insertBefore(row, stack); sync();
-  });
-
   // ================================================================ spoken lines + heist music (OWNER: audio)
   // AF.audio.voice(id, { x, y, z, vol, ref, radio }) -> seconds   a fresh, text-matched line from assets/vo/<id>.mp3.
   //   New Fish Audio lines are exported/imported by tools/vo-build.mjs; stale or absent audio is not played against new subtitles.
@@ -810,16 +799,6 @@ try {
       if ((reapVoT += step) > 20) { reapVoT = 0; for (const [id, f] of vo) if (f.buf && AF.clock.t - f.used > 90 && !playing(id)) { A.stats.bytes -= f.bytes; vo.delete(id); } }
     });
 
-    // ---- menu: a music volume slider under the Sound row
-    AF.on('ready', () => {
-      const stack = document.querySelector('#m-menu .stack'); if (!stack) return;
-      const row = document.createElement('div'); row.className = 'row';
-      row.innerHTML = '<label>Music</label><input data-k="musicVol" type="range" min="0" max="1" step="0.05" aria-label="Music volume">';
-      const inp = row.querySelector('input'); inp.value = String(A.musicVol);
-      inp.addEventListener('input', (e) => { A.setMusicVol(+e.target.value); e.stopPropagation(); });
-      row.addEventListener('click', (e) => e.stopPropagation());
-      stack.parentNode.insertBefore(row, stack);
-    });
     AF.test('audio: voice lines resolve to lengths, unknown ids to 0', () => {
       const ids = AF.VO ? Object.keys(AF.VO) : [], n = ids.filter((id) => A.voiceLen(id) > 0).length;
       return { ok: ids.length > 0 && n === ids.length && A.voiceLen('no.such.line') === 0 && A.voice('no.such.line') === 0, info: n + '/' + ids.length + ' lines, manifest ' + (voMan ? Object.keys(voMan).length : 'not loaded') };

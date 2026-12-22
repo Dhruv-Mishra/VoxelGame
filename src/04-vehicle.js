@@ -123,7 +123,7 @@ try {
     update(dt, x, y, z, yaw, pitch = 0, roll = 0) {
       const m = AF.input.mouse, fp = VIEW.fp(), cam = AF.camera, aim = Vehicle.aim;
       // aiming from the seat (77-combat drive-by): the boom pulls in and the look holds where it was put instead of easing back behind
-      this.dist = this.dist0 * (VIEW.dist[VIEW.i] || 1) * (aim ? 0.62 : 1);
+      this.dist = this.dist0 * (VIEW.dist[VIEW.i] || 1) * (aim ? 0.62 : 1) * (AF.camera.aspect < 1 ? 1.35 : 1);
       if (!AF.PL.wheel && (document.pointerLockElement || (m.buttons & 1)) && (m.dx || m.dy)) { const k = aim ? 0.7 * (Vehicle.aimK || 1) : 1; this.orbit = (this.orbit - m.dx * 0.006 * k) % (Math.PI * 2); this.orbitP = AF.clamp(this.orbitP + m.dy * 0.004 * k, fp ? -0.6 : aim ? -0.9 : -0.25, 0.9); this.dragT = 1.5; }
       else if (aim || AF.PL.wheel) this.dragT = 1.5;
       else if ((this.dragT -= dt) < 0) { this.orbit *= Math.exp(-dt * 1.8); this.orbitP *= Math.exp(-dt * 1.8); }

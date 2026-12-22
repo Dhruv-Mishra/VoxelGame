@@ -207,7 +207,7 @@ try {
       const b = o.boat; if (!b) { AF.setMode('walk'); return; }
       E.cur = b; E.camInit = false;
       const P2 = AF.player; if (P2 && P2.parts) { P2.setVisible(true); AF.avatar.sit(P2.parts, true, 0.45); }
-      AF.emit('toast', AF.touch ? 'Push the stick to row, steer left and right. EXIT near land to step ashore.' : 'W/S row, A/D turn. E to step ashore when you are beside a jetty or the bank.');
+      AF.emit('toast', AF.touch ? 'Push the stick to row. Tap the door beside land to step ashore.' : 'W/S row, A/D turn. E to step ashore when you are beside a jetty or the bank.');
     },
     exit() { const P2 = AF.player; if (P2 && P2.parts) AF.avatar.sit(P2.parts, false); E.cur = null; AF.emit('hud', { speed: null }); },
     update(dt) {
